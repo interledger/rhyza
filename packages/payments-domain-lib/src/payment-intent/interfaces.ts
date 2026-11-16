@@ -142,7 +142,7 @@ export interface IInboundPayment {
   receiveAmount: bigint;
   createdAt: Date;
   expiresAt?: Date;
-  ledgerTransferId?: string;
+  ledgerTransferId: string;
   failReason?: string;
   /** Opaque id of the STREAM stream the packet paid into, when it named one. */
   streamRef?: string;
@@ -300,7 +300,7 @@ export interface IPaymentIntentRepository {
       }[];
     }[]
   ): Promise<void>;
-  storeFulfillableInboundPayments(
+  storeFulfilledInboundPayments(
     inboundPaymentUpdates: {
       inboundPayments: { id: string; state: InboundPaymentState }[];
     }[]
