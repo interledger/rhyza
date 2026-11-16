@@ -152,10 +152,28 @@ export abstract class PaymentIntentDomainEvent extends DomainEvent {
     return evt.msgName === InboundPaymentFailedEvent.name;
   }
 
-  static isInboundPaymentFulfillableEvent(
+  static isInboundPaymentReserveFailedEvent(
     evt: DomainEvent
-  ): evt is InboundPaymentFulfillableEvent {
-    return evt.msgName === InboundPaymentFulfillableEvent.name;
+  ): evt is InboundPaymentReserveFailedEvent {
+    return evt.msgName === InboundPaymentReserveFailedEvent.name;
+  }
+
+  static isInboundPaymentAcceptFailedEvent(
+    evt: DomainEvent
+  ): evt is InboundPaymentAcceptFailedEvent {
+    return evt.msgName === InboundPaymentAcceptFailedEvent.name;
+  }
+
+  static isInboundPaymentFulfillFailedEvent(
+    evt: DomainEvent
+  ): evt is InboundPaymentFulfillFailedEvent {
+    return evt.msgName === InboundPaymentFulfillFailedEvent.name;
+  }
+
+  static isInboundPaymentFulfilledEvent(
+    evt: DomainEvent
+  ): evt is InboundPaymentFulfilledEvent {
+    return evt.msgName === InboundPaymentFulfilledEvent.name;
   }
 
   static isInboundPaymentFinalizedEvent(
@@ -699,6 +717,7 @@ export type InboundPaymentValidatedPayload = {
   packetId: string;
   peerId: string;
   requestId: string;
+  ledgerTransferId: string;
   sourceAmount: string;
   peerAssetCode: string;
   peerAssetScale: number;
@@ -774,6 +793,7 @@ export class InboundPaymentAcceptedEvent extends PaymentIntentDomainEvent {
   }
 }
 
+/** An unexpected error handling an inbound payment command. */
 export type InboundPaymentFailedPayload = {
   paymentIntentId: string;
   inboundPaymentId: string;
@@ -792,12 +812,62 @@ export class InboundPaymentFailedEvent extends PaymentIntentDomainEvent {
   }
 }
 
-export type InboundPaymentFulfillablePayload = {
+/** The payment is FAILED. Identifies its packet and its reservation. */
+export type InboundPaymentStepFailedPayload = {
   paymentIntentId: string;
   inboundPaymentId: string;
   packetId: string;
   peerId: string;
   requestId: string;
+  ledgerTransferId: string;
+  receiveAssetCode: string;
+  reason: string;
+  state: InboundPaymentState;
+};
+
+/** PAL could not reserve the funds. */
+export class InboundPaymentReserveFailedEvent extends PaymentIntentDomainEvent {
+  payload: InboundPaymentStepFailedPayload;
+  isErrorEvent = true;
+
+  constructor(payload: InboundPaymentStepFailedPayload, requestId?: string) {
+    super(payload.paymentIntentId);
+    this.payload = payload;
+    this.requestId = requestId;
+  }
+}
+
+/** Funds were reserved, but Payments refused to accept the payment. */
+export class InboundPaymentAcceptFailedEvent extends PaymentIntentDomainEvent {
+  payload: InboundPaymentStepFailedPayload;
+  isErrorEvent = true;
+
+  constructor(payload: InboundPaymentStepFailedPayload, requestId?: string) {
+    super(payload.paymentIntentId);
+    this.payload = payload;
+    this.requestId = requestId;
+  }
+}
+
+/** ILP could not send the fulfill. */
+export class InboundPaymentFulfillFailedEvent extends PaymentIntentDomainEvent {
+  payload: InboundPaymentStepFailedPayload;
+  isErrorEvent = true;
+
+  constructor(payload: InboundPaymentStepFailedPayload, requestId?: string) {
+    super(payload.paymentIntentId);
+    this.payload = payload;
+    this.requestId = requestId;
+  }
+}
+
+export type InboundPaymentFulfilledPayload = {
+  paymentIntentId: string;
+  inboundPaymentId: string;
+  packetId: string;
+  peerId: string;
+  requestId: string;
+  ledgerTransferId: string;
   receiveAmount: string;
   receiveAssetCode: string;
   receiveAssetScale: number;
@@ -805,10 +875,11 @@ export type InboundPaymentFulfillablePayload = {
   state: InboundPaymentState;
 };
 
-export class InboundPaymentFulfillableEvent extends PaymentIntentDomainEvent {
-  payload: InboundPaymentFulfillablePayload;
+/** ILP sent the fulfill. */
+export class InboundPaymentFulfilledEvent extends PaymentIntentDomainEvent {
+  payload: InboundPaymentFulfilledPayload;
 
-  constructor(payload: InboundPaymentFulfillablePayload, requestId?: string) {
+  constructor(payload: InboundPaymentFulfilledPayload, requestId?: string) {
     super(payload.paymentIntentId);
     this.payload = payload;
     this.requestId = requestId;
