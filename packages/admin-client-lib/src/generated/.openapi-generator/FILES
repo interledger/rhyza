@@ -18,6 +18,8 @@ models/AssetCreate.ts
 models/AssetCreateResponse.ts
 models/AssetsResponse.ts
 models/CancelPayment200Response.ts
+models/CardAuthorizationDecisionRequest.ts
+models/CardAuthorizationDecisionResponse.ts
 models/Client.ts
 models/CompletedQuote.ts
 models/CreatePaymentRequest.ts

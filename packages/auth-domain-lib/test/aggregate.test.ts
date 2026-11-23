@@ -18,6 +18,8 @@ import {
   CreateGrantCmdPayload,
   CreateCardAuthorizationGrantCmd,
   CreateCardAuthorizationGrantCmdPayload,
+  ApproveCardAuthorizationCmd,
+  DeclineCardAuthorizationCmd,
   IntrospectTokenCmd,
   IntrospectTokenCmdPayload,
   StartInteractionCmd,
@@ -33,6 +35,9 @@ import {
   GrantCreatedEvent,
   GrantCreateFailedEvent,
   CardAuthorizationRequestedEvent,
+  CardAuthorizationGrantApprovedEvent,
+  CardAuthorizationGrantDeclinedEvent,
+  CardAuthorizationDecisionFailedEvent,
   GrantContinuedEvent,
   GrantContinueFailedEvent,
   GrantRevokedEvent,
@@ -390,6 +395,95 @@ describe('GrantAggregate.handleBatch', () => {
           assert.equal(events.length, 1);
           const payload = (events[0] as GrantCreateFailedEvent).payload;
           assert.equal(payload.errorName, 'UnauthorizedRequestError');
+        });
+
+        describe('decision', () => {
+          const resultTlvData = '8A023030910A0102030405060708090A';
+
+          async function createCardGrant() {
+            const cmd = await makeCardGrantCmd();
+            await aggregate.handleBatch([cmd]);
+            await aggregate.flush();
+            return cmd;
+          }
+
+          for (const [Cmd, Event] of [
+            [ApproveCardAuthorizationCmd, CardAuthorizationGrantApprovedEvent],
+            [DeclineCardAuthorizationCmd, CardAuthorizationGrantDeclinedEvent]
+          ] as const) {
+            it(`${Cmd.name} stores the result and emits ${Event.name}`, async () => {
+              const createCmd = await createCardGrant();
+              const grantId = createCmd.payload.id;
+              const requestId = randomUUID();
+
+              const { events } = await aggregate.handleBatch([
+                new Cmd({ id: grantId, tlvData: resultTlvData }, requestId)
+              ]);
+              await aggregate.flush();
+
+              assert.equal(events.length, 1);
+              assert.equal(events[0].msgName, Event.name);
+              assert.equal(events[0].requestId, requestId);
+              const stored = await repo.fetchById(grantId);
+              const cardAuthorization = {
+                requestId:
+                  createCmd.payload.access[0].cardAuthorization?.requestId,
+                tlvData: resultTlvData
+              };
+              assert.deepEqual(
+                stored?.accesses?.[0].cardAuthorization,
+                cardAuthorization
+              );
+              assert.deepEqual(
+                (events[0] as InstanceType<typeof Event>).payload.access?.[0]
+                  .cardAuthorization,
+                cardAuthorization
+              );
+            });
+          }
+
+          it('fails with CardAuthorizationFinalizedError for a second decision', async () => {
+            const { payload } = await createCardGrant();
+            await aggregate.handleBatch([
+              new ApproveCardAuthorizationCmd(
+                { id: payload.id, tlvData: resultTlvData },
+                randomUUID()
+              )
+            ]);
+            await aggregate.flush();
+
+            const { events } = await aggregate.handleBatch([
+              new DeclineCardAuthorizationCmd(
+                { id: payload.id, tlvData: resultTlvData },
+                randomUUID()
+              )
+            ]);
+
+            assert.equal(
+              events[0].msgName,
+              CardAuthorizationDecisionFailedEvent.name
+            );
+            assert.equal(
+              (events[0] as CardAuthorizationDecisionFailedEvent).payload
+                .errorName,
+              'CardAuthorizationFinalizedError'
+            );
+          });
+
+          it('fails with GrantNotFoundError for an unknown grant', async () => {
+            const { events } = await aggregate.handleBatch([
+              new ApproveCardAuthorizationCmd(
+                { id: randomUUID(), tlvData: resultTlvData },
+                randomUUID()
+              )
+            ]);
+
+            assert.equal(
+              (events[0] as CardAuthorizationDecisionFailedEvent).payload
+                .errorName,
+              'GrantNotFoundError'
+            );
+          });
         });
 
         async function makeCardGrantCmd(

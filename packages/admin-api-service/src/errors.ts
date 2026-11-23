@@ -2,6 +2,7 @@
 
 import {
   AuthClientAlreadyExistsError,
+  AuthClientCardAuthorizationFinalizedError,
   AuthClientContinuationTooFastError,
   AuthClientDuplicateGrantError,
   AuthClientGrantNotFoundError,
@@ -12,6 +13,7 @@ import {
   AuthClientInvalidInputError,
   AuthClientInvalidInteractionError,
   AuthClientInvalidRotationError,
+  AuthClientNotCardAuthorizationGrantError,
   AuthClientNotFoundError,
   AuthClientPermissionDeniedError,
   AuthClientUnauthorizedRequestError,
@@ -25,6 +27,7 @@ const HTTP_STATUS_BY_ERROR_NAME: Record<string, number> = {
   [AuthClientUnauthorizedRequestError.name]: 401,
   [AuthClientInvalidInputError.name]: 400,
   [AuthClientInvalidGrantInputError.name]: 400,
+  [AuthClientNotCardAuthorizationGrantError.name]: 400,
   [AuthClientNotFoundError.name]: 404,
   [AuthClientGrantNotFoundError.name]: 404,
   [AuthClientUnknownAccessTokenError.name]: 404,
@@ -36,7 +39,8 @@ const HTTP_STATUS_BY_ERROR_NAME: Record<string, number> = {
   [AuthClientInsufficientGrantError.name]: 409,
   [AuthClientInvalidInteractionError.name]: 409,
   [AuthClientAlreadyExistsError.name]: 409,
-  [AuthClientDuplicateGrantError.name]: 409
+  [AuthClientDuplicateGrantError.name]: 409,
+  [AuthClientCardAuthorizationFinalizedError.name]: 409
 };
 
 export function httpStatusFromAuthClientError(err: unknown): number {

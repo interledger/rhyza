@@ -4,7 +4,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 import { GrantEntity } from '../src/grant/entity';
 import {
+  CardAuthorizationFinalizedError,
   CardAuthorizationTimeoutError,
+  NotCardAuthorizationGrantError,
   ContinuationTooFastError,
   InvalidContinuationError,
   InvalidGrantError,
@@ -371,6 +373,72 @@ describe('GrantEntity', () => {
 
       assert.throws(() => GrantEntity.create(input), InvalidGrantInputError);
     });
+  });
+
+  describe('card authorization decision', () => {
+    const resultTlvData = '8A023030910A0102030405060708090A';
+
+    function makeCardGrant(overrides: Partial<IGrant> = {}): GrantEntity {
+      const entity = GrantEntity.createCardAuthorization({
+        ...makeCreateGrantInput({ accesses: [makeCardAccess()] }),
+        cardAuthorizationDeadline: new Date(Date.now() + 10_000)
+      });
+      return GrantEntity.fromObject({ ...entity.toObject(), ...overrides });
+    }
+
+    for (const decision of ['approve', 'decline'] as const) {
+      const decide = (grant: GrantEntity, tlvData = resultTlvData) =>
+        decision === 'approve'
+          ? grant.approveCardAuthorization(tlvData)
+          : grant.declineCardAuthorization(tlvData);
+
+      describe(decision, () => {
+        it('stores the result tlvData next to the requestId', () => {
+          const grant = makeCardGrant();
+          const [{ cardAuthorization }] = grant.accesses ?? [];
+
+          decide(grant);
+
+          assert.deepEqual(grant.accesses?.[0].cardAuthorization, {
+            requestId: cardAuthorization?.requestId,
+            tlvData: resultTlvData
+          });
+        });
+
+        it('throws NotCardAuthorizationGrantError for another grant', () => {
+          const { entity } = GrantEntity.create(makeInteractiveCreateInput());
+
+          assert.throws(() => decide(entity), NotCardAuthorizationGrantError);
+        });
+
+        it('throws CardAuthorizationFinalizedError once decided', () => {
+          const grant = makeCardGrant();
+          decide(grant);
+
+          assert.throws(() => decide(grant), CardAuthorizationFinalizedError);
+        });
+
+        it('throws CardAuthorizationFinalizedError after the deadline', () => {
+          const grant = makeCardGrant({
+            cardAuthorizationDeadline: new Date(Date.now() - 1)
+          });
+
+          assert.throws(() => decide(grant), CardAuthorizationFinalizedError);
+        });
+
+        it('throws CardAuthorizationFinalizedError when the grant is no longer pending', () => {
+          const grant = makeCardGrant({ state: GrantState.REVOKED });
+
+          assert.throws(() => decide(grant), CardAuthorizationFinalizedError);
+        });
+
+        it('throws InvalidGrantInputError without tlvData', () => {
+          const grant = makeCardGrant();
+
+          assert.throws(() => decide(grant, ''), InvalidGrantInputError);
+        });
+      });
+    }
   });
 
   describe('validateCardGrantRequest', () => {

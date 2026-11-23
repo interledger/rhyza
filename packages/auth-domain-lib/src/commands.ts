@@ -250,6 +250,25 @@ class HandleInteractionChoiceCmd extends AuthCmd {
 export class AcceptInteractionCmd extends HandleInteractionChoiceCmd {}
 export class RejectInteractionCmd extends HandleInteractionChoiceCmd {}
 
+// The issuer ASE's decision on a card authorization grant, with its result
+// tlvData (response code, authorization code, response cryptogram).
+export interface CardAuthorizationDecisionCmdPayload {
+  id: string;
+  tlvData: string;
+}
+
+class CardAuthorizationDecisionCmd extends AuthCmd {
+  payload: CardAuthorizationDecisionCmdPayload;
+
+  constructor(payload: CardAuthorizationDecisionCmdPayload, requestId: string) {
+    super(payload.id, requestId);
+    this.payload = payload;
+  }
+}
+
+export class ApproveCardAuthorizationCmd extends CardAuthorizationDecisionCmd {}
+export class DeclineCardAuthorizationCmd extends CardAuthorizationDecisionCmd {}
+
 export interface ValidateOutgoingPaymentGrantLimitCmdPayload {
   id: string;
   debitAmountValue: string;

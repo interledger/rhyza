@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { AuthClient, IPageQuery } from 'auth-client-lib';
+import {
+  AuthClient,
+  AuthClientCardAuthorizationFinalizedError,
+  AuthClientGrantNotFoundError,
+  AuthClientNotCardAuthorizationGrantError,
+  IPageQuery
+} from 'auth-client-lib';
 import { grantRoutes } from '../src/routes/grants.js';
 import { MAX_GRANT_WALLET_ADDRESSES } from '../src/pagination.js';
 
@@ -112,3 +118,70 @@ test('GET /grants accepts exactly the maximum number of wallet addresses', async
   assert.equal(response.statusCode, 200);
   assert.equal(queries[0].identifiers?.length, MAX_GRANT_WALLET_ADDRESSES);
 });
+
+/** Records the decisions the routes hand to the auth client. */
+function appWithCardAuthorizationDecisions(error?: Error) {
+  const calls: { method: string; id: string; tlvData: string }[] = [];
+  const record = (method: string) => async (id: string, tlvData: string) => {
+    calls.push({ method, id, tlvData });
+    if (error) throw error;
+    return { id };
+  };
+  const app = Fastify();
+  app.register(grantRoutes, {
+    authClient: {
+      approveCardAuthorization: record('approveCardAuthorization'),
+      declineCardAuthorization: record('declineCardAuthorization')
+    } as unknown as AuthClient
+  });
+  return { app, calls };
+}
+
+for (const [path, method] of [
+  ['approve-card-authorization', 'approveCardAuthorization'],
+  ['decline-card-authorization', 'declineCardAuthorization']
+] as const) {
+  const grantId = '00000000-0000-0000-0000-000000000000';
+  const url = `/grants/${grantId}/${path}`;
+
+  test(`POST /grants/:id/${path} sends the decision with its tlvData`, async () => {
+    const { app, calls } = appWithCardAuthorizationDecisions();
+
+    const response = await app.inject({
+      method: 'POST',
+      url,
+      payload: { tlvData: '8A023030' }
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { id: grantId });
+    assert.deepEqual(calls, [{ method, id: grantId, tlvData: '8A023030' }]);
+  });
+
+  test(`POST /grants/:id/${path} answers 400 without tlvData`, async () => {
+    const { app, calls } = appWithCardAuthorizationDecisions();
+
+    const response = await app.inject({ method: 'POST', url, payload: {} });
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(calls.length, 0);
+  });
+
+  for (const [error, statusCode] of [
+    [new AuthClientNotCardAuthorizationGrantError(), 400],
+    [new AuthClientGrantNotFoundError(), 404],
+    [new AuthClientCardAuthorizationFinalizedError(), 409]
+  ] as const) {
+    test(`POST /grants/:id/${path} answers ${statusCode} for ${error.name}`, async () => {
+      const { app } = appWithCardAuthorizationDecisions(error);
+
+      const response = await app.inject({
+        method: 'POST',
+        url,
+        payload: { tlvData: '8A023030' }
+      });
+
+      assert.equal(response.statusCode, statusCode);
+    });
+  }
+}

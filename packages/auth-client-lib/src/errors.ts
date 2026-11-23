@@ -34,6 +34,8 @@ export class AuthClientInsufficientGrantError extends AuthClientError {}
 export class AuthClientInvalidInteractionError extends AuthClientError {}
 export class AuthClientDuplicateGrantError extends AuthClientError {}
 export class AuthClientCardAuthorizationTimeoutError extends AuthClientError {}
+export class AuthClientNotCardAuthorizationGrantError extends AuthClientError {}
+export class AuthClientCardAuthorizationFinalizedError extends AuthClientError {}
 
 // Fallbacks, used when the auth BC did not send a domain error name (or sent
 // one this client does not know about). One per gRPC status code we map.
@@ -83,6 +85,10 @@ function clientErrorFromDomainName(
       return new AuthClientInvalidRotationError(message);
     case AuthErrorName.CardAuthorizationTimeout:
       return new AuthClientCardAuthorizationTimeoutError(message);
+    case AuthErrorName.NotCardAuthorizationGrant:
+      return new AuthClientNotCardAuthorizationGrantError(message);
+    case AuthErrorName.CardAuthorizationFinalized:
+      return new AuthClientCardAuthorizationFinalizedError(message);
     default: {
       const unhandled: never = name;
       throw new Error(`Unhandled auth error name: ${unhandled}`);

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Rhyza Admin API
-  version: 0.0.21
+  version: 0.0.22
   license:
     name: ISC
     identifier: ISC
@@ -856,6 +856,110 @@ paths:
                 $ref: '#/components/schemas/Grant'
         '404':
           description: Grant not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /grants/{id}/approve-card-authorization:
+    post:
+      summary: Approve Card Authorization
+      description: >-
+        Approve the card authorization requested in a `card_authorization.requested`
+        webhook, with the issuer's result TLV data. A decision is accepted once,
+        before the grant's card authorization deadline.
+      tags:
+        - grants
+      operationId: approveCardAuthorization
+      parameters:
+        - name: id
+          in: path
+          description: Unique identifier for the grant
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardAuthorizationDecisionRequest'
+      responses:
+        '200':
+          description: The decision is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAuthorizationDecisionResponse'
+        '400':
+          description: >-
+            The request has no TLV data, or the grant is not a card
+            authorization.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Grant not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >-
+            The card authorization is already decided, no longer pending, or
+            past its deadline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /grants/{id}/decline-card-authorization:
+    post:
+      summary: Decline Card Authorization
+      description: >-
+        Decline the card authorization requested in a `card_authorization.requested`
+        webhook, with the issuer's result TLV data. A decision is accepted once,
+        before the grant's card authorization deadline.
+      tags:
+        - grants
+      operationId: declineCardAuthorization
+      parameters:
+        - name: id
+          in: path
+          description: Unique identifier for the grant
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardAuthorizationDecisionRequest'
+      responses:
+        '200':
+          description: The decision is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardAuthorizationDecisionResponse'
+        '400':
+          description: >-
+            The request has no TLV data, or the grant is not a card
+            authorization.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Grant not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >-
+            The card authorization is already decided, no longer pending, or
+            past its deadline.
           content:
             application/json:
               schema:
@@ -1716,6 +1820,29 @@ components:
         interaction:
           $ref: '#/components/schemas/Interaction'
           description: The grant's interaction session.
+    CardAuthorizationDecisionRequest:
+      type: object
+      description: The issuer's decision on a card authorization.
+      required:
+        - tlvData
+      properties:
+        tlvData:
+          type: string
+          minLength: 1
+          description: >-
+            The issuer's result as EMV TLV data (response code, authorization
+            code, response cryptogram).
+      additionalProperties: false
+    CardAuthorizationDecisionResponse:
+      type: object
+      description: The result of deciding a card authorization.
+      required:
+        - id
+      properties:
+        id:
+          type: string
+          description: The unique identifier of the grant.
+      additionalProperties: false
     GrantRevokeResponse:
       type: object
       description: The result of revoking a grant.

@@ -6,6 +6,7 @@ import {
   IGrantPageOpts,
   IGrantRepository,
   IRevokedGrantUpdate,
+  IDecidedCardAuthorizationGrantUpdate,
   IRotatedGrantUpdate,
   IUpdatedSpentAmountGrant
 } from '../../src/grant/interfaces';
@@ -70,6 +71,17 @@ export class MockGrantRepo implements IGrantRepository {
         ...existing,
         state: update.state
       });
+    }
+  }
+
+  async storeDecidedCardAuthorizationGrants(
+    grants: IDecidedCardAuthorizationGrantUpdate[]
+  ): Promise<void> {
+    for (const update of grants) {
+      const existing = this._store.get(update.id);
+      if (!existing) continue;
+
+      this._store.set(update.id, { ...existing, accesses: update.accesses });
     }
   }
 

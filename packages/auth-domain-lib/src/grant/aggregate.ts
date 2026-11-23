@@ -1,7 +1,9 @@
 import { getErrorDetails, ILogger, IMessage } from 'common-types-lib';
 import {
+  ApproveCardAuthorizationCmd,
   ContinueGrantCmd,
   CreateCardAuthorizationGrantCmd,
+  DeclineCardAuthorizationCmd,
   CreateGrantCmd,
   AcceptInteractionCmd,
   RejectInteractionCmd,
@@ -44,7 +46,10 @@ import {
   OutgoingPaymentGrantLimitValidationFailedEvent,
   RevertedGrantSpentAmountEvent,
   RevertGrantSpentAmountFailedEvent,
-  CardAuthorizationRequestedEvent
+  CardAuthorizationRequestedEvent,
+  CardAuthorizationGrantApprovedEvent,
+  CardAuthorizationGrantDeclinedEvent,
+  CardAuthorizationDecisionFailedEvent
 } from './events';
 import {
   AccessAction,
@@ -66,6 +71,7 @@ import {
   IRotatedGrantUpdate,
   IRevokedGrantUpdate,
   IUpdatedSpentAmountGrant,
+  IDecidedCardAuthorizationGrantUpdate,
   ISpentAmounts,
   ISerializedSpentAmounts
 } from './interfaces';
@@ -93,6 +99,7 @@ export class GrantAggregate {
   private updatedGrantInteractions = new Set<string>(); // grant ids
   private finishedInteractiveGrantIds = new Set<string>();
   private updatedSpentAmountsGrantIds = new Set<string>();
+  private decidedCardAuthorizationGrantIds = new Set<string>();
   private walletAddressRequestMap = new Map<
     string,
     { kid: string; requestId: string }[]
@@ -186,7 +193,9 @@ export class GrantAggregate {
         cmd.msgName === RejectInteractionCmd.name ||
         cmd.msgName === FinishInteractionCmd.name ||
         cmd.msgName === ValidateOutgoingPaymentGrantLimitCmd.name ||
-        cmd.msgName === RevertGrantSpentAmountCmd.name
+        cmd.msgName === RevertGrantSpentAmountCmd.name ||
+        cmd.msgName === ApproveCardAuthorizationCmd.name ||
+        cmd.msgName === DeclineCardAuthorizationCmd.name
       ) {
         grantIdSet.add(
           (
@@ -259,6 +268,16 @@ export class GrantAggregate {
       } else if (cmd.msgName === CreateCardAuthorizationGrantCmd.name) {
         event = await this.handleCreateCardAuthorizationGrantCommand(
           cmd as CreateCardAuthorizationGrantCmd
+        );
+      } else if (cmd.msgName === ApproveCardAuthorizationCmd.name) {
+        event = this.handleCardAuthorizationDecisionCommand(
+          cmd as ApproveCardAuthorizationCmd,
+          'APPROVE'
+        );
+      } else if (cmd.msgName === DeclineCardAuthorizationCmd.name) {
+        event = this.handleCardAuthorizationDecisionCommand(
+          cmd as DeclineCardAuthorizationCmd,
+          'DECLINE'
         );
       } else if (cmd.msgName === ContinueGrantCmd.name) {
         event = await this.handleContinueGrantCommand(cmd as ContinueGrantCmd);
@@ -658,6 +677,39 @@ export class GrantAggregate {
       );
     } catch (error) {
       return new GrantRevokeFailedEvent(
+        {
+          grantId: id,
+          ...getErrorDetails(error)
+        },
+        cmd.requestId
+      );
+    }
+  }
+
+  private handleCardAuthorizationDecisionCommand(
+    cmd: ApproveCardAuthorizationCmd | DeclineCardAuthorizationCmd,
+    decision: 'APPROVE' | 'DECLINE'
+  ) {
+    const { id, tlvData } = cmd.payload;
+    try {
+      const grant = this.grantMap.get(id);
+      if (!grant) {
+        throw new GrantNotFoundError(`Grant ${id} not found`);
+      }
+
+      if (decision === 'APPROVE') {
+        grant.approveCardAuthorization(tlvData);
+      } else {
+        grant.declineCardAuthorization(tlvData);
+      }
+      this.decidedCardAuthorizationGrantIds.add(id);
+
+      const payload = { id, access: grant.accesses };
+      return decision === 'APPROVE'
+        ? new CardAuthorizationGrantApprovedEvent(payload, cmd.requestId)
+        : new CardAuthorizationGrantDeclinedEvent(payload, cmd.requestId);
+    } catch (error) {
+      return new CardAuthorizationDecisionFailedEvent(
         {
           grantId: id,
           ...getErrorDetails(error)
@@ -1224,6 +1276,24 @@ export class GrantAggregate {
       );
     }
 
+    if (this.decidedCardAuthorizationGrantIds.size > 0) {
+      const decidedGrants: IDecidedCardAuthorizationGrantUpdate[] = [];
+      for (const id of this.decidedCardAuthorizationGrantIds) {
+        const grant = this.grantMap.get(id);
+        if (!grant?.accesses) {
+          this._logger.error(
+            `Grant ${id} missing from grantMap during card authorization flush`
+          );
+          continue;
+        }
+        decidedGrants.push({ id: grant.id, accesses: grant.accesses });
+      }
+
+      promises.push(
+        this._repo.storeDecidedCardAuthorizationGrants(decidedGrants)
+      );
+    }
+
     // TODO handle gracefully
     try {
       await Promise.all(promises);
@@ -1240,6 +1310,7 @@ export class GrantAggregate {
       this.updatedGrantInteractions.clear();
       this.finishedInteractiveGrantIds.clear();
       this.updatedSpentAmountsGrantIds.clear();
+      this.decidedCardAuthorizationGrantIds.clear();
       this.clientKeysToResolve = [];
       this.requestIdToClientKeyMap.clear();
       this.requestIdToClientNameMap.clear();

@@ -13,6 +13,9 @@ service RhyzaAuth {
 	rpc RevokeGrant(RevokeGrantRequest) returns (RevokeGrantResponse) {}
 	rpc ValidateOutgoingPaymentGrantLimit(ValidateOutgoingPaymentGrantLimitRequest) returns (GrantSpentAmountsResponse) {}
 	rpc AdminRevokeGrant(AdminRevokeGrantRequest) returns (RevokeGrantResponse) {}
+	// The issuer ASE's decision on a card authorization grant.
+	rpc ApproveCardAuthorization(CardAuthorizationDecisionRequest) returns (CardAuthorizationDecisionResponse) {}
+	rpc DeclineCardAuthorization(CardAuthorizationDecisionRequest) returns (CardAuthorizationDecisionResponse) {}
 	// Access Token RPCs
 	rpc IntrospectToken(IntrospectTokenRequest) returns (IntrospectTokenResponse) {}
 	rpc RotateToken(RotateTokenRequest) returns (RotateTokenResponse) {}
@@ -191,6 +194,15 @@ message RevokeGrantRequest {
 
 message AdminRevokeGrantRequest {
 	string id = 1;
+}
+
+message CardAuthorizationDecisionRequest {
+	string id = 1; // grant id
+	string tlv_data = 2; // the issuer ASE's result, as EMV TLV
+}
+
+message CardAuthorizationDecisionResponse {
+	string id = 1; // grant id
 }
 
 message RevokeGrantResponse {

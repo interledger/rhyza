@@ -9,7 +9,9 @@ import {
 } from 'auth-public-types-lib';
 import {
   AuthClientAlreadyExistsError,
+  AuthClientCardAuthorizationFinalizedError,
   AuthClientCardAuthorizationTimeoutError,
+  AuthClientNotCardAuthorizationGrantError,
   AuthClientDuplicateGrantError,
   AuthClientError,
   AuthClientGrantNotFoundError,
@@ -78,6 +80,24 @@ describe('clientErrorFromGrpcError', () => {
       errorFor(AuthErrorName.CardAuthorizationTimeout, status.UNAVAILABLE)
         .constructor,
       AuthClientCardAuthorizationTimeoutError
+    );
+  });
+
+  test('maps a not card authorization grant error', () => {
+    assert.equal(
+      errorFor(AuthErrorName.NotCardAuthorizationGrant, status.INVALID_ARGUMENT)
+        .constructor,
+      AuthClientNotCardAuthorizationGrantError
+    );
+  });
+
+  test('maps a card authorization finalized error', () => {
+    assert.equal(
+      errorFor(
+        AuthErrorName.CardAuthorizationFinalized,
+        status.FAILED_PRECONDITION
+      ).constructor,
+      AuthClientCardAuthorizationFinalizedError
     );
   });
 

@@ -31,6 +31,8 @@ import {
   RotateTokenRequest as PbRotateTokenRequest,
   RevokeTokenRequest as PbRevokeTokenRequest,
   AccessItem as PbAccessItem,
+  CardAuthorizationDecisionRequest as PbCardAuthorizationDecisionRequest,
+  CardAuthorizationDecisionResponse as PbCardAuthorizationDecisionResponse,
   CardAuthorization as PbCardAuthorization,
   PinWorkingKey as PbPinWorkingKey,
   SubjectId as PbSubjectId,
@@ -41,6 +43,7 @@ import {
   AccessItem,
   AccessLimits,
   CardAuthorization,
+  CardAuthorizationDecisionResult,
   ContinueGrantResult,
   CreateGrantOptions,
   CreateGrantResult,
@@ -301,6 +304,62 @@ export class AuthClient {
           }
         }
       );
+    });
+  }
+
+  // The issuer ASE's decision on a card authorization grant, with its result
+  // tlvData. Resolves once the Auth BC has recorded it.
+  approveCardAuthorization(
+    id: string,
+    tlvData: string
+  ): Promise<CardAuthorizationDecisionResult> {
+    return this.decideCardAuthorization('approve', id, tlvData);
+  }
+
+  declineCardAuthorization(
+    id: string,
+    tlvData: string
+  ): Promise<CardAuthorizationDecisionResult> {
+    return this.decideCardAuthorization('decline', id, tlvData);
+  }
+
+  private decideCardAuthorization(
+    decision: 'approve' | 'decline',
+    id: string,
+    tlvData: string
+  ): Promise<CardAuthorizationDecisionResult> {
+    const request = new PbCardAuthorizationDecisionRequest();
+    request.setId(id);
+    request.setTlvData(tlvData);
+
+    const callback =
+      (
+        resolve: (result: CardAuthorizationDecisionResult) => void,
+        reject: (error: unknown) => void
+      ) =>
+      (
+        error: ServiceError | null,
+        response: PbCardAuthorizationDecisionResponse
+      ) => {
+        if (error) {
+          reject(clientErrorFromGrpcError(error));
+        } else {
+          resolve({ id: response.getId() });
+        }
+      };
+
+    return new Promise((resolve, reject) => {
+      if (decision === 'approve') {
+        this._grpcClient.approveCardAuthorization(
+          request,
+          callback(resolve, reject)
+        );
+      } else {
+        this._grpcClient.declineCardAuthorization(
+          request,
+          callback(resolve, reject)
+        );
+      }
     });
   }
 

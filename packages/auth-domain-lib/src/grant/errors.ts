@@ -99,3 +99,20 @@ export class CardAuthorizationTimeoutError extends Unavailable {
     this.name = this.constructor.name;
   }
 }
+
+// An approve or decline callback for a grant that isn't a card authorization.
+export class NotCardAuthorizationGrantError extends InvalidArgument {
+  constructor(message?: string) {
+    super(message);
+    this.name = this.constructor.name;
+  }
+}
+
+// An approve or decline callback after the decision deadline, or for a card
+// authorization that is already decided or no longer pending.
+export class CardAuthorizationFinalizedError extends FailedPrecondition {
+  constructor(message?: string) {
+    super(message);
+    this.name = this.constructor.name;
+  }
+}

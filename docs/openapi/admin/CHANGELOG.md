@@ -1,3 +1,21 @@
+# API Changelog 0.0.21 vs. 0.0.22
+
+
+## API Changes
+
+### POST /grants/{id}/approve-card-authorization
+-  endpoint added
+
+
+### POST /grants/{id}/decline-card-authorization
+-  endpoint added
+
+
+
+
+
+
+
 # API Changelog 0.0.20 vs. 0.0.21
 
 

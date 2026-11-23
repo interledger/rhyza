@@ -8,6 +8,8 @@ import {
 import {
   CreateGrantCmd,
   CreateCardAuthorizationGrantCmd,
+  ApproveCardAuthorizationCmd,
+  DeclineCardAuthorizationCmd,
   ContinueGrantCmd,
   RevokeGrantCmd,
   AdminRevokeGrantCmd,
@@ -73,6 +75,8 @@ export class AuthCommandHandler {
         case FinishInteractionCmd.name:
         case ValidateOutgoingPaymentGrantLimitCmd.name:
         case RevertGrantSpentAmountCmd.name:
+        case ApproveCardAuthorizationCmd.name:
+        case DeclineCardAuthorizationCmd.name:
           commandMessages.push(msg);
           break;
         default:

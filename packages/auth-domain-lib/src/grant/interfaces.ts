@@ -263,6 +263,11 @@ export interface IRevokedGrantUpdate {
   state: GrantState;
 }
 
+export interface IDecidedCardAuthorizationGrantUpdate {
+  id: string;
+  accesses: IAccessItem[];
+}
+
 export interface IUpdatedSpentAmountGrant {
   id: string;
   spentAmounts: ISpentAmounts;
@@ -285,6 +290,9 @@ export interface IGrantRepository {
   storeRevokedTokens(tokens: IAccessToken[]): Promise<void>;
   storeUpdatedSpentAmountGrants(
     grants: IUpdatedSpentAmountGrant[]
+  ): Promise<void>;
+  storeDecidedCardAuthorizationGrants(
+    grants: IDecidedCardAuthorizationGrantUpdate[]
   ): Promise<void>;
   fetchById(id: string): Promise<IGrant | undefined>;
   fetchByIds(ids: string[]): Promise<IGrant[]>;

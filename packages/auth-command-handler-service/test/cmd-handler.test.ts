@@ -19,6 +19,8 @@ import {
   CreateGrantCmd,
   CreateCardAuthorizationGrantCmd,
   CardAuthorizationRequestedEvent,
+  ApproveCardAuthorizationCmd,
+  CardAuthorizationGrantApprovedEvent,
   CreateGrantCmdPayload,
   GrantAggregate,
   GrantCreatedEvent,
@@ -82,6 +84,14 @@ class InMemoryGrantRepo implements IGrantRepository {
       const grant = this._store.get(id);
       return grant ? [grant] : [];
     });
+  }
+  async storeDecidedCardAuthorizationGrants(
+    grants: { id: string; accesses: IGrant['accesses'] }[]
+  ): Promise<void> {
+    for (const { id, accesses } of grants) {
+      const grant = this._store.get(id);
+      if (grant) this._store.set(id, { ...grant, accesses });
+    }
   }
 }
 
@@ -175,7 +185,7 @@ describe('AuthCommandHandler — grant creation', () => {
 });
 
 describe('AuthCommandHandler — card authorization grant creation', () => {
-  test('CreateCardAuthorizationGrantCmd yields CardAuthorizationRequestedEvent', async () => {
+  test('CreateCardAuthorizationGrantCmd yields CardAuthorizationRequestedEvent, and ApproveCardAuthorizationCmd its decision', async () => {
     const { producer, consumer } = await startedHandler();
     const keys = generateTestKeys();
 
@@ -219,6 +229,17 @@ describe('AuthCommandHandler — card authorization grant creation', () => {
     assert.ok(event, 'expected a CardAuthorizationRequestedEvent');
     assert.equal(event.payload.id, id);
     assert.equal(event.requestId, requestId);
+
+    await consumer.deliver([
+      new ApproveCardAuthorizationCmd({ id, tlvData: '8A023030' }, randomUUID())
+    ]);
+
+    assert.ok(
+      producer.sent.find(
+        (m) => m.msgName === CardAuthorizationGrantApprovedEvent.name
+      ),
+      'expected a CardAuthorizationGrantApprovedEvent'
+    );
   });
 });
 

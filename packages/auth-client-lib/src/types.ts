@@ -195,3 +195,7 @@ export interface FinishInteractionResult {
   interactRef: string;
   finishUri?: string;
 }
+
+export interface CardAuthorizationDecisionResult {
+  id: string;
+}

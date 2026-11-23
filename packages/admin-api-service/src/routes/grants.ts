@@ -117,6 +117,53 @@ export async function grantRoutes(
     }
   });
 
+  // The issuer ASE's answer to a card_authorization.requested webhook.
+  server.post<{
+    Params: operations['approveCardAuthorization']['parameters']['path'];
+    Body: components['schemas']['CardAuthorizationDecisionRequest'];
+  }>('/grants/:id/approve-card-authorization', async (request, reply) => {
+    const { id } = request.params;
+    const tlvData = request.body?.tlvData;
+    if (typeof tlvData !== 'string' || !tlvData) {
+      return reply.status(400).send({ error: 'tlvData is required' });
+    }
+
+    try {
+      const result = await authClient.approveCardAuthorization(id, tlvData);
+
+      return reply.status(200).send(result);
+    } catch (error) {
+      server.log.error(error);
+      const httpStatus = httpStatusFromAuthClientError(error);
+      return reply
+        .status(httpStatus)
+        .send(isAuthClientError(error) ? { error: error.message } : { error });
+    }
+  });
+
+  server.post<{
+    Params: operations['declineCardAuthorization']['parameters']['path'];
+    Body: components['schemas']['CardAuthorizationDecisionRequest'];
+  }>('/grants/:id/decline-card-authorization', async (request, reply) => {
+    const { id } = request.params;
+    const tlvData = request.body?.tlvData;
+    if (typeof tlvData !== 'string' || !tlvData) {
+      return reply.status(400).send({ error: 'tlvData is required' });
+    }
+
+    try {
+      const result = await authClient.declineCardAuthorization(id, tlvData);
+
+      return reply.status(200).send(result);
+    } catch (error) {
+      server.log.error(error);
+      const httpStatus = httpStatusFromAuthClientError(error);
+      return reply
+        .status(httpStatus)
+        .send(isAuthClientError(error) ? { error: error.message } : { error });
+    }
+  });
+
   server.post<{
     Params: {
       id: string;

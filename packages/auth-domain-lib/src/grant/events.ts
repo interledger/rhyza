@@ -162,6 +162,12 @@ export abstract class AuthDomainEvent extends DomainEvent {
   ): evt is CardAuthorizationGrantDeclinedEvent {
     return evt.msgName === CardAuthorizationGrantDeclinedEvent.name;
   }
+
+  static isCardAuthorizationDecisionFailedEvent(
+    evt: DomainEvent
+  ): evt is CardAuthorizationDecisionFailedEvent {
+    return evt.msgName === CardAuthorizationDecisionFailedEvent.name;
+  }
 }
 
 export interface GrantCreatedPayload {
@@ -560,6 +566,23 @@ export class CardAuthorizationGrantDeclinedEvent extends AuthDomainEvent {
     requestId?: string
   ) {
     super(payload.id, requestId);
+    this.payload = payload;
+  }
+}
+
+export type CardAuthorizationDecisionFailedPayload = GrantDomainErrorPayload;
+
+// An approve or decline callback the Auth BC rejected. Only the callback's
+// RPC is answered: the waiting createGrantWithCardAuthorization keeps waiting.
+export class CardAuthorizationDecisionFailedEvent extends AuthDomainEvent {
+  payload: CardAuthorizationDecisionFailedPayload;
+
+  constructor(
+    payload: CardAuthorizationDecisionFailedPayload,
+    requestId?: string
+  ) {
+    super(payload.grantId, requestId);
+    this.isErrorEvent = true;
     this.payload = payload;
   }
 }

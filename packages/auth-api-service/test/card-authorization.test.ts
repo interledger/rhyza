@@ -8,11 +8,16 @@ import {
   AUTH_ERROR_NAME_METADATA_KEY,
   AuthErrorName,
   CardAuthorization,
+  CardAuthorizationDecisionRequest,
+  CardAuthorizationDecisionResponse,
   CreateGrantResponse,
   GrantRequest,
   SignatureData
 } from 'auth-public-types-lib';
 import {
+  ApproveCardAuthorizationCmd,
+  CardAuthorizationDecisionFailedEvent,
+  DeclineCardAuthorizationCmd,
   CardAuthorizationGrantApprovedEvent,
   CardAuthorizationGrantDeclinedEvent,
   CardAuthorizationRequestedEvent,
@@ -302,5 +307,120 @@ describe('createGrant', () => {
     // Answer the RPC so its timer doesn't keep the test running.
     await harness.deliver(failedEvent(cmd));
     await answered;
+  });
+});
+
+describe('approveCardAuthorization and declineCardAuthorization', () => {
+  // Calls the decision handler for `Cmd` the way gRPC would.
+  function decide(
+    server: AuthServiceServer,
+    Cmd:
+      | typeof ApproveCardAuthorizationCmd
+      | typeof DeclineCardAuthorizationCmd,
+    grantId: string
+  ) {
+    const request = new CardAuthorizationDecisionRequest();
+    request.setId(grantId);
+    request.setTlvData('8A023030');
+    let resolve!: (
+      args: [ServiceError | null, CardAuthorizationDecisionResponse?]
+    ) => void;
+    const answered = new Promise<
+      [ServiceError | null, CardAuthorizationDecisionResponse?]
+    >((r) => (resolve = r));
+    const handler = (
+      server as unknown as {
+        _cardAuthorizationDecisionHandler(
+          Cmd: unknown
+        ): (call: unknown, callback: unknown) => Promise<void>;
+      }
+    )._cardAuthorizationDecisionHandler(Cmd);
+    const started = handler(
+      { request, getDeadline: () => Infinity },
+      (
+        error: ServiceError | null,
+        response?: CardAuthorizationDecisionResponse
+      ) => resolve([error, response])
+    );
+    return { answered, started };
+  }
+
+  for (const [Cmd, Event] of [
+    [ApproveCardAuthorizationCmd, CardAuthorizationGrantApprovedEvent],
+    [DeclineCardAuthorizationCmd, CardAuthorizationGrantDeclinedEvent]
+  ] as const) {
+    it(`${Event.name} answers both the callback and the waiting grant request`, async () => {
+      const harness = makeHarness();
+      const grantRequest = call(
+        harness.server,
+        '_handleCreateGrantWithCardAuthorization',
+        makeGrantRequest()
+      );
+      await grantRequest.started;
+      const [createCmd] = harness.sent;
+      const grantId = createCmd.payload.id;
+      await harness.deliver(requestedEvent(createCmd));
+
+      const callback = decide(harness.server, Cmd, grantId);
+      await callback.started;
+      const decisionCmd = harness.sent[1] as unknown as InstanceType<
+        typeof Cmd
+      >;
+      assert.equal(decisionCmd.msgName, Cmd.name);
+      assert.deepEqual(decisionCmd.payload, {
+        id: grantId,
+        tlvData: '8A023030'
+      });
+
+      await harness.deliver(new Event({ id: grantId }, decisionCmd.requestId));
+
+      const [callbackError, callbackResponse] = await callback.answered;
+      assert.equal(callbackError, null);
+      assert.equal(callbackResponse?.getId(), grantId);
+      const [grantError, grantResponse] = await grantRequest.answered;
+      assert.equal(grantError, null);
+      assert.equal(grantResponse?.getId(), grantId);
+    });
+  }
+
+  it('answers only the callback when the decision is rejected', async () => {
+    const harness = makeHarness(50);
+    const grantRequest = call(
+      harness.server,
+      '_handleCreateGrantWithCardAuthorization',
+      makeGrantRequest()
+    );
+    await grantRequest.started;
+    const [createCmd] = harness.sent;
+    await harness.deliver(requestedEvent(createCmd));
+
+    const callback = decide(
+      harness.server,
+      ApproveCardAuthorizationCmd,
+      createCmd.payload.id
+    );
+    await callback.started;
+    const decisionCmd = harness.sent[1];
+    await harness.deliver(
+      new CardAuthorizationDecisionFailedEvent(
+        {
+          grantId: createCmd.payload.id,
+          errorName: AuthErrorName.CardAuthorizationFinalized,
+          errorType: 'FailedPrecondition',
+          message: 'card authorization finalized'
+        },
+        decisionCmd.requestId
+      )
+    );
+
+    const [callbackError] = await callback.answered;
+    assert.equal(callbackError?.code, status.FAILED_PRECONDITION);
+    assert.equal(
+      errorName(callbackError),
+      AuthErrorName.CardAuthorizationFinalized
+    );
+    // The grant request is still waiting, so it ends as a timeout.
+    const [grantError] = await grantRequest.answered;
+    assert.equal(errorName(grantError), AuthErrorName.CardAuthorizationTimeout);
   });
 });

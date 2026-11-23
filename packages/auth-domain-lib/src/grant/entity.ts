@@ -2,7 +2,9 @@ import * as crypto from 'crypto';
 import { isDeepStrictEqual } from 'util';
 import { v4 as uuid } from 'uuid';
 import {
+  CardAuthorizationFinalizedError,
   CardAuthorizationTimeoutError,
+  NotCardAuthorizationGrantError,
   ContinuationTooFastError,
   InvalidContinuationError,
   InvalidGrantError,
@@ -290,6 +292,41 @@ export class GrantEntity implements IGrant {
     });
     entity.stateTransition(GrantState.PENDING);
     return entity;
+  }
+
+  // The issuer ASE approves the card authorization with its result tlvData.
+  approveCardAuthorization(tlvData: string): void {
+    this.recordCardAuthorizationResult(tlvData);
+  }
+
+  // The issuer ASE declines the card authorization with its result tlvData.
+  declineCardAuthorization(tlvData: string): void {
+    this.recordCardAuthorizationResult(tlvData);
+  }
+
+  // Stores the issuer ASE's result tlvData on the card access. A decision is
+  // accepted once, while the grant is PENDING and before its deadline: the
+  // result tlvData marks the card authorization as decided.
+  private recordCardAuthorizationResult(tlvData: string): void {
+    const cardAccess = this._accesses?.find(
+      (access) => access.cardAuthorization
+    );
+    if (!cardAccess?.cardAuthorization || !this._cardAuthorizationDeadline) {
+      throw new NotCardAuthorizationGrantError();
+    }
+    if (
+      this._state !== GrantState.PENDING ||
+      cardAccess.cardAuthorization.tlvData ||
+      Date.now() > this._cardAuthorizationDeadline.getTime()
+    ) {
+      throw new CardAuthorizationFinalizedError();
+    }
+    if (!tlvData) throw new InvalidGrantInputError();
+
+    cardAccess.cardAuthorization = {
+      ...cardAccess.cardAuthorization,
+      tlvData
+    };
   }
 
   // A card grant request has one outgoing-payment access carrying

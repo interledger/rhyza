@@ -5,6 +5,7 @@ import {
   IGrantPageOpts,
   IGrantRepository,
   IRevokedGrantUpdate,
+  IDecidedCardAuthorizationGrantUpdate,
   IRotatedGrantUpdate,
   IContinuedGrantUpdate,
   IFinishedInteractiveGrantUpdate,
@@ -341,6 +342,31 @@ export class MongoDbGrantRepo implements IGrantRepository {
       this._logger.error(err);
       throw new Error(
         `Unable to store finished interactive grants - error: ${(err as Error).message}`
+      );
+    }
+  }
+
+  async storeDecidedCardAuthorizationGrants(
+    grants: IDecidedCardAuthorizationGrantUpdate[]
+  ): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    if (grants.length === 0) return;
+
+    try {
+      await this._grantCollection.bulkWrite(
+        grants.map((grant) => ({
+          updateOne: {
+            filter: { id: grant.id },
+            update: { $set: { accesses: grant.accesses } }
+          }
+        })),
+        { ordered: false }
+      );
+    } catch (err) {
+      this._logger.error(err);
+      throw new Error(
+        `Unable to store decided card authorization grants - error: ${(err as Error).message}`
       );
     }
   }

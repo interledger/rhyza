@@ -20,6 +20,8 @@ import {
   ContinueGrantRequest,
   RevokeGrantRequest,
   AdminRevokeGrantRequest,
+  CardAuthorizationDecisionRequest,
+  CardAuthorizationDecisionResponse,
   IntrospectTokenRequest,
   RotateTokenRequest,
   RevokeTokenRequest,
@@ -65,6 +67,8 @@ import {
   toServiceError
 } from './errors';
 import {
+  ApproveCardAuthorizationCmd,
+  DeclineCardAuthorizationCmd,
   CreateCardAuthorizationGrantCmd,
   CreateGrantCmd,
   CreateGrantCmdPayload,
@@ -192,6 +196,8 @@ export class AuthServiceServer {
       revokeGrant: this._handleUnary.bind(this),
       validateOutgoingPaymentGrantLimit: this._handleUnary.bind(this),
       adminRevokeGrant: this._handleUnary.bind(this),
+      approveCardAuthorization: this._handleApproveCardAuthorization.bind(this),
+      declineCardAuthorization: this._handleDeclineCardAuthorization.bind(this),
       introspectToken: this._handleUnary.bind(this),
       rotateToken: this._handleUnary.bind(this),
       revokeToken: this._handleUnary.bind(this),
@@ -796,7 +802,7 @@ export class AuthServiceServer {
     await this._msgProducer.send(cmd);
   }
 
-  private _handleCardAuthorizationDecision(
+  private _resolveCardAuthorizationWait(
     event:
       | CardAuthorizationGrantApprovedEvent
       | CardAuthorizationGrantDeclinedEvent
@@ -808,6 +814,50 @@ export class AuthServiceServer {
     clearTimeout(pending.timer);
     this._cardAuthorizationResponseMap.delete(grantId);
     pending.callback(null, this._toCreateGrantResponse(event.payload));
+  }
+
+  // Sends the issuer ASE's decision to the Auth BC. The same handler serves
+  // both RPCs, as they share a request message.
+  private async _handleApproveCardAuthorization(
+    call: ServerUnaryCall<
+      CardAuthorizationDecisionRequest,
+      CardAuthorizationDecisionResponse
+    >,
+    callback: sendUnaryData<CardAuthorizationDecisionResponse>
+  ): Promise<void> {
+    const commandId = crypto.randomUUID();
+    this._storePendingResponse(commandId, call, callback);
+
+    await this._msgProducer.send(
+      new ApproveCardAuthorizationCmd(
+        {
+          id: call.request.getId(),
+          tlvData: call.request.getTlvData()
+        },
+        commandId
+      )
+    );
+  }
+
+  private async _handleDeclineCardAuthorization(
+    call: ServerUnaryCall<
+      CardAuthorizationDecisionRequest,
+      CardAuthorizationDecisionResponse
+    >,
+    callback: sendUnaryData<CardAuthorizationDecisionResponse>
+  ): Promise<void> {
+    const commandId = crypto.randomUUID();
+    this._storePendingResponse(commandId, call, callback);
+
+    await this._msgProducer.send(
+      new DeclineCardAuthorizationCmd(
+        {
+          id: call.request.getId(),
+          tlvData: call.request.getTlvData()
+        },
+        commandId
+      )
+    );
   }
 
   private _toCreateGrantResponse(
@@ -897,14 +947,13 @@ export class AuthServiceServer {
   private async _handleResponseEvent(message: IMessage): Promise<void> {
     const event = message as AuthDomainEvent;
 
-    // Decisions come from the Admin API callback's request, so they are
-    // matched by grant id rather than requestId.
+    // A decision answers two RPCs: the waiting card grant request, matched by
+    // grant id, and the Admin API callback, matched by requestId below.
     if (
       AuthDomainEvent.isCardAuthorizationGrantApprovedEvent(event) ||
       AuthDomainEvent.isCardAuthorizationGrantDeclinedEvent(event)
     ) {
-      this._handleCardAuthorizationDecision(event);
-      return;
+      this._resolveCardAuthorizationWait(event);
     }
 
     const requestId = message.requestId;
@@ -913,7 +962,20 @@ export class AuthServiceServer {
     const pending = this._responseMap.get(requestId);
     if (!pending) return;
 
-    if (AuthDomainEvent.isCardAuthorizationRequestedEvent(event)) {
+    if (
+      AuthDomainEvent.isCardAuthorizationGrantApprovedEvent(event) ||
+      AuthDomainEvent.isCardAuthorizationGrantDeclinedEvent(event)
+    ) {
+      const response = new CardAuthorizationDecisionResponse();
+      response.setId(event.payload.id);
+      this._resolvePendingResponse(pending, requestId, null, response);
+    } else if (AuthDomainEvent.isCardAuthorizationDecisionFailedEvent(event)) {
+      this._resolvePendingResponse(
+        pending,
+        requestId,
+        toServiceError(event.payload)
+      );
+    } else if (AuthDomainEvent.isCardAuthorizationRequestedEvent(event)) {
       const grantId = event.payload.id;
       this._responseMap.delete(requestId);
       pending.grantId = grantId;

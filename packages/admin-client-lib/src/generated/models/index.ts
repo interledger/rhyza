@@ -9,6 +9,8 @@ export * from './AssetCreate';
 export * from './AssetCreateResponse';
 export * from './AssetsResponse';
 export * from './CancelPayment200Response';
+export * from './CardAuthorizationDecisionRequest';
+export * from './CardAuthorizationDecisionResponse';
 export * from './Client';
 export * from './CompletedQuote';
 export * from './CreatePaymentRequest';
