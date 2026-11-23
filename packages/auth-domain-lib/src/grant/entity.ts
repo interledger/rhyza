@@ -67,6 +67,13 @@ export type CreateGrantInput = Omit<
 
 type SpentAmountType = 'debit' | 'receive';
 
+// What a card authorization decision hands back for the grant response.
+export interface ICardAuthorizationDecision {
+  accessToken: IAccessToken;
+  continueId: string;
+  continueToken: string;
+}
+
 function generateContinueToken(): string {
   return crypto.randomBytes(16).toString('hex').toUpperCase();
 }
@@ -295,19 +302,51 @@ export class GrantEntity implements IGrant {
   }
 
   // The issuer ASE approves the card authorization with its result tlvData.
-  approveCardAuthorization(tlvData: string): void {
+  // The grant is issued, so the access token's expiry starts now rather than
+  // when the grant was requested.
+  approveCardAuthorization(tlvData: string): ICardAuthorizationDecision {
     this.recordCardAuthorizationResult(tlvData);
+    this.stateTransition(GrantState.ISSUED);
+    this.issueContinueCredentials();
+    return {
+      accessToken: this.createAccessToken(),
+      continueId: this._continueId as string,
+      continueToken: this._continueToken as string
+    };
   }
 
   // The issuer ASE declines the card authorization with its result tlvData.
-  declineCardAuthorization(tlvData: string): void {
-    this.recordCardAuthorizationResult(tlvData);
+  // The client still gets a normal grant response, so the access token and
+  // continue handle are issued, but they are revoked straight away and the
+  // receiveAmount limit is set to 0. The 0 limit is Rhyza's convention for a
+  // declined card authorization; the outcome itself is in the result tlvData.
+  // Revoking clears the grant's continue credentials, so the ones issued here
+  // are returned for the response only.
+  declineCardAuthorization(tlvData: string): ICardAuthorizationDecision {
+    const cardAccess = this.recordCardAuthorizationResult(tlvData);
+    if (cardAccess.limits) {
+      // Limit amounts are decimal strings at runtime (they arrive over gRPC
+      // and are compared as BigInt(value) > limit), so 0 is set the same way.
+      cardAccess.limits = {
+        ...cardAccess.limits,
+        receiveAmount: '0' as unknown as bigint
+      };
+    }
+    this.issueContinueCredentials();
+    const decision = {
+      accessToken: this.createAccessToken(),
+      continueId: this._continueId as string,
+      continueToken: this._continueToken as string
+    };
+    this.stateTransition(GrantState.REVOKED);
+    this.revokeAccessTokens();
+    return decision;
   }
 
   // Stores the issuer ASE's result tlvData on the card access. A decision is
   // accepted once, while the grant is PENDING and before its deadline: the
   // result tlvData marks the card authorization as decided.
-  private recordCardAuthorizationResult(tlvData: string): void {
+  private recordCardAuthorizationResult(tlvData: string): IAccessItem {
     const cardAccess = this._accesses?.find(
       (access) => access.cardAuthorization
     );
@@ -327,6 +366,7 @@ export class GrantEntity implements IGrant {
       ...cardAccess.cardAuthorization,
       tlvData
     };
+    return cardAccess;
   }
 
   // A card grant request has one outgoing-payment access carrying

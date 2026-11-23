@@ -101,7 +101,13 @@ function toAccessItemResponse(
         type: 'outgoing-payment',
         actions: toActionsResponse(item.actions) as AccessOutgoing['actions'],
         identifier: item.identifier,
-        ...(item.limits !== undefined && { limits: item.limits })
+        ...(item.limits !== undefined && { limits: item.limits }),
+        ...(item.cardAuthorization !== undefined && {
+          cardAuthorization: {
+            tlvData: item.cardAuthorization.tlvData,
+            requestId: item.cardAuthorization.requestId
+          }
+        })
       };
     case 'QUOTE':
       return {

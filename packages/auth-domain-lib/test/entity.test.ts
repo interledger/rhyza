@@ -386,6 +386,71 @@ describe('GrantEntity', () => {
       return GrantEntity.fromObject({ ...entity.toObject(), ...overrides });
     }
 
+    describe('approve', () => {
+      it('issues the grant with continue credentials and a new access token', () => {
+        const grant = makeCardGrant();
+        const approvedAt = Date.now();
+
+        const { accessToken, continueId, continueToken } =
+          grant.approveCardAuthorization(resultTlvData);
+
+        assert.equal(grant.state, GrantState.ISSUED);
+        assert.equal(grant.continueId, continueId);
+        assert.equal(grant.continueToken, continueToken);
+        assert.deepEqual(grant.accessTokens, [accessToken]);
+        assert.equal(accessToken.revokedAt, undefined);
+        // Expiry runs from the approval, not from the grant request.
+        assert.ok(accessToken.createdAt.getTime() >= approvedAt);
+        assert.equal(
+          accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+          accessToken.expiresInMs
+        );
+      });
+
+      it('keeps the receiveAmount limit', () => {
+        const grant = makeCardGrant();
+        const limits = grant.accesses?.[0].limits;
+
+        grant.approveCardAuthorization(resultTlvData);
+
+        assert.deepEqual(grant.accesses?.[0].limits, limits);
+      });
+    });
+
+    describe('decline', () => {
+      it('revokes the grant with the access token and continue credentials it issues', () => {
+        const grant = makeCardGrant();
+
+        const { accessToken, continueId, continueToken } =
+          grant.declineCardAuthorization(resultTlvData);
+
+        assert.equal(grant.state, GrantState.REVOKED);
+        assert.ok(continueId);
+        assert.ok(continueToken);
+        // Revoking clears them from the grant, so they no longer continue it.
+        assert.equal(grant.continueId, undefined);
+        assert.equal(grant.continueToken, undefined);
+        assert.deepEqual(grant.accessTokens, [accessToken]);
+        assert.ok(accessToken.revokedAt instanceof Date);
+        assert.equal(
+          grant.introspectAccessToken(accessToken.value).active,
+          false
+        );
+      });
+
+      it('sets the receiveAmount limit to 0', () => {
+        const grant = makeCardGrant();
+        const limits = grant.accesses?.[0].limits;
+
+        grant.declineCardAuthorization(resultTlvData);
+
+        assert.deepEqual(grant.accesses?.[0].limits, {
+          ...limits,
+          receiveAmount: '0'
+        });
+      });
+    });
+
     for (const decision of ['approve', 'decline'] as const) {
       const decide = (grant: GrantEntity, tlvData = resultTlvData) =>
         decision === 'approve'

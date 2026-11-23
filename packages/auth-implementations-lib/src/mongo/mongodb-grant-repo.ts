@@ -358,7 +358,36 @@ export class MongoDbGrantRepo implements IGrantRepository {
         grants.map((grant) => ({
           updateOne: {
             filter: { id: grant.id },
-            update: { $set: { accesses: grant.accesses } }
+            update: {
+              $set: {
+                state: grant.state,
+                accesses: grant.accesses,
+                continueId: grant.continueId,
+                continueToken: grant.continueToken,
+                lastContinuedAt: grant.lastContinuedAt
+              }
+            }
+          }
+        })),
+        { ordered: false }
+      );
+
+      await this._accessTokenCollection.bulkWrite(
+        grants.map(({ id, accessToken: token }) => ({
+          updateOne: {
+            filter: { value: token.value },
+            update: {
+              $set: {
+                grantId: id,
+                value: token.value,
+                managementId: token.managementId,
+                expiresInMs: token.expiresInMs,
+                expiresAt: token.expiresAt,
+                createdAt: token.createdAt,
+                revokedAt: token.revokedAt
+              }
+            },
+            upsert: true
           }
         })),
         { ordered: false }

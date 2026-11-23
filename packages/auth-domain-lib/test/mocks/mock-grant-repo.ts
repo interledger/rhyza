@@ -81,7 +81,17 @@ export class MockGrantRepo implements IGrantRepository {
       const existing = this._store.get(update.id);
       if (!existing) continue;
 
-      this._store.set(update.id, { ...existing, accesses: update.accesses });
+      const { id, accessToken, ...changes } = update;
+      this._store.set(id, {
+        ...existing,
+        ...changes,
+        accessTokens: [
+          ...existing.accessTokens.filter(
+            (token) => token.value !== accessToken.value
+          ),
+          accessToken
+        ]
+      });
     }
   }
 

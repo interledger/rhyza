@@ -99,7 +99,11 @@ export class GrantAggregate {
   private updatedGrantInteractions = new Set<string>(); // grant ids
   private finishedInteractiveGrantIds = new Set<string>();
   private updatedSpentAmountsGrantIds = new Set<string>();
-  private decidedCardAuthorizationGrantIds = new Set<string>();
+  // Access tokens issued by card authorization decisions, by grant id.
+  private decidedCardAuthorizationAccessTokens = new Map<
+    string,
+    IAccessToken
+  >();
   private walletAddressRequestMap = new Map<
     string,
     { kid: string; requestId: string }[]
@@ -697,14 +701,24 @@ export class GrantAggregate {
         throw new GrantNotFoundError(`Grant ${id} not found`);
       }
 
-      if (decision === 'APPROVE') {
-        grant.approveCardAuthorization(tlvData);
-      } else {
-        grant.declineCardAuthorization(tlvData);
-      }
-      this.decidedCardAuthorizationGrantIds.add(id);
+      // A decline revokes the grant without a GrantRevokedEvent, so no
+      // grant.revoked webhook is sent.
+      const { accessToken, continueId, continueToken } =
+        decision === 'APPROVE'
+          ? grant.approveCardAuthorization(tlvData)
+          : grant.declineCardAuthorization(tlvData);
+      this.decidedCardAuthorizationAccessTokens.set(id, accessToken);
 
-      const payload = { id, access: grant.accesses };
+      const payload = {
+        id,
+        continueId,
+        continueToken,
+        continueWaitMs: GRANT_POLL_MS,
+        accessTokenValue: accessToken.value,
+        accessTokenManagementId: accessToken.managementId,
+        accessTokenExpiresIn: accessToken.expiresInMs,
+        access: grant.accesses
+      };
       return decision === 'APPROVE'
         ? new CardAuthorizationGrantApprovedEvent(payload, cmd.requestId)
         : new CardAuthorizationGrantDeclinedEvent(payload, cmd.requestId);
@@ -1276,9 +1290,10 @@ export class GrantAggregate {
       );
     }
 
-    if (this.decidedCardAuthorizationGrantIds.size > 0) {
+    if (this.decidedCardAuthorizationAccessTokens.size > 0) {
       const decidedGrants: IDecidedCardAuthorizationGrantUpdate[] = [];
-      for (const id of this.decidedCardAuthorizationGrantIds) {
+      for (const [id, accessToken] of this
+        .decidedCardAuthorizationAccessTokens) {
         const grant = this.grantMap.get(id);
         if (!grant?.accesses) {
           this._logger.error(
@@ -1286,7 +1301,15 @@ export class GrantAggregate {
           );
           continue;
         }
-        decidedGrants.push({ id: grant.id, accesses: grant.accesses });
+        decidedGrants.push({
+          id: grant.id,
+          state: grant.state,
+          accesses: grant.accesses,
+          continueId: grant.continueId,
+          continueToken: grant.continueToken,
+          lastContinuedAt: grant.lastContinuedAt,
+          accessToken
+        });
       }
 
       promises.push(
@@ -1310,7 +1333,7 @@ export class GrantAggregate {
       this.updatedGrantInteractions.clear();
       this.finishedInteractiveGrantIds.clear();
       this.updatedSpentAmountsGrantIds.clear();
-      this.decidedCardAuthorizationGrantIds.clear();
+      this.decidedCardAuthorizationAccessTokens.clear();
       this.clientKeysToResolve = [];
       this.requestIdToClientKeyMap.clear();
       this.requestIdToClientNameMap.clear();

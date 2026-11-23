@@ -228,6 +228,49 @@ describe('createGrant with cardAuthorization', () => {
     );
   });
 
+  test('answers with the grant and the card authorization result once decided', async () => {
+    const app = Fastify();
+    app.setValidatorCompiler(() => () => true);
+    app.setErrorHandler(createErrorHandler(new NullLogger()));
+    await app.register(grantRoutes, {
+      authClient: {
+        createGrantWithCardAuthorization: async () => ({
+          id: 'grant-1',
+          continueId: 'continue-1',
+          continueToken: 'continue-token',
+          accessTokenValue: 'token-1',
+          accessTokenManagementId: 'manage-1',
+          accessTokenExpiresIn: 600_000,
+          access: [
+            {
+              type: 'OUTGOING_PAYMENT',
+              actions: ['CREATE'],
+              identifier: 'https://wallet.example/alice',
+              limits,
+              cardAuthorization: { tlvData: '8A023030', requestId: 'request-1' }
+            }
+          ]
+        })
+      } as unknown as AuthClient,
+      openPaymentsAuthServerUrl: AUTH_SERVER_URL
+    });
+
+    const response = await app.inject(cardGrantRequest());
+
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.ok(body.continue);
+    assert.deepEqual(body.access_token.access, [
+      {
+        type: 'outgoing-payment',
+        actions: ['create'],
+        identifier: 'https://wallet.example/alice',
+        limits,
+        cardAuthorization: { tlvData: '8A023030', requestId: 'request-1' }
+      }
+    ]);
+  });
+
   test('answers 503 request_denied when the card authorization times out', async () => {
     const { app } = await setupRecording(
       new AuthClientCardAuthorizationTimeoutError()

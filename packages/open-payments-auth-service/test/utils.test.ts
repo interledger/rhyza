@@ -46,6 +46,47 @@ describe('createAccessTokenResponse', () => {
     ]);
   });
 
+  test('includes the card authorization result on outgoing-payment access items', () => {
+    const response = createAccessTokenResponse({
+      grantId: 'grant-1',
+      accessTokenValue: 'token-1',
+      accessTokenManagementId: 'mgmt-1',
+      accessTokenExpiresIn: 10000,
+      openPaymentsAuthServerUrl: AUTH_SERVER_URL,
+      access: [
+        {
+          type: 'OUTGOING_PAYMENT',
+          actions: ['CREATE'],
+          identifier: 'https://wallet.example/alice',
+          limits: {
+            receiver: 'https://merchant.example/incoming-payments/1',
+            receiveAmount: { value: '0', assetCode: 'USD', assetScale: 2 }
+          },
+          cardAuthorization: {
+            tlvData: '8A023035',
+            requestId: 'request-1',
+            // Never in a response, even if it reached this far.
+            pinBlock: 'pin-block',
+            pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+          }
+        }
+      ]
+    });
+
+    assert.deepEqual(response.access, [
+      {
+        type: 'outgoing-payment',
+        actions: ['create'],
+        identifier: 'https://wallet.example/alice',
+        limits: {
+          receiver: 'https://merchant.example/incoming-payments/1',
+          receiveAmount: { value: '0', assetCode: 'USD', assetScale: 2 }
+        },
+        cardAuthorization: { tlvData: '8A023035', requestId: 'request-1' }
+      }
+    ]);
+  });
+
   test('includes optional identifier on incoming-payment access items', () => {
     const response = createAccessTokenResponse({
       grantId: 'grant-1',

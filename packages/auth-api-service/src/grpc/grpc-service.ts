@@ -888,7 +888,17 @@ export class AuthServiceServer {
     }
 
     for (const access of payload.access || []) {
-      response.addAccess(this.getAccessListResponse(access));
+      const responseAccess = this.getAccessListResponse(access);
+      // Only the grant response to a card grant request carries the issuer
+      // ASE's result: its result tlvData and the client's requestId. A stored
+      // grant never has pinBlock or pwk.
+      if (access.cardAuthorization?.tlvData) {
+        const cardAuthorization = new CardAuthorization();
+        cardAuthorization.setTlvData(access.cardAuthorization.tlvData);
+        cardAuthorization.setRequestId(access.cardAuthorization.requestId);
+        responseAccess.setCardAuthorization(cardAuthorization);
+      }
+      response.addAccess(responseAccess);
     }
 
     if (payload.subjectIds) {

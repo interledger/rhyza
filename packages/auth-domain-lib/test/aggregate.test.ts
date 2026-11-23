@@ -442,6 +442,70 @@ describe('GrantAggregate.handleBatch', () => {
             });
           }
 
+          for (const [Cmd, state, revoked] of [
+            [ApproveCardAuthorizationCmd, GrantState.ISSUED, false],
+            [DeclineCardAuthorizationCmd, GrantState.REVOKED, true]
+          ] as const) {
+            it(`${Cmd.name} stores the grant ${state} with the access token it returns`, async () => {
+              const { payload } = await createCardGrant();
+
+              const { events } = await aggregate.handleBatch([
+                new Cmd(
+                  { id: payload.id, tlvData: resultTlvData },
+                  randomUUID()
+                )
+              ]);
+              await aggregate.flush();
+
+              // A decline revokes the grant without a GrantRevokedEvent, so no
+              // grant.revoked webhook is sent.
+              assert.deepEqual(
+                events.map((event) => event.msgName),
+                [
+                  Cmd === ApproveCardAuthorizationCmd
+                    ? CardAuthorizationGrantApprovedEvent.name
+                    : CardAuthorizationGrantDeclinedEvent.name
+                ]
+              );
+              const decided = (events[0] as CardAuthorizationGrantApprovedEvent)
+                .payload;
+              const stored = await repo.fetchById(payload.id);
+              assert.equal(stored?.state, state);
+              assert.ok(decided.continueId);
+              assert.ok(decided.continueToken);
+              // A revoked grant keeps no continue credentials.
+              assert.equal(
+                stored?.continueId,
+                revoked ? undefined : decided.continueId
+              );
+              assert.equal(stored?.accessTokens.length, 1);
+              const [token] = stored?.accessTokens ?? [];
+              assert.equal(token.value, decided.accessTokenValue);
+              assert.equal(token.managementId, decided.accessTokenManagementId);
+              assert.equal(token.revokedAt !== undefined, revoked);
+            });
+          }
+
+          it('stores a 0 receiveAmount limit on decline', async () => {
+            const { payload } = await createCardGrant();
+
+            const { events } = await aggregate.handleBatch([
+              new DeclineCardAuthorizationCmd(
+                { id: payload.id, tlvData: resultTlvData },
+                randomUUID()
+              )
+            ]);
+            await aggregate.flush();
+
+            const stored = await repo.fetchById(payload.id);
+            assert.equal(stored?.accesses?.[0].limits?.receiveAmount, '0');
+            assert.equal(
+              (events[0] as CardAuthorizationGrantDeclinedEvent).payload
+                .access?.[0].limits?.receiveAmount,
+              '0'
+            );
+          });
+
           it('fails with CardAuthorizationFinalizedError for a second decision', async () => {
             const { payload } = await createCardGrant();
             await aggregate.handleBatch([

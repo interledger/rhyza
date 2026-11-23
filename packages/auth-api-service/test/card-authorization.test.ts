@@ -11,6 +11,8 @@ import {
   CardAuthorizationDecisionRequest,
   CardAuthorizationDecisionResponse,
   CreateGrantResponse,
+  GetGrantRequest,
+  Grant,
   GrantRequest,
   SignatureData
 } from 'auth-public-types-lib';
@@ -24,6 +26,8 @@ import {
   CreateCardAuthorizationGrantCmd,
   CreateGrantCmd,
   GrantCreateFailedEvent,
+  GrantState,
+  IGrant,
   IGrantRepository
 } from 'auth-domain-lib';
 import { IMessage, IMessageConsumer, IMessageProducer } from 'common-types-lib';
@@ -41,7 +45,10 @@ interface Harness {
   deliver(...events: IMessage[]): Promise<void>;
 }
 
-function makeHarness(cardAuthorizationTimeoutMs = 1_000): Harness {
+function makeHarness(
+  cardAuthorizationTimeoutMs = 1_000,
+  repo = {} as IGrantRepository
+): Harness {
   const sent: CreateGrantCmd[] = [];
   let batchFn: (messages: IMessage[]) => Promise<void> = async () => {};
 
@@ -62,7 +69,7 @@ function makeHarness(cardAuthorizationTimeoutMs = 1_000): Harness {
     '127.0.0.1:0',
     producer,
     consumer,
-    {} as IGrantRepository,
+    repo,
     undefined,
     cardAuthorizationTimeoutMs
   );
@@ -197,6 +204,55 @@ describe('createGrantWithCardAuthorization', () => {
     });
   }
 
+  it('answers with the card authorization result on the access', async () => {
+    const { answered, started } = call(
+      harness.server,
+      '_handleCreateGrantWithCardAuthorization',
+      makeGrantRequest()
+    );
+    await started;
+    const [cmd] = harness.sent;
+    const [access] = cmd.payload.access;
+    await harness.deliver(requestedEvent(cmd));
+
+    await harness.deliver(
+      new CardAuthorizationGrantDeclinedEvent(
+        {
+          id: cmd.payload.id,
+          accessTokenValue: 'token',
+          access: [
+            {
+              type: 'OUTGOING_PAYMENT',
+              actions: ['CREATE'],
+              identifier: access.identifier,
+              limits: {
+                ...access.limits!,
+                receiveAmount: '0' as unknown as bigint
+              },
+              cardAuthorization: {
+                requestId: access.cardAuthorization!.requestId,
+                tlvData: '8A023035'
+              }
+            }
+          ]
+        },
+        randomUUID()
+      )
+    );
+
+    const [, response] = await answered;
+    const [responseAccess] = response?.getAccessList() ?? [];
+    assert.equal(responseAccess.getLimits()?.getReceiveAmountValue(), '0');
+    const cardAuthorization = responseAccess.getCardAuthorization();
+    assert.equal(cardAuthorization?.getTlvData(), '8A023035');
+    assert.equal(
+      cardAuthorization?.getRequestId(),
+      access.cardAuthorization!.requestId
+    );
+    assert.equal(cardAuthorization?.hasPinBlock(), false);
+    assert.equal(cardAuthorization?.hasPwk(), false);
+  });
+
   it('ignores decisions on other grants', async () => {
     const harness = makeHarness(50);
     const { answered, started } = call(
@@ -328,14 +384,16 @@ describe('approveCardAuthorization and declineCardAuthorization', () => {
     const answered = new Promise<
       [ServiceError | null, CardAuthorizationDecisionResponse?]
     >((r) => (resolve = r));
-    const handler = (
-      server as unknown as {
-        _cardAuthorizationDecisionHandler(
-          Cmd: unknown
-        ): (call: unknown, callback: unknown) => Promise<void>;
-      }
-    )._cardAuthorizationDecisionHandler(Cmd);
-    const started = handler(
+    const handlerName =
+      Cmd === ApproveCardAuthorizationCmd
+        ? '_handleApproveCardAuthorization'
+        : '_handleDeclineCardAuthorization';
+    const started = (
+      server as unknown as Record<
+        string,
+        (call: unknown, callback: unknown) => Promise<void>
+      >
+    )[handlerName](
       { request, getDeadline: () => Infinity },
       (
         error: ServiceError | null,
@@ -422,5 +480,45 @@ describe('approveCardAuthorization and declineCardAuthorization', () => {
     // The grant request is still waiting, so it ends as a timeout.
     const [grantError] = await grantRequest.answered;
     assert.equal(errorName(grantError), AuthErrorName.CardAuthorizationTimeout);
+  });
+});
+
+describe('getGrant', () => {
+  it('leaves out the card authorization result', async () => {
+    const grant: IGrant = {
+      id: randomUUID(),
+      createdAt: new Date(),
+      state: GrantState.ISSUED,
+      client: 'https://merchant.example/pos',
+      accesses: [
+        {
+          type: 'OUTGOING_PAYMENT',
+          actions: ['CREATE'],
+          identifier: 'https://wallet.example/alice',
+          cardAuthorization: { requestId: randomUUID(), tlvData: '8A023030' }
+        }
+      ],
+      accessTokens: []
+    };
+    const { server } = makeHarness(1_000, {
+      fetchByIds: async () => [grant]
+    } as unknown as IGrantRepository);
+    const request = new GetGrantRequest();
+    request.setId(grant.id);
+
+    const response = await new Promise<Grant | undefined>((resolve) =>
+      (
+        server as unknown as {
+          _handleGetGrant(
+            call: unknown,
+            callback: (error: unknown, response?: Grant) => void
+          ): Promise<void>;
+        }
+      )._handleGetGrant({ request }, (_error, response) => resolve(response))
+    );
+
+    const [access] = response?.getAccessesList() ?? [];
+    assert.equal(access.getIdentifier(), 'https://wallet.example/alice');
+    assert.equal(access.hasCardAuthorization(), false);
   });
 });

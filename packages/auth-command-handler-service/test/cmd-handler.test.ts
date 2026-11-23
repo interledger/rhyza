@@ -86,11 +86,20 @@ class InMemoryGrantRepo implements IGrantRepository {
     });
   }
   async storeDecidedCardAuthorizationGrants(
-    grants: { id: string; accesses: IGrant['accesses'] }[]
+    grants: (Pick<IGrant, 'id' | 'state' | 'accesses'> & {
+      accessToken: IGrant['accessTokens'][number];
+    })[]
   ): Promise<void> {
-    for (const { id, accesses } of grants) {
+    for (const { id, state, accesses, accessToken } of grants) {
       const grant = this._store.get(id);
-      if (grant) this._store.set(id, { ...grant, accesses });
+      if (grant) {
+        this._store.set(id, {
+          ...grant,
+          state,
+          accesses,
+          accessTokens: [...grant.accessTokens, accessToken]
+        });
+      }
     }
   }
 }

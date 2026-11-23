@@ -263,9 +263,16 @@ export interface IRevokedGrantUpdate {
   state: GrantState;
 }
 
+// A card authorization grant after the issuer ASE's decision: issued with a
+// new access token on approve, revoked along with it on decline.
 export interface IDecidedCardAuthorizationGrantUpdate {
   id: string;
+  state: GrantState;
   accesses: IAccessItem[];
+  continueId?: string;
+  continueToken?: string;
+  lastContinuedAt?: Date;
+  accessToken: IAccessToken;
 }
 
 export interface IUpdatedSpentAmountGrant {
