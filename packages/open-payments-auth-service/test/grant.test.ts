@@ -10,7 +10,8 @@ import {
   AuthClientInvalidGrantError,
   AuthClientInvalidGrantInputError,
   AuthClientInvalidInteractionError,
-  AuthClientUnauthorizedRequestError
+  AuthClientUnauthorizedRequestError,
+  CreateGrantOptions
 } from 'auth-client-lib';
 import { grantRoutes } from '../src/routes/grant';
 import { createErrorHandler } from '../src/errors';
@@ -120,6 +121,79 @@ describe('createGrant', () => {
     test(`answers ${errorCase.status} ${errorCase.code} for ${errorCase.error.name}`, () =>
       assertErrorResponse(createGrantRequest(), errorCase));
   }
+});
+
+describe('createGrant access', () => {
+  test('passes cardAuthorization through to the auth client', async () => {
+    let options: CreateGrantOptions | undefined;
+    const app = Fastify();
+    app.setValidatorCompiler(() => () => true);
+    app.setErrorHandler(createErrorHandler(new NullLogger()));
+    await app.register(grantRoutes, {
+      authClient: {
+        createGrant: async (
+          _client: string,
+          _signatureData: unknown,
+          createOptions: CreateGrantOptions
+        ) => {
+          options = createOptions;
+          throw new AuthClientInvalidGrantInputError();
+        }
+      } as unknown as AuthClient,
+      openPaymentsAuthServerUrl: AUTH_SERVER_URL
+    });
+    const cardAuthorization = {
+      tlvData: '9F02060000000001009F1A020840',
+      requestId: 'request-1',
+      pinBlock: 'pin-block',
+      pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+    };
+    const limits = {
+      receiver: 'https://merchant.example/incoming-payments/1',
+      receiveAmount: { value: '100', assetCode: 'USD', assetScale: 2 }
+    };
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/',
+      headers: SIGNATURE_HEADERS,
+      payload: {
+        client: 'https://wallet.example/alice',
+        access_token: {
+          access: [
+            {
+              type: 'outgoing-payment',
+              actions: ['create'],
+              identifier: 'https://wallet.example/alice',
+              limits,
+              cardAuthorization
+            },
+            { type: 'quote', actions: ['create'] }
+          ]
+        }
+      }
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'invalid_request');
+    assert.deepEqual(options?.access, [
+      {
+        type: 'OUTGOING_PAYMENT',
+        actions: ['CREATE'],
+        identifier: 'https://wallet.example/alice',
+        limits,
+        cardAuthorization
+      },
+      {
+        type: 'QUOTE',
+        actions: ['CREATE'],
+        identifier: undefined,
+        limits: undefined,
+        cardAuthorization: undefined
+      }
+    ]);
+    assert.deepEqual(options?.start, []);
+  });
 });
 
 describe('continueGrant', () => {

@@ -42,11 +42,27 @@ export const AccessAction = {
 } as const;
 export type AccessAction = keyof typeof AccessAction;
 
+export interface IPinWorkingKey {
+  key: string;
+  kvc: string;
+  iv: string;
+}
+
+// Card (EMV) authorization data on an outgoing-payment access. Its presence
+// marks the grant request as a card authorization.
+export interface ICardAuthorization {
+  tlvData: string;
+  requestId: string;
+  pinBlock?: string;
+  pwk?: IPinWorkingKey;
+}
+
 export interface IAccessItem {
   type: AccessType;
   limits?: IAccessLimit;
   actions: AccessAction[];
   identifier?: string;
+  cardAuthorization?: ICardAuthorization;
 }
 
 export interface OutgoingPaymentAccessItem extends IAccessItem {

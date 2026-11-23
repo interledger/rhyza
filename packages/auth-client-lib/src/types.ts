@@ -26,11 +26,25 @@ export interface AccessLimits {
   receiveAmount?: AmountInput;
 }
 
+export interface PinWorkingKey {
+  key: string;
+  kvc: string;
+  iv: string;
+}
+
+export interface CardAuthorization {
+  tlvData: string;
+  requestId: string;
+  pinBlock?: string;
+  pwk?: PinWorkingKey;
+}
+
 export interface AccessItem {
   type: string;
   actions: string[];
   identifier?: string;
   limits?: AccessLimits;
+  cardAuthorization?: CardAuthorization;
 }
 
 export interface SubjectId {

@@ -18,7 +18,9 @@ import {
   AccessAction,
   AccessType,
   GrantState,
+  IAccessItem,
   IAccessLimit,
+  ICardAuthorization,
   IFinishMethod,
   IGrant,
   IJsonWebKey,
@@ -56,6 +58,36 @@ function makeInteractiveCreateInput(
     ],
     ...overrides
   });
+}
+
+function makeCardAccess(
+  cardAuthorization: Partial<ICardAuthorization> = {},
+  limits: IAccessLimit = {
+    receiver: 'https://merchant.example/incoming-payments/1',
+    receiveAmount: 100n,
+    assetCode: 'USD',
+    assetScale: 2
+  }
+): IAccessItem {
+  return {
+    type: AccessType.OUTGOING_PAYMENT,
+    actions: [AccessAction.CREATE],
+    identifier: 'https://wallet.example/alice',
+    limits,
+    cardAuthorization: {
+      tlvData: '9F02060000000001009F1A020840',
+      requestId: randomUUID(),
+      ...cardAuthorization
+    }
+  };
+}
+
+function makeCardRequest(
+  overrides: Partial<
+    Parameters<typeof GrantEntity.validateCardGrantRequest>[0]
+  > = {}
+): Parameters<typeof GrantEntity.validateCardGrantRequest>[0] {
+  return { accesses: [makeCardAccess()], ...overrides };
 }
 
 function makeContinuableGrant(overrides: Partial<IGrant> = {}): GrantEntity {
@@ -237,6 +269,286 @@ describe('GrantEntity', () => {
       const input = makeInteractiveCreateInput({ startMethods: [] });
 
       assert.throws(() => GrantEntity.create(input), InvalidGrantInputError);
+    });
+
+    it('throws InvalidGrantInputError when creating a card grant without limits', () => {
+      const input = makeCreateGrantInput({
+        clientName: 'Test Client',
+        accesses: [{ ...makeCardAccess(), limits: undefined }]
+      });
+
+      assert.throws(() => GrantEntity.create(input), InvalidGrantInputError);
+    });
+  });
+
+  describe('validateCardGrantRequest', () => {
+    const walletAddress = 'https://wallet.example/alice';
+    const quoteAccess = {
+      type: AccessType.QUOTE,
+      actions: [AccessAction.CREATE]
+    };
+
+    it('accepts a card grant request with only the outgoing-payment access', () => {
+      assert.doesNotThrow(() =>
+        GrantEntity.validateCardGrantRequest(makeCardRequest({}))
+      );
+    });
+
+    it('accepts a quote create access without an identifier', () => {
+      assert.doesNotThrow(() =>
+        GrantEntity.validateCardGrantRequest(
+          makeCardRequest({ accesses: [makeCardAccess(), quoteAccess] })
+        )
+      );
+    });
+
+    it('accepts a quote create access for the same wallet address', () => {
+      assert.doesNotThrow(() =>
+        GrantEntity.validateCardGrantRequest(
+          makeCardRequest({
+            accesses: [
+              makeCardAccess(),
+              { ...quoteAccess, identifier: walletAddress }
+            ]
+          })
+        )
+      );
+    });
+
+    it('accepts pinBlock with pwk', () => {
+      assert.doesNotThrow(() =>
+        GrantEntity.validateCardGrantRequest(
+          makeCardRequest({
+            accesses: [
+              makeCardAccess({
+                pinBlock: 'pin-block',
+                pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+              })
+            ]
+          })
+        )
+      );
+    });
+
+    it('accepts an empty start list', () => {
+      assert.doesNotThrow(() =>
+        GrantEntity.validateCardGrantRequest(
+          makeCardRequest({ startMethods: [] })
+        )
+      );
+    });
+
+    it('throws InvalidGrantInputError without limits.receiver', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(undefined, {
+                  receiver: '',
+                  receiveAmount: 100n,
+                  assetCode: 'USD',
+                  assetScale: 2
+                })
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError without limits.receiveAmount', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(undefined, {
+                  receiver: 'https://merchant.example/incoming-payments/1',
+                  debitAmount: 100n,
+                  assetCode: 'USD',
+                  assetScale: 2
+                })
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for cardAuthorization on a non outgoing-payment access', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                { ...makeCardAccess(), type: AccessType.INCOMING_PAYMENT }
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for two accesses with cardAuthorization', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [makeCardAccess(), makeCardAccess()]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for an incoming-payment access', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(),
+                {
+                  type: AccessType.INCOMING_PAYMENT,
+                  actions: [AccessAction.READ]
+                }
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for a second outgoing-payment access', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(),
+                {
+                  type: AccessType.OUTGOING_PAYMENT,
+                  actions: [AccessAction.READ],
+                  identifier: walletAddress
+                }
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for a quote access with an action other than create', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(),
+                { type: AccessType.QUOTE, actions: [AccessAction.READ] }
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for a quote access with more actions than create', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(),
+                {
+                  type: AccessType.QUOTE,
+                  actions: [AccessAction.CREATE, AccessAction.READ]
+                }
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for a quote access for another wallet address', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [
+                makeCardAccess(),
+                { ...quoteAccess, identifier: 'https://wallet.example/bob' }
+              ]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for two quote accesses', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [makeCardAccess(), quoteAccess, quoteAccess]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for pinBlock without pwk', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({
+              accesses: [makeCardAccess({ pinBlock: 'pin-block' })]
+            })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError without tlvData', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({ accesses: [makeCardAccess({ tlvData: '' })] })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError without requestId', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({ accesses: [makeCardAccess({ requestId: '' })] })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for interact start methods', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({ startMethods: ['REDIRECT'] })
+          ),
+        InvalidGrantInputError
+      );
+    });
+
+    it('throws InvalidGrantInputError for an interact finish method', () => {
+      assert.throws(
+        () =>
+          GrantEntity.validateCardGrantRequest(
+            makeCardRequest({ finishMethod: 'REDIRECT' })
+          ),
+        InvalidGrantInputError
+      );
     });
   });
 

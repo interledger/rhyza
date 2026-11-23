@@ -33,6 +33,7 @@ import {
   SortOrder as PbSortOrder,
   AccessItem,
   AccessLimits,
+  CardAuthorization,
   SubjectId,
   Interaction,
   ContinueGrantResponse,
@@ -83,6 +84,7 @@ import {
   TokenRevokedEvent,
   TokenRevokeFailedEvent,
   IAccessItem,
+  ICardAuthorization,
   StartInteractionCmd,
   GrantInteractionStartedEvent,
   GrantInteractionStartFailedEvent,
@@ -292,7 +294,8 @@ export class AuthServiceServer {
                 item.getLimits().getReceiveAmountValue() || undefined,
               interval: item.getLimits().getInterval()
             }
-          : undefined
+          : undefined,
+        cardAuthorization: toCardAuthorization(item.getCardAuthorization())
       }));
 
       const subjectIds = call.request
@@ -992,4 +995,21 @@ export class AuthServiceServer {
     this._responseMap.delete(commandId);
     pending.callback(error, response);
   }
+}
+
+function toCardAuthorization(
+  cardAuthorization?: CardAuthorization
+): ICardAuthorization | undefined {
+  if (!cardAuthorization) {
+    return undefined;
+  }
+  const pwk = cardAuthorization.getPwk();
+  return {
+    tlvData: cardAuthorization.getTlvData(),
+    requestId: cardAuthorization.getRequestId(),
+    pinBlock: cardAuthorization.getPinBlock() || undefined,
+    pwk: pwk
+      ? { key: pwk.getKey(), kvc: pwk.getKvc(), iv: pwk.getIv() }
+      : undefined
+  };
 }

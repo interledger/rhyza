@@ -21,7 +21,8 @@ import {
   AuthClientUnknownAccessTokenError,
   AuthClientGrantNotFoundError,
   AuthClientInsufficientGrantError,
-  AuthClientInvalidGrantError
+  AuthClientInvalidGrantError,
+  AuthClientInvalidGrantInputError
 } from '../src/';
 
 describe('Auth Client', () => {
@@ -70,6 +71,7 @@ describe('Auth Client', () => {
       actions?: string[];
       limits?: AccessLimits;
       identifier?: string;
+      cardAuthorization?: AccessItem['cardAuthorization'];
     } = {}
   ): AccessItem {
     return {
@@ -277,6 +279,42 @@ describe('Auth Client', () => {
       } catch (e) {
         assert.ok(e instanceof Error);
       }
+    });
+
+    test('card grant request without a receiveAmount limit is rejected', async () => {
+      const keys = generateTestKeys();
+      const signatureData = await signedSignatureData(
+        keys.privateKey,
+        keys.publicKey.kid
+      );
+
+      await assert.rejects(
+        authClient.createGrant(
+          registerWalletAddress(keys.publicKey),
+          signatureData,
+          {
+            access: [
+              makeAccessItem({
+                type: 'OUTGOING_PAYMENT',
+                actions: ['CREATE'],
+                identifier: 'https://wallet.com/alice',
+                limits: {
+                  receiver: 'https://merchant.com/incoming-payments/1',
+                  debitAmount: { assetCode: 'USD', assetScale: 2, value: '100' }
+                },
+                cardAuthorization: {
+                  tlvData: '9F02060000000001009F1A020840',
+                  requestId: randomUUID(),
+                  pinBlock: 'pin-block',
+                  pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+                }
+              })
+            ],
+            start: []
+          }
+        ),
+        AuthClientInvalidGrantInputError
+      );
     });
   });
 

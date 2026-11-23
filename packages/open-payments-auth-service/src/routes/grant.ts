@@ -360,6 +360,8 @@ function toAccessItem(item: components['schemas']['access-item']): AccessItem {
       (action) => action.toUpperCase().replaceAll('-', '_') // domain expects UPPER_SNAKE_CASE
     ),
     identifier: 'identifier' in item ? item.identifier : undefined,
-    limits: 'limits' in item ? item.limits : undefined
+    limits: 'limits' in item ? item.limits : undefined,
+    cardAuthorization:
+      'cardAuthorization' in item ? item.cardAuthorization : undefined
   };
 }

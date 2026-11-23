@@ -346,6 +346,38 @@ describe('GrantAggregate.handleBatch', () => {
         });
       });
 
+      describe('card grant request validation', () => {
+        it('fails with InvalidGrantInputError when the card access has no receiveAmount limit', async () => {
+          const cmd = await makeCreateGrantCmd({
+            access: [
+              {
+                type: AccessType.OUTGOING_PAYMENT,
+                actions: [AccessAction.CREATE],
+                identifier: 'https://wallet.example/alice',
+                limits: {
+                  receiver: 'https://merchant.example/incoming-payments/1',
+                  debitAmount: 100n,
+                  assetCode: 'USD',
+                  assetScale: 2
+                },
+                cardAuthorization: {
+                  tlvData: '9F02060000000001009F1A020840',
+                  requestId: randomUUID()
+                }
+              }
+            ],
+            interact: { start: [] }
+          });
+          const { events } = await aggregate.handleBatch([cmd]);
+
+          assert.equal(events.length, 1);
+          assert.equal(events[0].msgName, GrantCreateFailedEvent.name);
+          const payload = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(payload.errorName, 'InvalidGrantInputError');
+          assert.equal(payload.grantId, cmd.payload.id);
+        });
+      });
+
       describe('client key provided through directed identity', () => {
         it('creates the grant when the provided key successfully validates the signature', async () => {
           const cmd = await makeCreateGrantCmd();

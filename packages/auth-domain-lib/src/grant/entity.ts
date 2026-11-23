@@ -190,6 +190,10 @@ export class GrantEntity implements IGrant {
   } {
     const createdAt = new Date();
 
+    if (input.accesses?.some((access) => access.cardAuthorization)) {
+      GrantEntity.validateCardGrantRequest(input);
+    }
+
     let hasOutgoingPaymentAccess = false;
     const isInteractiveGrant = input.accesses?.some((access) => {
       if (access.type === AccessType.OUTGOING_PAYMENT)
@@ -235,6 +239,47 @@ export class GrantEntity implements IGrant {
 
       const accessToken = entity.createAccessToken();
       return { entity, accessToken };
+    }
+  }
+
+  // A card grant request has one outgoing-payment access carrying
+  // cardAuthorization, plus optionally a quote create access for the same
+  // wallet address, and no interaction.
+  static validateCardGrantRequest(
+    input: Pick<IGrant, 'accesses' | 'startMethods' | 'finishMethod'>
+  ): void {
+    const accesses = input.accesses ?? [];
+    const cardAccesses = accesses.filter((access) => access.cardAuthorization);
+    if (cardAccesses.length !== 1) throw new InvalidGrantInputError();
+
+    const [cardAccess] = cardAccesses;
+    const { cardAuthorization, limits } = cardAccess;
+    if (
+      cardAccess.type !== AccessType.OUTGOING_PAYMENT ||
+      !cardAuthorization?.tlvData ||
+      !cardAuthorization.requestId ||
+      (cardAuthorization.pinBlock && !cardAuthorization.pwk) ||
+      !limits?.receiver ||
+      !limits.receiveAmount
+    ) {
+      throw new InvalidGrantInputError();
+    }
+
+    const otherAccesses = accesses.filter((access) => access !== cardAccess);
+    if (otherAccesses.length > 1) throw new InvalidGrantInputError();
+    for (const access of otherAccesses) {
+      if (
+        access.type !== AccessType.QUOTE ||
+        access.actions.length !== 1 ||
+        access.actions[0] !== AccessAction.CREATE ||
+        (access.identifier && access.identifier !== cardAccess.identifier)
+      ) {
+        throw new InvalidGrantInputError();
+      }
+    }
+
+    if (input.startMethods?.length || input.finishMethod) {
+      throw new InvalidGrantInputError();
     }
   }
 

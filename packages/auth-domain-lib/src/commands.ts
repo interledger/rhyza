@@ -1,5 +1,5 @@
 import { CommandMsg, CommandTopics } from 'common-types-lib';
-import { IAccessItem } from './grant/interfaces';
+import { IAccessItem, ICardAuthorization } from './grant/interfaces';
 
 const BOUNDED_CONTEXT_NAME = 'auth';
 const GRANT_AGGREGATE_NAME = 'grant';
@@ -60,6 +60,7 @@ export interface CreateGrantCmdPayload extends SignedCommandPayload {
     type: string;
     actions: string[];
     limits?: LimitPayload;
+    cardAuthorization?: ICardAuthorization;
   }[];
   interact?: {
     start: string[];

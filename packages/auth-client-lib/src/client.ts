@@ -31,6 +31,8 @@ import {
   RotateTokenRequest as PbRotateTokenRequest,
   RevokeTokenRequest as PbRevokeTokenRequest,
   AccessItem as PbAccessItem,
+  CardAuthorization as PbCardAuthorization,
+  PinWorkingKey as PbPinWorkingKey,
   SubjectId as PbSubjectId,
   ValidateOutgoingPaymentGrantLimitRequest as PbValidateOutgoingPaymentGrantLimitRequest,
   GrantSpentAmountsResponse as PbGrantSpentAmountsResponse
@@ -38,6 +40,7 @@ import {
 import {
   AccessItem,
   AccessLimits,
+  CardAuthorization,
   ContinueGrantResult,
   CreateGrantOptions,
   CreateGrantResult,
@@ -520,6 +523,41 @@ function fromPbAccessLimits(
   return limits;
 }
 
+function toPbCardAuthorization(input: CardAuthorization): PbCardAuthorization {
+  const cardAuthorization = new PbCardAuthorization();
+  cardAuthorization.setTlvData(input.tlvData);
+  cardAuthorization.setRequestId(input.requestId);
+  if (input.pinBlock) {
+    cardAuthorization.setPinBlock(input.pinBlock);
+  }
+  if (input.pwk) {
+    const pwk = new PbPinWorkingKey();
+    pwk.setKey(input.pwk.key);
+    pwk.setKvc(input.pwk.kvc);
+    pwk.setIv(input.pwk.iv);
+    cardAuthorization.setPwk(pwk);
+  }
+  return cardAuthorization;
+}
+
+function fromPbCardAuthorization(
+  cardAuthorization: PbCardAuthorization
+): CardAuthorization {
+  const result: CardAuthorization = {
+    tlvData: cardAuthorization.getTlvData(),
+    requestId: cardAuthorization.getRequestId()
+  };
+  const pinBlock = cardAuthorization.getPinBlock();
+  if (pinBlock) {
+    result.pinBlock = pinBlock;
+  }
+  const pwk = cardAuthorization.getPwk();
+  if (pwk) {
+    result.pwk = { key: pwk.getKey(), kvc: pwk.getKvc(), iv: pwk.getIv() };
+  }
+  return result;
+}
+
 function toPbAccessItem(input: AccessItem): PbAccessItem {
   const accessItem = new PbAccessItem();
   accessItem.setType(input.type);
@@ -529,6 +567,11 @@ function toPbAccessItem(input: AccessItem): PbAccessItem {
   }
   if (input.limits) {
     accessItem.setLimits(toPbAccessLimits(input.limits));
+  }
+  if (input.cardAuthorization) {
+    accessItem.setCardAuthorization(
+      toPbCardAuthorization(input.cardAuthorization)
+    );
   }
   return accessItem;
 }
@@ -547,6 +590,11 @@ function fromPbAccessItem(accessItem: PbAccessItem): AccessItem {
   const limits = fromPbAccessLimits(accessItem.getLimits());
   if (limits) {
     item.limits = limits;
+  }
+
+  const cardAuthorization = accessItem.getCardAuthorization();
+  if (cardAuthorization) {
+    item.cardAuthorization = fromPbCardAuthorization(cardAuthorization);
   }
 
   return item;

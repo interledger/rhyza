@@ -26,6 +26,21 @@ message AccessItem {
 	AccessLimits limits = 2;
 	repeated string actions = 3;
 	string identifier = 4;
+	// Set on an outgoing-payment access of a card (EMV) grant request.
+	CardAuthorization card_authorization = 5;
+}
+
+message PinWorkingKey {
+	string key = 1;
+	string kvc = 2;
+	string iv = 3;
+}
+
+message CardAuthorization {
+	string tlv_data = 1;
+	string request_id = 2;
+	optional string pin_block = 3;
+	PinWorkingKey pwk = 4;
 }
 
 message AccessToken {
