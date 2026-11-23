@@ -18,6 +18,10 @@ const INSTANCE_ID = `${APP_NAME}_${crypto.randomUUID()}`;
 
 const KAFKA_URL = process.env['KAFKA_URL'] || 'localhost:9092';
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
+const CARD_AUTHORIZATION_TIMEOUT_MS =
+  (process.env['CARD_AUTHORIZATION_TIMEOUT_MS'] &&
+    parseInt(process.env['CARD_AUTHORIZATION_TIMEOUT_MS'])) ||
+  undefined;
 
 export class AuthApiService {
   private static grpcService: AuthServiceServer;
@@ -56,7 +60,9 @@ export class AuthApiService {
       '0.0.0.0:50054',
       this.msgProducer,
       this.msgConsumer,
-      this.repo
+      this.repo,
+      undefined,
+      CARD_AUTHORIZATION_TIMEOUT_MS
     );
 
     await this.grpcService.start();

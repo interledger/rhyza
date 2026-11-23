@@ -1,6 +1,7 @@
 import { getErrorDetails, ILogger, IMessage } from 'common-types-lib';
 import {
   ContinueGrantCmd,
+  CreateCardAuthorizationGrantCmd,
   CreateGrantCmd,
   AcceptInteractionCmd,
   RejectInteractionCmd,
@@ -42,7 +43,8 @@ import {
   OutgoingPaymentGrantLimitValidatedEvent,
   OutgoingPaymentGrantLimitValidationFailedEvent,
   RevertedGrantSpentAmountEvent,
-  RevertGrantSpentAmountFailedEvent
+  RevertGrantSpentAmountFailedEvent,
+  CardAuthorizationRequestedEvent
 } from './events';
 import {
   AccessAction,
@@ -113,7 +115,10 @@ export class GrantAggregate {
     const clientNameRequestSet = new Set<string>();
 
     for (const cmd of cmds) {
-      if (cmd.msgName === CreateGrantCmd.name) {
+      if (
+        cmd.msgName === CreateGrantCmd.name ||
+        cmd.msgName === CreateCardAuthorizationGrantCmd.name
+      ) {
         const payload = (cmd as CreateGrantCmd).payload;
         grantIdSet.add(payload.id);
         if (!this.parseJWKJson(payload.client)) {
@@ -251,6 +256,10 @@ export class GrantAggregate {
       let event: IMessage;
       if (cmd.msgName == CreateGrantCmd.name) {
         event = await this.handleCreateGrantCommand(cmd as CreateGrantCmd);
+      } else if (cmd.msgName === CreateCardAuthorizationGrantCmd.name) {
+        event = await this.handleCreateCardAuthorizationGrantCommand(
+          cmd as CreateCardAuthorizationGrantCmd
+        );
       } else if (cmd.msgName === ContinueGrantCmd.name) {
         event = await this.handleContinueGrantCommand(cmd as ContinueGrantCmd);
       } else if (cmd.msgName === RevokeGrantCmd.name) {
@@ -372,51 +381,12 @@ export class GrantAggregate {
   private async handleCreateGrantCommand(cmd: CreateGrantCmd) {
     this._logger.debug(`handleCreateGrantCommand — id: ${cmd.payload.id}`);
     try {
+      await this.checkCreateGrantRequest(cmd);
+
       const { id } = cmd.payload;
-      if (this.grantMap.has(id)) {
-        throw new DuplicateGrantError(`Grant with id ${id} already exists`);
-      }
-
-      const clientKey = this.requestIdToClientKeyMap.get(cmd.requestId);
-      if (!clientKey) {
-        throw new UnauthorizedRequestError();
-      }
-      const {
-        signatureData: { url, method, body, headers }
-      } = cmd.payload;
-      const isValidSignature = await this.validateRequestSignature(
-        clientKey as JWK,
-        url,
-        method,
-        headers,
-        body
+      const { entity, accessToken } = GrantEntity.create(
+        this.toCreateGrantInput(cmd)
       );
-      if (!isValidSignature) {
-        throw new UnauthorizedRequestError();
-      }
-
-      const accessItems: IAccessItem[] | undefined = cmd.payload.access?.map(
-        (access) => {
-          const accessItem = {
-            ...access,
-            type: access.type as AccessType,
-            actions: access.actions as AccessAction[]
-          };
-          if (access.limits) accessItem.limits = access.limits as IAccessLimit;
-          return accessItem;
-        }
-      );
-
-      const { entity, accessToken } = GrantEntity.create({
-        ...cmd.payload,
-        clientName: this.requestIdToClientNameMap.get(cmd.requestId),
-        startMethods: cmd.payload.interact?.start as IStartMethod[] | undefined,
-        finishMethod: cmd.payload.interact?.finish?.method as IFinishMethod,
-        finishNonce: cmd.payload.interact?.finish?.nonce,
-        finishUri: cmd.payload.interact?.finish?.uri,
-        subjectIds: cmd.payload.subjectIds as ISubjectId[],
-        accesses: accessItems
-      });
 
       this.grantMap.set(id, entity);
       this.newGrantIds.push(id);
@@ -450,6 +420,118 @@ export class GrantAggregate {
         cmd.requestId
       );
     }
+  }
+
+  private async handleCreateCardAuthorizationGrantCommand(
+    cmd: CreateCardAuthorizationGrantCmd
+  ) {
+    this._logger.debug(
+      `handleCreateCardAuthorizationGrantCommand — id: ${cmd.payload.id}`
+    );
+    try {
+      await this.checkCreateGrantRequest(cmd);
+
+      const { id } = cmd.payload;
+      const input = this.toCreateGrantInput(cmd);
+      const entity = GrantEntity.createCardAuthorization({
+        ...input,
+        cardAuthorizationDeadline: new Date(
+          cmd.payload.cardAuthorizationDeadline
+        )
+      });
+
+      this.grantMap.set(id, entity);
+      this.newGrantIds.push(id);
+
+      this._logger.debug(
+        `handleCreateCardAuthorizationGrantCommand — created id: ${id}`
+      );
+
+      // Card data is taken from the command: the stored grant keeps only the
+      // requestId. Validation guarantees the card access and its limits.
+      const cardAccess = input.accesses?.find(
+        (access) => access.cardAuthorization
+      ) as IAccessItem & Required<Pick<IAccessItem, 'cardAuthorization'>>;
+      return new CardAuthorizationRequestedEvent(
+        {
+          id,
+          identifier: cardAccess.identifier,
+          client: entity.client,
+          limits: cardAccess.limits as IAccessLimit,
+          cardAuthorization: cardAccess.cardAuthorization
+        },
+        cmd.requestId
+      );
+    } catch (err) {
+      this._logger.debug(
+        `handleCreateCardAuthorizationGrantCommand — failed id: ${cmd.payload.id} error: ${(err as Error).message}`
+      );
+      return new GrantCreateFailedEvent(
+        {
+          grantId: cmd.payload.id,
+          ...getErrorDetails(err)
+        },
+        cmd.requestId
+      );
+    }
+  }
+
+  // Rejects a duplicate grant id or a request without a valid HTTP message
+  // signature from the client.
+  private async checkCreateGrantRequest(
+    cmd: CreateGrantCmd | CreateCardAuthorizationGrantCmd
+  ): Promise<void> {
+    const { id } = cmd.payload;
+    if (this.grantMap.has(id)) {
+      throw new DuplicateGrantError(`Grant with id ${id} already exists`);
+    }
+
+    const clientKey = this.requestIdToClientKeyMap.get(cmd.requestId);
+    if (!clientKey) {
+      throw new UnauthorizedRequestError();
+    }
+    const {
+      signatureData: { url, method, body, headers }
+    } = cmd.payload;
+    const isValidSignature = await this.validateRequestSignature(
+      clientKey as JWK,
+      url,
+      method,
+      headers,
+      body
+    );
+    if (!isValidSignature) {
+      throw new UnauthorizedRequestError();
+    }
+  }
+
+  private toCreateGrantInput(
+    cmd: CreateGrantCmd | CreateCardAuthorizationGrantCmd
+  ): Parameters<typeof GrantEntity.create>[0] {
+    const { id, client, interact, subjectIds } = cmd.payload;
+    const accesses: IAccessItem[] | undefined = cmd.payload.access?.map(
+      (access) => {
+        const accessItem = {
+          ...access,
+          type: access.type as AccessType,
+          actions: access.actions as AccessAction[]
+        };
+        if (access.limits) accessItem.limits = access.limits as IAccessLimit;
+        return accessItem;
+      }
+    );
+
+    return {
+      id,
+      client,
+      clientName: this.requestIdToClientNameMap.get(cmd.requestId),
+      startMethods: interact?.start as IStartMethod[] | undefined,
+      finishMethod: interact?.finish?.method as IFinishMethod,
+      finishNonce: interact?.finish?.nonce,
+      finishUri: interact?.finish?.uri,
+      subjectIds: subjectIds as ISubjectId[],
+      accesses
+    };
   }
 
   private async handleContinueGrantCommand(cmd: ContinueGrantCmd) {

@@ -2,6 +2,8 @@ import { DomainEventTopics, DomainEvent, AppErrorType } from 'common-types-lib';
 import {
   GrantState,
   IAccessItem,
+  IAccessLimit,
+  ICardAuthorization,
   IJsonWebKey,
   ISerializedSpentAmounts,
   ISubjectId,
@@ -141,6 +143,24 @@ export abstract class AuthDomainEvent extends DomainEvent {
     evt: DomainEvent
   ): evt is OutgoingPaymentGrantLimitValidationFailedEvent {
     return evt.msgName === OutgoingPaymentGrantLimitValidationFailedEvent.name;
+  }
+
+  static isCardAuthorizationRequestedEvent(
+    evt: DomainEvent
+  ): evt is CardAuthorizationRequestedEvent {
+    return evt.msgName === CardAuthorizationRequestedEvent.name;
+  }
+
+  static isCardAuthorizationGrantApprovedEvent(
+    evt: DomainEvent
+  ): evt is CardAuthorizationGrantApprovedEvent {
+    return evt.msgName === CardAuthorizationGrantApprovedEvent.name;
+  }
+
+  static isCardAuthorizationGrantDeclinedEvent(
+    evt: DomainEvent
+  ): evt is CardAuthorizationGrantDeclinedEvent {
+    return evt.msgName === CardAuthorizationGrantDeclinedEvent.name;
   }
 }
 
@@ -497,6 +517,49 @@ export class RevertGrantSpentAmountFailedEvent extends AuthDomainEvent {
   ) {
     super(payload.grantId, requestId);
     this.isErrorEvent = true;
+    this.payload = payload;
+  }
+}
+
+export interface CardAuthorizationRequestedPayload {
+  id: string;
+  identifier?: string;
+  client?: string | IJsonWebKey;
+  limits: IAccessLimit;
+  cardAuthorization: ICardAuthorization;
+}
+
+export class CardAuthorizationRequestedEvent extends AuthDomainEvent {
+  payload: CardAuthorizationRequestedPayload;
+
+  constructor(payload: CardAuthorizationRequestedPayload, requestId?: string) {
+    super(payload.id, requestId);
+    this.payload = payload;
+  }
+}
+
+export type CardAuthorizationGrantDecidedPayload = GrantCreatedPayload;
+
+export class CardAuthorizationGrantApprovedEvent extends AuthDomainEvent {
+  payload: CardAuthorizationGrantDecidedPayload;
+
+  constructor(
+    payload: CardAuthorizationGrantDecidedPayload,
+    requestId?: string
+  ) {
+    super(payload.id, requestId);
+    this.payload = payload;
+  }
+}
+
+export class CardAuthorizationGrantDeclinedEvent extends AuthDomainEvent {
+  payload: CardAuthorizationGrantDecidedPayload;
+
+  constructor(
+    payload: CardAuthorizationGrantDecidedPayload,
+    requestId?: string
+  ) {
+    super(payload.id, requestId);
     this.payload = payload;
   }
 }

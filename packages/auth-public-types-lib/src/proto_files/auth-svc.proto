@@ -4,6 +4,9 @@ package rhyza.auth.service;
 service RhyzaAuth {
 	// Grant RPCs
 	rpc CreateGrant(GrantRequest) returns (CreateGrantResponse) {}
+	// Creates a card authorization grant and waits for the issuer ASE's
+	// decision, or fails with CardAuthorizationTimeoutError.
+	rpc CreateGrantWithCardAuthorization(GrantRequest) returns (CreateGrantResponse) {}
 	rpc GetGrant(GetGrantRequest) returns (Grant) {}
 	rpc GetGrantsPage(GetGrantsPageRequest) returns (GetGrantsPageResponse) {}
 	rpc ContinueGrant(ContinueGrantRequest) returns (ContinueGrantResponse) {}

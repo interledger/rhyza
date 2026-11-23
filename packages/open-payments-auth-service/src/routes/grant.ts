@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyPluginOptions } from 'fastify';
 import {
   AccessItem,
   AuthClient,
+  AuthClientCardAuthorizationTimeoutError,
   AuthClientContinuationTooFastError,
   AuthClientGrantNotFoundError,
   AuthClientInvalidContinuationError,
@@ -101,14 +102,33 @@ export async function grantRoutes(
             start: interact?.start || []
           };
 
+      // A card grant is authorized by the issuer ASE, so the call waits for
+      // its decision.
+      const isCardAuthorization = access?.some(
+        (item) => item.cardAuthorization
+      );
+
       let result: CreateGrantResult;
       try {
-        result = await authClient.createGrant(
-          resolveClientIdentifier(client),
-          extractSignatureData(request),
-          options
-        );
+        result = isCardAuthorization
+          ? await authClient.createGrantWithCardAuthorization(
+              resolveClientIdentifier(client),
+              extractSignatureData(request),
+              options
+            )
+          : await authClient.createGrant(
+              resolveClientIdentifier(client),
+              extractSignatureData(request),
+              options
+            );
       } catch (err) {
+        if (err instanceof AuthClientCardAuthorizationTimeoutError) {
+          throw new OpenPaymentsAuthServerRouteError(
+            503,
+            'card authorization timed out',
+            'request_denied'
+          );
+        }
         if (err instanceof AuthClientUnauthorizedRequestError) {
           throw new OpenPaymentsAuthServerRouteError(
             401,

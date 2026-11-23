@@ -20,7 +20,8 @@ export const AuthErrorName = {
   UnauthorizedRequest: 'UnauthorizedRequestError',
   ContinuationTooFast: 'ContinuationTooFastError',
   InvalidContinuation: 'InvalidContinuationError',
-  InvalidTokenRotation: 'InvalidTokenRotationError'
+  InvalidTokenRotation: 'InvalidTokenRotationError',
+  CardAuthorizationTimeout: 'CardAuthorizationTimeoutError'
 } as const;
 
 export type AuthErrorName = (typeof AuthErrorName)[keyof typeof AuthErrorName];

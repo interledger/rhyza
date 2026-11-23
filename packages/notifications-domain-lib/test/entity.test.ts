@@ -94,6 +94,19 @@ describe('notification entity', () => {
       assert.strictEqual(notification.status, NotificationStatus.PENDING_RETRY);
     });
 
+    test('should send card_authorization.requested only once', () => {
+      const notification = new Notification(
+        id,
+        NotificationType.CardAuthorizationRequested
+      );
+      assert.strictEqual(notification.maxAttempts, 1);
+
+      notification.incrementAttempts();
+      notification.markAsFailed();
+
+      assert.strictEqual(notification.status, NotificationStatus.FAILED);
+    });
+
     test('should mark as FAILED if attempts equal or exceed maxAttempts', () => {
       const notification = new Notification(id, type, {
         attempts: 3,

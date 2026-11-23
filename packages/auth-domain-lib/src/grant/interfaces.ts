@@ -49,10 +49,12 @@ export interface IPinWorkingKey {
 }
 
 // Card (EMV) authorization data on an outgoing-payment access. Its presence
-// marks the grant request as a card authorization.
+// marks the grant as a card authorization. On a grant request it carries the
+// card data (tlvData, pinBlock, pwk). A stored grant keeps only requestId,
+// plus the issuer ASE's result tlvData once it has decided.
 export interface ICardAuthorization {
-  tlvData: string;
   requestId: string;
+  tlvData?: string;
   pinBlock?: string;
   pwk?: IPinWorkingKey;
 }
@@ -189,6 +191,9 @@ export interface IGrant {
   interaction?: IInteraction;
   accessTokens: IAccessToken[];
   spentAmounts?: ISpentAmounts;
+  // Card authorization grants only: the issuer ASE must approve or decline
+  // before this time.
+  cardAuthorizationDeadline?: Date;
 }
 
 export interface IAccessToken {

@@ -160,6 +160,9 @@ export class MongoDbGrantRepo implements IGrantRepository {
       interactionNonce: doc.interactionNonce,
       interaction: doc.interaction,
       spentAmounts: this._spentAmountsDocToGrantSpentAmounts(doc.spentAmounts),
+      cardAuthorizationDeadline: doc.cardAuthorizationDeadline
+        ? new Date(doc.cardAuthorizationDeadline)
+        : undefined,
       accessTokens: tokenDocs.map((token) => ({
         ...token,
         expiresInMs: token.expiresInMs,
@@ -193,7 +196,8 @@ export class MongoDbGrantRepo implements IGrantRepository {
           finishUri: grant.finishUri,
           interactionNonce: grant.interactionNonce,
           interaction: grant.interaction,
-          spentAmounts: grant.spentAmounts
+          spentAmounts: grant.spentAmounts,
+          cardAuthorizationDeadline: grant.cardAuthorizationDeadline
         }))
       );
 

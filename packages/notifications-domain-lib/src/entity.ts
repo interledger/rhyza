@@ -6,6 +6,17 @@ import {
   NotificationType
 } from './interfaces';
 
+const DEFAULT_MAX_ATTEMPTS = 3;
+
+// Delivery attempts per notification type, when not the default.
+// card_authorization.requested is sent once: the POS is waiting, and the
+// client can replay the request.
+export const NOTIFICATION_MAX_ATTEMPTS: Partial<
+  Record<NotificationType, number>
+> = {
+  [NotificationType.CardAuthorizationRequested]: 1
+};
+
 export interface NotificationOptions {
   data?: Record<string, unknown>;
   attempts?: number;
@@ -38,7 +49,7 @@ export class Notification implements INotification {
       status = NotificationStatus.SENDING,
       createdAt = new Date(),
       sentAt = null,
-      maxAttempts = 3
+      maxAttempts = NOTIFICATION_MAX_ATTEMPTS[type] ?? DEFAULT_MAX_ATTEMPTS
     } = options;
 
     this._data = data;

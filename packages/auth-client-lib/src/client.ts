@@ -157,6 +157,51 @@ export class AuthClient {
     signatureData: SignatureRequestData,
     options: CreateGrantOptions
   ): Promise<CreateGrantResult> {
+    const request = this.toPbGrantRequest(client, signatureData, options);
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.createGrant(
+        request,
+        (error: ServiceError | null, response: PbCreateGrantResponse) => {
+          if (error) {
+            reject(clientErrorFromGrpcError(error));
+          } else {
+            resolve(fromPbCreateGrantResponse(response));
+          }
+        }
+      );
+    });
+  }
+
+  // Resolves once the issuer ASE approves or declines the card authorization.
+  // Rejects with AuthClientCardAuthorizationTimeoutError if it doesn't decide
+  // in time.
+  createGrantWithCardAuthorization(
+    client: string,
+    signatureData: SignatureRequestData,
+    options: CreateGrantOptions
+  ): Promise<CreateGrantResult> {
+    const request = this.toPbGrantRequest(client, signatureData, options);
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.createGrantWithCardAuthorization(
+        request,
+        (error: ServiceError | null, response: PbCreateGrantResponse) => {
+          if (error) {
+            reject(clientErrorFromGrpcError(error));
+          } else {
+            resolve(fromPbCreateGrantResponse(response));
+          }
+        }
+      );
+    });
+  }
+
+  private toPbGrantRequest(
+    client: string,
+    signatureData: SignatureRequestData,
+    options: CreateGrantOptions
+  ): PbGrantRequest {
     const request = new PbGrantRequest();
     request.setStartList(options.start);
 
@@ -172,19 +217,7 @@ export class AuthClient {
     }
 
     request.setSignatureData(this.toSignatureData(signatureData));
-
-    return new Promise((resolve, reject) => {
-      this._grpcClient.createGrant(
-        request,
-        (error: ServiceError | null, response: PbCreateGrantResponse) => {
-          if (error) {
-            reject(clientErrorFromGrpcError(error));
-          } else {
-            resolve(fromPbCreateGrantResponse(response));
-          }
-        }
-      );
-    });
+    return request;
   }
 
   continueGrant(

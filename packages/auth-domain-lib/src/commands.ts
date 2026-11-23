@@ -82,6 +82,29 @@ export class CreateGrantCmd extends AuthCmd {
   }
 }
 
+// A grant request whose outgoing-payment access carries cardAuthorization. It
+// is authorized by the issuer ASE instead of an interaction. interact and the
+// other accesses are kept so the Auth BC can reject what a card grant request
+// must not have.
+export interface CreateCardAuthorizationGrantCmdPayload
+  extends CreateGrantCmdPayload {
+  // When the issuer ASE's decision is due, as an ISO date string. Set by
+  // auth-api-service, which waits until then.
+  cardAuthorizationDeadline: string;
+}
+
+export class CreateCardAuthorizationGrantCmd extends AuthCmd {
+  payload: CreateCardAuthorizationGrantCmdPayload;
+
+  constructor(
+    payload: CreateCardAuthorizationGrantCmdPayload,
+    requestId: string
+  ) {
+    super(payload.id, requestId);
+    this.payload = payload;
+  }
+}
+
 export interface RevokeGrantCmdPayload
   extends Omit<SignedCommandPayload, 'client'> {
   id: string;

@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import { isDeepStrictEqual } from 'util';
 import { v4 as uuid } from 'uuid';
 import {
+  CardAuthorizationTimeoutError,
   ContinuationTooFastError,
   InvalidContinuationError,
   InvalidGrantError,
@@ -137,6 +138,7 @@ export class GrantEntity implements IGrant {
   >();
   // Spent amounts tracker for grants with outgoing payment accesses.
   private _spentAmounts?: ISpentAmounts;
+  private _cardAuthorizationDeadline?: Date;
 
   private constructor(input: Omit<IGrant, 'state'> & { state?: GrantState }) {
     this._id = input.id;
@@ -156,6 +158,7 @@ export class GrantEntity implements IGrant {
     this._interaction = input.interaction;
     this._createdAt = input.createdAt;
     this._spentAmounts = input.spentAmounts;
+    this._cardAuthorizationDeadline = input.cardAuthorizationDeadline;
 
     if (input.accessTokens) {
       for (const accessToken of input.accessTokens) {
@@ -190,8 +193,9 @@ export class GrantEntity implements IGrant {
   } {
     const createdAt = new Date();
 
+    // Card grants are created with createCardAuthorization.
     if (input.accesses?.some((access) => access.cardAuthorization)) {
-      GrantEntity.validateCardGrantRequest(input);
+      throw new InvalidGrantInputError();
     }
 
     let hasOutgoingPaymentAccess = false;
@@ -240,6 +244,52 @@ export class GrantEntity implements IGrant {
       const accessToken = entity.createAccessToken();
       return { entity, accessToken };
     }
+  }
+
+  // A card authorization grant waits PENDING for the issuer ASE's decision
+  // until its cardAuthorizationDeadline, with no access token, continue
+  // credentials or interaction. Only the
+  // requestId of the card data is kept on the access: tlvData, pinBlock and
+  // pwk are not persisted.
+  static createCardAuthorization(
+    input: Omit<
+      IGrant,
+      | 'state'
+      | 'continueToken'
+      | 'continueId'
+      | 'lastContinuedAt'
+      | 'accessTokens'
+      | 'createdAt'
+      | 'cardAuthorizationDeadline'
+    > & { cardAuthorizationDeadline: Date }
+  ): GrantEntity {
+    const createdAt = new Date();
+    GrantEntity.validateCardGrantRequest(input);
+
+    const deadline = input.cardAuthorizationDeadline;
+    // The client has stopped waiting, so the issuer ASE is not asked.
+    if (deadline.getTime() <= createdAt.getTime()) {
+      throw new CardAuthorizationTimeoutError();
+    }
+
+    const entity = new GrantEntity({
+      ...input,
+      accesses: input.accesses?.map((access) =>
+        access.cardAuthorization
+          ? {
+              ...access,
+              cardAuthorization: {
+                requestId: access.cardAuthorization.requestId
+              }
+            }
+          : access
+      ),
+      createdAt,
+      accessTokens: [],
+      spentAmounts: { total: { debit: 0n, receive: 0n } }
+    });
+    entity.stateTransition(GrantState.PENDING);
+    return entity;
   }
 
   // A card grant request has one outgoing-payment access carrying
@@ -302,7 +352,8 @@ export class GrantEntity implements IGrant {
       finishMethod: this._finishMethod,
       finishUri: this._finishUri,
       accessTokens: Array.from(this._accessTokens.values()),
-      spentAmounts: this._spentAmounts
+      spentAmounts: this._spentAmounts,
+      cardAuthorizationDeadline: this._cardAuthorizationDeadline
     };
   }
 
@@ -985,5 +1036,9 @@ export class GrantEntity implements IGrant {
 
   get spentAmounts(): ISpentAmounts | undefined {
     return this._spentAmounts;
+  }
+
+  get cardAuthorizationDeadline(): Date | undefined {
+    return this._cardAuthorizationDeadline;
   }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import {
   AuthClient,
+  AuthClientCardAuthorizationTimeoutError,
   AuthClientContinuationTooFastError,
   AuthClientGrantNotFoundError,
   AuthClientInsufficientGrantError,
@@ -123,40 +124,21 @@ describe('createGrant', () => {
   }
 });
 
-describe('createGrant access', () => {
-  test('passes cardAuthorization through to the auth client', async () => {
-    let options: CreateGrantOptions | undefined;
-    const app = Fastify();
-    app.setValidatorCompiler(() => () => true);
-    app.setErrorHandler(createErrorHandler(new NullLogger()));
-    await app.register(grantRoutes, {
-      authClient: {
-        createGrant: async (
-          _client: string,
-          _signatureData: unknown,
-          createOptions: CreateGrantOptions
-        ) => {
-          options = createOptions;
-          throw new AuthClientInvalidGrantInputError();
-        }
-      } as unknown as AuthClient,
-      openPaymentsAuthServerUrl: AUTH_SERVER_URL
-    });
-    const cardAuthorization = {
-      tlvData: '9F02060000000001009F1A020840',
-      requestId: 'request-1',
-      pinBlock: 'pin-block',
-      pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
-    };
-    const limits = {
-      receiver: 'https://merchant.example/incoming-payments/1',
-      receiveAmount: { value: '100', assetCode: 'USD', assetScale: 2 }
-    };
+describe('createGrant with cardAuthorization', () => {
+  const cardAuthorization = {
+    tlvData: '9F02060000000001009F1A020840',
+    requestId: 'request-1',
+    pinBlock: 'pin-block',
+    pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+  };
+  const limits = {
+    receiver: 'https://merchant.example/incoming-payments/1',
+    receiveAmount: { value: '100', assetCode: 'USD', assetScale: 2 }
+  };
 
-    const response = await app.inject({
-      method: 'POST',
-      url: '/',
-      headers: SIGNATURE_HEADERS,
+  function cardGrantRequest() {
+    return {
+      ...createGrantRequest(),
       payload: {
         client: 'https://wallet.example/alice',
         access_token: {
@@ -172,11 +154,49 @@ describe('createGrant access', () => {
           ]
         }
       }
+    };
+  }
+
+  /** Records which create call the route makes, and fails it with `error`. */
+  async function setupRecording(error: Error) {
+    const calls: { method: string; options: CreateGrantOptions }[] = [];
+    const record =
+      (method: string) =>
+      async (
+        _client: string,
+        _signatureData: unknown,
+        options: CreateGrantOptions
+      ) => {
+        calls.push({ method, options });
+        throw error;
+      };
+    const app = Fastify();
+    app.setValidatorCompiler(() => () => true);
+    app.setErrorHandler(createErrorHandler(new NullLogger()));
+    await app.register(grantRoutes, {
+      authClient: {
+        createGrant: record('createGrant'),
+        createGrantWithCardAuthorization: record(
+          'createGrantWithCardAuthorization'
+        )
+      } as unknown as AuthClient,
+      openPaymentsAuthServerUrl: AUTH_SERVER_URL
     });
+    return { app, calls };
+  }
+
+  test('calls createGrantWithCardAuthorization with cardAuthorization', async () => {
+    const { app, calls } = await setupRecording(
+      new AuthClientInvalidGrantInputError()
+    );
+
+    const response = await app.inject(cardGrantRequest());
 
     assert.equal(response.statusCode, 400);
     assert.equal(response.json().error.code, 'invalid_request');
-    assert.deepEqual(options?.access, [
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'createGrantWithCardAuthorization');
+    assert.deepEqual(calls[0].options.access, [
       {
         type: 'OUTGOING_PAYMENT',
         actions: ['CREATE'],
@@ -192,7 +212,31 @@ describe('createGrant access', () => {
         cardAuthorization: undefined
       }
     ]);
-    assert.deepEqual(options?.start, []);
+    assert.deepEqual(calls[0].options.start, []);
+  });
+
+  test('calls createGrant for a grant request without cardAuthorization', async () => {
+    const { app, calls } = await setupRecording(
+      new AuthClientInvalidGrantInputError()
+    );
+
+    await app.inject(createGrantRequest());
+
+    assert.deepEqual(
+      calls.map((call) => call.method),
+      ['createGrant']
+    );
+  });
+
+  test('answers 503 request_denied when the card authorization times out', async () => {
+    const { app } = await setupRecording(
+      new AuthClientCardAuthorizationTimeoutError()
+    );
+
+    const response = await app.inject(cardGrantRequest());
+
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.json().error.code, 'request_denied');
   });
 });
 

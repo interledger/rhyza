@@ -44,6 +44,17 @@ export function grantNotFoundServiceError(): grpc.ServiceError {
   };
 }
 
+export function cardAuthorizationTimeoutServiceError(): grpc.ServiceError {
+  const message = 'Card authorization timed out';
+  return {
+    code: grpc.status.UNAVAILABLE,
+    message,
+    details: message,
+    name: AuthErrorName.CardAuthorizationTimeout,
+    metadata: authErrorMetadata(AuthErrorName.CardAuthorizationTimeout)
+  };
+}
+
 export function toGrpcStatus(errorType: AppErrorType): grpc.status {
   switch (errorType) {
     case 'InvalidArgument':

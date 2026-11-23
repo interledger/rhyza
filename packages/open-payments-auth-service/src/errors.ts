@@ -13,7 +13,7 @@ const AuthServerErrorCode = {
 } as const;
 type AuthServerErrorCode = keyof typeof AuthServerErrorCode;
 
-type HTTPStatus = 400 | 401 | 403 | 404 | 500 | 501;
+type HTTPStatus = 400 | 401 | 403 | 404 | 500 | 501 | 503;
 
 interface AuthServerErrorResponse {
   error: {

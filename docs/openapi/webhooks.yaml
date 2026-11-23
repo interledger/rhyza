@@ -91,6 +91,22 @@ webhooks:
       responses:
         '200':
           description: Grant revoked
+  cardAuthorizationRequested:
+    post:
+      summary: Card authorization requested
+      description: |
+        Sent when a card (EMV) grant request needs the issuer's decision. The grant waits as `PENDING` until the FSP calls the Admin API's approve or decline card authorization endpoint, or until the card authorization timeout passes.
+
+        Sent once, with no retries. A failed delivery ends as a timeout.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/cardAuthorizationRequestedEvent'
+      responses:
+        '200':
+          description: Card authorization requested
 
 components:
   schemas:
@@ -438,3 +454,71 @@ components:
                         - PENDING
                         - APPROVED
                         - REJECTED
+    cardAuthorizationRequestedEvent:
+      allOf:
+        - $ref: '#/components/schemas/webhookEvent'
+        - type: object
+          properties:
+            type:
+              type: string
+              const: card_authorization.requested
+            data:
+              type: object
+              required:
+                - id
+                - limits
+                - cardAuthorization
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  description: The grant id.
+                identifier:
+                  type: string
+                  format: uri
+                  description: The cardholder's wallet address.
+                client:
+                  oneOf:
+                    - type: string
+                      format: uri
+                    - $ref: '#/components/schemas/jsonWebKey'
+                limits:
+                  type: object
+                  required:
+                    - receiver
+                    - receiveAmount
+                  properties:
+                    receiver:
+                      type: string
+                      format: uri
+                      description: The merchant's incoming payment.
+                    receiveAmount:
+                      $ref: '#/components/schemas/amount'
+                cardAuthorization:
+                  type: object
+                  required:
+                    - tlvData
+                    - requestId
+                  properties:
+                    tlvData:
+                      type: string
+                      description: EMV card data as TLV.
+                    requestId:
+                      type: string
+                      description: Client-generated identifier for the request.
+                    pinBlock:
+                      type: string
+                      description: The PIN block, encrypted under the PIN Working Key. Omitted when no PIN was captured.
+                    pwk:
+                      type: object
+                      required:
+                        - key
+                        - kvc
+                        - iv
+                      properties:
+                        key:
+                          type: string
+                        kvc:
+                          type: string
+                        iv:
+                          type: string

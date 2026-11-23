@@ -17,6 +17,8 @@ import {
 } from 'common-types-lib';
 import {
   CreateGrantCmd,
+  CreateCardAuthorizationGrantCmd,
+  CardAuthorizationRequestedEvent,
   CreateGrantCmdPayload,
   GrantAggregate,
   GrantCreatedEvent,
@@ -168,6 +170,54 @@ describe('AuthCommandHandler — grant creation', () => {
     ) as GrantCreatedEvent;
     assert.ok(event, 'expected a GrantCreatedEvent');
     assert.equal(event.payload.id, commandPayloadId);
+    assert.equal(event.requestId, requestId);
+  });
+});
+
+describe('AuthCommandHandler — card authorization grant creation', () => {
+  test('CreateCardAuthorizationGrantCmd yields CardAuthorizationRequestedEvent', async () => {
+    const { producer, consumer } = await startedHandler();
+    const keys = generateTestKeys();
+
+    const id = randomUUID();
+    const requestId = randomUUID();
+    await consumer.deliver([
+      new CreateCardAuthorizationGrantCmd(
+        {
+          id,
+          client: JSON.stringify(keys.publicKey),
+          signatureData: await signedSignatureData(
+            keys.privateKey,
+            keys.publicKey.kid
+          ),
+          access: [
+            {
+              type: 'OUTGOING_PAYMENT',
+              actions: ['CREATE'],
+              identifier: 'https://wallet.example/alice',
+              limits: {
+                receiver: 'https://merchant.example/incoming-payments/1',
+                receiveAmount: 100n,
+                assetCode: 'USD',
+                assetScale: 2
+              },
+              cardAuthorization: {
+                tlvData: '9F02060000000001009F1A020840',
+                requestId: randomUUID()
+              }
+            }
+          ],
+          cardAuthorizationDeadline: new Date(Date.now() + 10_000).toISOString()
+        },
+        requestId
+      )
+    ]);
+
+    const event = producer.sent.find(
+      (m) => m.msgName === CardAuthorizationRequestedEvent.name
+    ) as CardAuthorizationRequestedEvent;
+    assert.ok(event, 'expected a CardAuthorizationRequestedEvent');
+    assert.equal(event.payload.id, id);
     assert.equal(event.requestId, requestId);
   });
 });

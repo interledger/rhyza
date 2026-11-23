@@ -3,7 +3,8 @@ import {
   FailedPrecondition,
   InvalidArgument,
   NotFound,
-  PermissionDenied
+  PermissionDenied,
+  Unavailable
 } from 'common-types-lib';
 
 export class InvalidInteractionError extends FailedPrecondition {
@@ -84,6 +85,15 @@ export class InvalidContinuationError extends FailedPrecondition {
 }
 
 export class InvalidTokenRotationError extends FailedPrecondition {
+  constructor(message?: string) {
+    super(message);
+    this.name = this.constructor.name;
+  }
+}
+
+// The issuer ASE did not approve or decline a card authorization grant
+// before its decision deadline.
+export class CardAuthorizationTimeoutError extends Unavailable {
   constructor(message?: string) {
     super(message);
     this.name = this.constructor.name;

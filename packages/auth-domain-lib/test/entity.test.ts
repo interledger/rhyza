@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 import { GrantEntity } from '../src/grant/entity';
 import {
+  CardAuthorizationTimeoutError,
   ContinuationTooFastError,
   InvalidContinuationError,
   InvalidGrantError,
@@ -271,11 +272,102 @@ describe('GrantEntity', () => {
       assert.throws(() => GrantEntity.create(input), InvalidGrantInputError);
     });
 
-    it('throws InvalidGrantInputError when creating a card grant without limits', () => {
-      const input = makeCreateGrantInput({
-        clientName: 'Test Client',
-        accesses: [{ ...makeCardAccess(), limits: undefined }]
+    describe('card authorization grant', () => {
+      function makeCardGrantInput(
+        overrides: Partial<
+          Parameters<typeof GrantEntity.createCardAuthorization>[0]
+        > = {}
+      ): Parameters<typeof GrantEntity.createCardAuthorization>[0] {
+        return {
+          ...makeCreateGrantInput({ accesses: [makeCardAccess()] }),
+          cardAuthorizationDeadline: new Date(Date.now() + 10_000),
+          ...overrides
+        };
+      }
+
+      it('creates a PENDING grant with no access token, continue credentials or interaction', () => {
+        const entity =
+          GrantEntity.createCardAuthorization(makeCardGrantInput());
+
+        assert.equal(entity.state, GrantState.PENDING);
+        assert.equal(entity.accessTokens.length, 0);
+        assert.equal(entity.continueId, undefined);
+        assert.equal(entity.continueToken, undefined);
+        assert.equal(entity.interactionNonce, undefined);
+        assert.deepEqual(entity.spentAmounts, {
+          total: { debit: 0n, receive: 0n }
+        });
       });
+
+      it('keeps only the requestId of the card data on the access', () => {
+        const cardAccess = makeCardAccess({
+          pinBlock: 'pin-block',
+          pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+        });
+        const quoteAccess = {
+          type: AccessType.QUOTE,
+          actions: [AccessAction.CREATE]
+        };
+
+        const entity = GrantEntity.createCardAuthorization(
+          makeCardGrantInput({ accesses: [cardAccess, quoteAccess] })
+        );
+
+        assert.deepEqual(entity.accesses, [
+          {
+            ...cardAccess,
+            cardAuthorization: {
+              requestId: cardAccess.cardAuthorization?.requestId
+            }
+          },
+          quoteAccess
+        ]);
+      });
+
+      it('stores the given decision deadline', () => {
+        const cardAuthorizationDeadline = new Date(Date.now() + 30_000);
+
+        const entity = GrantEntity.createCardAuthorization(
+          makeCardGrantInput({ cardAuthorizationDeadline })
+        );
+
+        assert.deepEqual(
+          entity.cardAuthorizationDeadline,
+          cardAuthorizationDeadline
+        );
+        assert.deepEqual(
+          entity.toObject().cardAuthorizationDeadline,
+          cardAuthorizationDeadline
+        );
+      });
+
+      it('throws InvalidGrantInputError when the request is not a valid card grant request', () => {
+        assert.throws(
+          () =>
+            GrantEntity.createCardAuthorization(
+              makeCardGrantInput({
+                accesses: [{ ...makeCardAccess(), limits: undefined }]
+              })
+            ),
+          InvalidGrantInputError
+        );
+      });
+
+      it('throws CardAuthorizationTimeoutError when the decision deadline has passed', () => {
+        assert.throws(
+          () =>
+            GrantEntity.createCardAuthorization(
+              makeCardGrantInput({
+                cardAuthorizationDeadline: new Date(Date.now() - 1)
+              })
+            ),
+          CardAuthorizationTimeoutError
+        );
+      });
+    });
+
+    it('throws InvalidGrantInputError when an access has cardAuthorization', () => {
+      const input = makeCreateGrantInput({ accesses: [makeCardAccess()] });
 
       assert.throws(() => GrantEntity.create(input), InvalidGrantInputError);
     });

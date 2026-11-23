@@ -15,6 +15,25 @@ type PaymentPayload =
   | PaymentCompletedPayload
   | PaymentFailedPayload;
 
+// The auth BC's CardAuthorizationRequestedEvent payload.
+interface CardAuthorizationRequestedPayload {
+  id: string;
+  identifier?: string;
+  client?: unknown;
+  limits: {
+    receiver: string;
+    receiveAmount: bigint | string;
+    assetCode: string;
+    assetScale: number;
+  };
+  cardAuthorization: {
+    tlvData: string;
+    requestId: string;
+    pinBlock?: string;
+    pwk?: { key: string; kvc: string; iv: string };
+  };
+}
+
 export function notificationToWebhookBody(notification: INotification) {
   return {
     id: notification.id,
@@ -97,6 +116,24 @@ function getWebhookData(type: NotificationType, data: Record<string, unknown>) {
 
     case NotificationType.GrantRevoked: {
       return data;
+    }
+
+    case NotificationType.CardAuthorizationRequested: {
+      const cardData = data as unknown as CardAuthorizationRequestedPayload;
+      return {
+        id: cardData.id,
+        identifier: cardData.identifier,
+        client: cardData.client,
+        limits: {
+          receiver: cardData.limits.receiver,
+          receiveAmount: {
+            value: String(cardData.limits.receiveAmount),
+            assetCode: cardData.limits.assetCode,
+            assetScale: cardData.limits.assetScale
+          }
+        },
+        cardAuthorization: cardData.cardAuthorization
+      };
     }
 
     default:

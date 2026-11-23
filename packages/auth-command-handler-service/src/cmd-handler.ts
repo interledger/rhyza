@@ -7,6 +7,7 @@ import {
 } from 'common-types-lib';
 import {
   CreateGrantCmd,
+  CreateCardAuthorizationGrantCmd,
   ContinueGrantCmd,
   RevokeGrantCmd,
   AdminRevokeGrantCmd,
@@ -59,6 +60,7 @@ export class AuthCommandHandler {
     for (const msg of messages) {
       switch (msg.msgName) {
         case CreateGrantCmd.name:
+        case CreateCardAuthorizationGrantCmd.name:
         case ContinueGrantCmd.name:
         case RevokeGrantCmd.name:
         case AdminRevokeGrantCmd.name:

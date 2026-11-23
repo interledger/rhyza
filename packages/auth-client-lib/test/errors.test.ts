@@ -9,6 +9,7 @@ import {
 } from 'auth-public-types-lib';
 import {
   AuthClientAlreadyExistsError,
+  AuthClientCardAuthorizationTimeoutError,
   AuthClientDuplicateGrantError,
   AuthClientError,
   AuthClientGrantNotFoundError,
@@ -69,6 +70,14 @@ describe('clientErrorFromGrpcError', () => {
       errorFor(AuthErrorName.InvalidGrant, status.FAILED_PRECONDITION)
         .constructor,
       AuthClientInvalidGrantError
+    );
+  });
+
+  test('maps a card authorization timeout', () => {
+    assert.equal(
+      errorFor(AuthErrorName.CardAuthorizationTimeout, status.UNAVAILABLE)
+        .constructor,
+      AuthClientCardAuthorizationTimeoutError
     );
   });
 

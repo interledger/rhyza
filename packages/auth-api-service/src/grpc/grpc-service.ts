@@ -59,9 +59,15 @@ import {
 } from 'common-types-lib';
 import { decodeCursor, encodeCursor } from 'implementations-lib';
 import { CursorContext } from './cursor';
-import { grantNotFoundServiceError, toServiceError } from './errors';
 import {
+  cardAuthorizationTimeoutServiceError,
+  grantNotFoundServiceError,
+  toServiceError
+} from './errors';
+import {
+  CreateCardAuthorizationGrantCmd,
   CreateGrantCmd,
+  CreateGrantCmdPayload,
   ContinueGrantCmd,
   RevokeGrantCmd,
   AdminRevokeGrantCmd,
@@ -74,7 +80,6 @@ import {
   GrantContinueFailedEvent,
   IntrospectTokenCmd,
   AuthDomainEvent,
-  GrantCreatedEvent,
   GrantRevokedEvent,
   GrantRevokeFailedEvent,
   TokenIntrospectedEvent,
@@ -97,17 +102,25 @@ import {
   ValidateOutgoingPaymentGrantLimitCmd,
   OutgoingPaymentGrantLimitValidatedEvent,
   OutgoingPaymentGrantLimitValidationFailedEvent,
-  ISerializedSpentAmounts
+  ISerializedSpentAmounts,
+  CardAuthorizationGrantApprovedEvent,
+  CardAuthorizationGrantDeclinedEvent,
+  GrantCreatedPayload
 } from 'auth-domain-lib';
 import crypto from 'crypto';
 import { IGrantRepository } from 'auth-domain-lib/src';
 
 const PUBLIC_TYPES_LIB_PATH = require.resolve('auth-public-types-lib');
 const DEFAULT_RESPONSE_TIMEOUT_MS = 120_000;
+// How long the issuer ASE has to decide on a card authorization grant.
+const DEFAULT_CARD_AUTHORIZATION_TIMEOUT_MS = 10_000;
 
 interface PendingResponse {
   callback: sendUnaryData<any>;
   timer: ReturnType<typeof setTimeout>;
+  // Set once a card authorization grant is created: the response then waits
+  // for the issuer ASE's decision on this grant.
+  grantId?: string;
 }
 
 export class AuthServiceServer {
@@ -121,6 +134,10 @@ export class AuthServiceServer {
   private readonly _repo: IGrantRepository;
   private readonly _responseTimeoutMs: number;
   private readonly _responseMap: Map<string, PendingResponse> = new Map();
+  // Card authorization RPCs waiting for a decision, by grant id.
+  private readonly _cardAuthorizationResponseMap: Map<string, PendingResponse> =
+    new Map();
+  private readonly _cardAuthorizationTimeoutMs: number;
   private _startedAt: number = 0;
   private _terminating: boolean = false;
 
@@ -130,9 +147,11 @@ export class AuthServiceServer {
     msgProducer: IMessageProducer,
     msgConsumer: IMessageConsumer,
     repo: IGrantRepository,
-    responseTimeoutMs: number = DEFAULT_RESPONSE_TIMEOUT_MS
+    responseTimeoutMs: number = DEFAULT_RESPONSE_TIMEOUT_MS,
+    cardAuthorizationTimeoutMs: number = DEFAULT_CARD_AUTHORIZATION_TIMEOUT_MS
   ) {
     this._responseTimeoutMs = responseTimeoutMs;
+    this._cardAuthorizationTimeoutMs = cardAuthorizationTimeoutMs;
     this._serverUrl = serverUrl;
     this._instanceId = instanceId;
     this._msgProducer = msgProducer;
@@ -167,6 +186,8 @@ export class AuthServiceServer {
 
     this._server.addService(RhyzaAuthService, {
       createGrant: this._handleUnary.bind(this),
+      createGrantWithCardAuthorization:
+        this._handleCreateGrantWithCardAuthorization.bind(this),
       continueGrant: this._handleUnary.bind(this),
       revokeGrant: this._handleUnary.bind(this),
       validateOutgoingPaymentGrantLimit: this._handleUnary.bind(this),
@@ -277,73 +298,13 @@ export class AuthServiceServer {
   ): Promise<void> {
     if (call.request instanceof GrantRequest) {
       const commandId = crypto.randomUUID();
-      this._storePendingResponse(commandId, call, callback);
-
-      // TODO: factor out getting access list from multiple handlers.
-      const accessList = call.request.getAccessList().map((item: any) => ({
-        type: item.getType().toString(),
-        actions: item.getActionsList().map((a: any) => a.toString()),
-        identifier: item.getIdentifier() || undefined,
-        limits: item.getLimits()
-          ? {
-              receiver: item.getLimits().getReceiver(),
-              assetCode: item.getLimits().getAssetCode(),
-              assetScale: item.getLimits().getAssetScale(),
-              debitAmount: item.getLimits().getDebitAmountValue() || undefined,
-              receiveAmount:
-                item.getLimits().getReceiveAmountValue() || undefined,
-              interval: item.getLimits().getInterval()
-            }
-          : undefined,
-        cardAuthorization: toCardAuthorization(item.getCardAuthorization())
-      }));
-
-      const subjectIds = call.request
-        .getSubjectIdsList()
-        .map((s: any) => ({ format: s.getFormat(), id: s.getId() }));
-
-      const finishObj = call.request.getFinish();
-      const finish = finishObj
-        ? {
-            method: finishObj.getFinish().toString(),
-            uri: finishObj.getUri(),
-            nonce: finishObj.getNonce()
-          }
-        : undefined;
-
-      const startMethods = call.request
-        .getStartList()
-        .map((s: any) => s.toString());
-
-      const signatureDataMsg = call.request.getSignatureData();
-      if (!signatureDataMsg) {
+      const payload = this._toCreateGrantCmdPayload(call.request, commandId);
+      if (!payload) {
         callback(new Error('Missing signature data'));
         return;
       }
-      const signatureData = {
-        url: signatureDataMsg.getUrl(),
-        method: signatureDataMsg.getMethod(),
-        body: signatureDataMsg.hasBody()
-          ? signatureDataMsg.getBody()
-          : undefined,
-        headers: JSON.parse(signatureDataMsg.getHeaders()),
-        kid: signatureDataMsg.getKid()
-      };
-
-      const cmd = new CreateGrantCmd(
-        {
-          id: commandId,
-          access: accessList,
-          client: call.request.getClient(),
-          signatureData,
-          subjectIds: subjectIds,
-          interact: finish
-            ? { start: startMethods, finish }
-            : { start: startMethods }
-        },
-        commandId
-      );
-      await this._msgProducer.send(cmd);
+      this._storePendingResponse(commandId, call, callback);
+      await this._msgProducer.send(new CreateGrantCmd(payload, commandId));
     } else if (call.request instanceof ContinueGrantRequest) {
       const commandId = crypto.randomUUID();
       this._storePendingResponse(commandId, call, callback);
@@ -733,6 +694,165 @@ export class AuthServiceServer {
     }
   }
 
+  private _toCreateGrantCmdPayload(
+    request: GrantRequest,
+    commandId: string
+  ): CreateGrantCmdPayload | undefined {
+    // TODO: factor out getting access list from multiple handlers.
+    const accessList = request.getAccessList().map((item: any) => ({
+      type: item.getType().toString(),
+      actions: item.getActionsList().map((a: any) => a.toString()),
+      identifier: item.getIdentifier() || undefined,
+      limits: item.getLimits()
+        ? {
+            receiver: item.getLimits().getReceiver(),
+            assetCode: item.getLimits().getAssetCode(),
+            assetScale: item.getLimits().getAssetScale(),
+            debitAmount: item.getLimits().getDebitAmountValue() || undefined,
+            receiveAmount:
+              item.getLimits().getReceiveAmountValue() || undefined,
+            interval: item.getLimits().getInterval()
+          }
+        : undefined,
+      cardAuthorization: toCardAuthorization(item.getCardAuthorization())
+    }));
+
+    const subjectIds = request
+      .getSubjectIdsList()
+      .map((s: any) => ({ format: s.getFormat(), id: s.getId() }));
+
+    const finishObj = request.getFinish();
+    const finish = finishObj
+      ? {
+          method: finishObj.getFinish().toString(),
+          uri: finishObj.getUri(),
+          nonce: finishObj.getNonce()
+        }
+      : undefined;
+
+    const startMethods = request.getStartList().map((s: any) => s.toString());
+
+    const signatureDataMsg = request.getSignatureData();
+    if (!signatureDataMsg) {
+      return undefined;
+    }
+    const signatureData = {
+      url: signatureDataMsg.getUrl(),
+      method: signatureDataMsg.getMethod(),
+      body: signatureDataMsg.hasBody() ? signatureDataMsg.getBody() : undefined,
+      headers: JSON.parse(signatureDataMsg.getHeaders()),
+      kid: signatureDataMsg.getKid()
+    };
+
+    return {
+      id: commandId,
+      access: accessList,
+      client: request.getClient(),
+      signatureData,
+      subjectIds: subjectIds,
+      interact: finish
+        ? { start: startMethods, finish }
+        : { start: startMethods }
+    };
+  }
+
+  // Waits for the issuer ASE's decision on the card grant: the pending
+  // response is matched by requestId until CardAuthorizationRequestedEvent
+  // names the grant, then by grant id. A failed precheck answers right away.
+  // The deadline goes on the command, so the Auth BC rejects a decision after
+  // the moment this RPC gives up.
+  private async _handleCreateGrantWithCardAuthorization(
+    call: ServerUnaryCall<GrantRequest, CreateGrantResponse>,
+    callback: sendUnaryData<CreateGrantResponse>
+  ): Promise<void> {
+    const commandId = crypto.randomUUID();
+    const payload = this._toCreateGrantCmdPayload(call.request, commandId);
+    if (!payload) {
+      callback(new Error('Missing signature data'));
+      return;
+    }
+
+    const deadline = Date.now() + this._cardAuthorizationTimeoutMs;
+    const cmd = new CreateCardAuthorizationGrantCmd(
+      {
+        ...payload,
+        cardAuthorizationDeadline: new Date(deadline).toISOString()
+      },
+      commandId
+    );
+
+    const pending: PendingResponse = {
+      callback,
+      timer: setTimeout(() => {
+        this._responseMap.delete(commandId);
+        if (pending.grantId) {
+          this._cardAuthorizationResponseMap.delete(pending.grantId);
+        }
+        pending.callback(cardAuthorizationTimeoutServiceError());
+      }, deadline - Date.now())
+    };
+    this._responseMap.set(commandId, pending);
+
+    await this._msgProducer.send(cmd);
+  }
+
+  private _handleCardAuthorizationDecision(
+    event:
+      | CardAuthorizationGrantApprovedEvent
+      | CardAuthorizationGrantDeclinedEvent
+  ): void {
+    const grantId = event.payload.id;
+    const pending = this._cardAuthorizationResponseMap.get(grantId);
+    if (!pending) return;
+
+    clearTimeout(pending.timer);
+    this._cardAuthorizationResponseMap.delete(grantId);
+    pending.callback(null, this._toCreateGrantResponse(event.payload));
+  }
+
+  private _toCreateGrantResponse(
+    payload: GrantCreatedPayload
+  ): CreateGrantResponse {
+    const response = new CreateGrantResponse();
+    response.setId(payload.id);
+
+    if (payload.interactionNonce) {
+      response.setInteractionNonce(payload.interactionNonce);
+    }
+
+    if (payload.continueToken) {
+      response.setContinueToken(payload.continueToken);
+    }
+    if (payload.continueId) {
+      response.setContinueId(payload.continueId);
+    }
+
+    if (payload.accessTokenValue) {
+      response.setAccessTokenValue(payload.accessTokenValue);
+    }
+    if (payload.accessTokenManagementId) {
+      response.setAccessTokenManagementId(payload.accessTokenManagementId);
+    }
+    if (payload.accessTokenExpiresIn) {
+      response.setAccessTokenExpiresIn(payload.accessTokenExpiresIn);
+    }
+
+    for (const access of payload.access || []) {
+      response.addAccess(this.getAccessListResponse(access));
+    }
+
+    if (payload.subjectIds) {
+      for (const sub of payload.subjectIds) {
+        const subItem = new SubjectId();
+        subItem.setId(sub.id);
+        subItem.setFormat(sub.format);
+        response.addSubIds(subItem);
+      }
+    }
+
+    return response;
+  }
+
   private _storePendingResponse(
     commandId: string,
     call: ServerUnaryCall<any, any>,
@@ -775,54 +895,36 @@ export class AuthServiceServer {
   }
 
   private async _handleResponseEvent(message: IMessage): Promise<void> {
+    const event = message as AuthDomainEvent;
+
+    // Decisions come from the Admin API callback's request, so they are
+    // matched by grant id rather than requestId.
+    if (
+      AuthDomainEvent.isCardAuthorizationGrantApprovedEvent(event) ||
+      AuthDomainEvent.isCardAuthorizationGrantDeclinedEvent(event)
+    ) {
+      this._handleCardAuthorizationDecision(event);
+      return;
+    }
+
     const requestId = message.requestId;
     if (!requestId) return;
 
     const pending = this._responseMap.get(requestId);
     if (!pending) return;
 
-    const event = message as AuthDomainEvent;
-
-    if (AuthDomainEvent.isGrantCreatedEvent(event)) {
-      const response = new CreateGrantResponse();
-      const payload: GrantCreatedEvent['payload'] = event.payload;
-      response.setId(payload.id);
-
-      if (payload.interactionNonce) {
-        response.setInteractionNonce(payload.interactionNonce);
-      }
-
-      if (payload.continueToken) {
-        response.setContinueToken(payload.continueToken);
-      }
-      if (payload.continueId) {
-        response.setContinueId(payload.continueId);
-      }
-
-      if (payload.accessTokenValue) {
-        response.setAccessTokenValue(payload.accessTokenValue);
-      }
-      if (payload.accessTokenManagementId) {
-        response.setAccessTokenManagementId(payload.accessTokenManagementId);
-      }
-      if (payload.accessTokenExpiresIn) {
-        response.setAccessTokenExpiresIn(payload.accessTokenExpiresIn);
-      }
-
-      for (const access of payload.access || []) {
-        response.addAccess(this.getAccessListResponse(access));
-      }
-
-      if (payload.subjectIds) {
-        for (const sub of payload.subjectIds) {
-          const subItem = new SubjectId();
-          subItem.setId(sub.id);
-          subItem.setFormat(sub.format);
-          response.addSubIds(subItem);
-        }
-      }
-
-      this._resolvePendingResponse(pending, requestId, null, response);
+    if (AuthDomainEvent.isCardAuthorizationRequestedEvent(event)) {
+      const grantId = event.payload.id;
+      this._responseMap.delete(requestId);
+      pending.grantId = grantId;
+      this._cardAuthorizationResponseMap.set(grantId, pending);
+    } else if (AuthDomainEvent.isGrantCreatedEvent(event)) {
+      this._resolvePendingResponse(
+        pending,
+        requestId,
+        null,
+        this._toCreateGrantResponse(event.payload)
+      );
     } else if (AuthDomainEvent.isGrantCreateFailedEvent(event)) {
       const payload: GrantCreateFailedEvent['payload'] = event.payload;
       this._resolvePendingResponse(pending, requestId, toServiceError(payload));

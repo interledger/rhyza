@@ -289,7 +289,7 @@ describe('Auth Client', () => {
       );
 
       await assert.rejects(
-        authClient.createGrant(
+        authClient.createGrantWithCardAuthorization(
           registerWalletAddress(keys.publicKey),
           signatureData,
           {

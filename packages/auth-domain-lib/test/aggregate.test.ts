@@ -16,6 +16,8 @@ import {
   ContinueGrantCmd,
   CreateGrantCmd,
   CreateGrantCmdPayload,
+  CreateCardAuthorizationGrantCmd,
+  CreateCardAuthorizationGrantCmdPayload,
   IntrospectTokenCmd,
   IntrospectTokenCmdPayload,
   StartInteractionCmd,
@@ -30,6 +32,7 @@ import {
 import {
   GrantCreatedEvent,
   GrantCreateFailedEvent,
+  CardAuthorizationRequestedEvent,
   GrantContinuedEvent,
   GrantContinueFailedEvent,
   GrantRevokedEvent,
@@ -346,28 +349,28 @@ describe('GrantAggregate.handleBatch', () => {
         });
       });
 
-      describe('card grant request validation', () => {
+      describe('card authorization grant', () => {
+        it('fails with InvalidGrantInputError for a CreateGrantCmd with cardAuthorization', async () => {
+          const { payload, requestId } = await makeCardGrantCmd();
+          const cmd = new CreateGrantCmd(payload, requestId);
+
+          const { events } = await aggregate.handleBatch([cmd]);
+
+          assert.equal(events.length, 1);
+          assert.equal(events[0].msgName, GrantCreateFailedEvent.name);
+          const failed = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(failed.errorName, 'InvalidGrantInputError');
+        });
+
         it('fails with InvalidGrantInputError when the card access has no receiveAmount limit', async () => {
-          const cmd = await makeCreateGrantCmd({
-            access: [
-              {
-                type: AccessType.OUTGOING_PAYMENT,
-                actions: [AccessAction.CREATE],
-                identifier: 'https://wallet.example/alice',
-                limits: {
-                  receiver: 'https://merchant.example/incoming-payments/1',
-                  debitAmount: 100n,
-                  assetCode: 'USD',
-                  assetScale: 2
-                },
-                cardAuthorization: {
-                  tlvData: '9F02060000000001009F1A020840',
-                  requestId: randomUUID()
-                }
-              }
-            ],
-            interact: { start: [] }
-          });
+          const cmd = await makeCardGrantCmd();
+          cmd.payload.access[0].limits = {
+            receiver: 'https://merchant.example/incoming-payments/1',
+            debitAmount: 100n,
+            assetCode: 'USD',
+            assetScale: 2
+          };
+
           const { events } = await aggregate.handleBatch([cmd]);
 
           assert.equal(events.length, 1);
@@ -375,6 +378,127 @@ describe('GrantAggregate.handleBatch', () => {
           const payload = (events[0] as GrantCreateFailedEvent).payload;
           assert.equal(payload.errorName, 'InvalidGrantInputError');
           assert.equal(payload.grantId, cmd.payload.id);
+        });
+
+        it('fails with UnauthorizedRequestError when the signature is invalid', async () => {
+          const cmd = await makeCardGrantCmd();
+          const otherKeys = generateTestKeys();
+          cmd.payload.client = JSON.stringify(otherKeys.publicKey);
+
+          const { events } = await aggregate.handleBatch([cmd]);
+
+          assert.equal(events.length, 1);
+          const payload = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(payload.errorName, 'UnauthorizedRequestError');
+        });
+
+        async function makeCardGrantCmd(
+          overrides: Partial<CreateCardAuthorizationGrantCmdPayload> = {}
+        ): Promise<CreateCardAuthorizationGrantCmd> {
+          const base = await makeCreateGrantCmd({
+            access: [
+              {
+                type: AccessType.OUTGOING_PAYMENT,
+                actions: [AccessAction.CREATE],
+                identifier: 'https://wallet.example/alice',
+                limits: {
+                  receiver: 'https://merchant.example/incoming-payments/1',
+                  receiveAmount: 100n,
+                  assetCode: 'USD',
+                  assetScale: 2
+                },
+                cardAuthorization: {
+                  tlvData: '9F02060000000001009F1A020840',
+                  requestId: randomUUID(),
+                  pinBlock: 'pin-block',
+                  pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+                }
+              },
+              { type: AccessType.QUOTE, actions: [AccessAction.CREATE] }
+            ],
+            interact: { start: [] }
+          });
+          return new CreateCardAuthorizationGrantCmd(
+            {
+              ...base.payload,
+              cardAuthorizationDeadline: new Date(
+                Date.now() + 10_000
+              ).toISOString(),
+              ...overrides
+            },
+            base.requestId
+          );
+        }
+
+        it('emits CardAuthorizationRequestedEvent with the card data', async () => {
+          const cmd = await makeCardGrantCmd();
+          const [cardAccess] = cmd.payload.access;
+
+          const { events } = await aggregate.handleBatch([cmd]);
+
+          assert.equal(events.length, 1);
+          assert.equal(events[0].msgName, CardAuthorizationRequestedEvent.name);
+          assert.equal(events[0].requestId, cmd.requestId);
+          assert.deepEqual(
+            (events[0] as CardAuthorizationRequestedEvent).payload,
+            {
+              id: cmd.payload.id,
+              identifier: cardAccess.identifier,
+              client: cmd.payload.client,
+              limits: cardAccess.limits,
+              cardAuthorization: cardAccess.cardAuthorization
+            }
+          );
+        });
+
+        it('stores the grant PENDING with only the requestId of the card data', async () => {
+          const cmd = await makeCardGrantCmd();
+          const [cardAccess, quoteAccess] = cmd.payload.access;
+
+          await aggregate.handleBatch([cmd]);
+          await aggregate.flush();
+
+          const grant = await repo.fetchById(cmd.payload.id);
+          assert.ok(grant);
+          assert.equal(grant.state, GrantState.PENDING);
+          assert.equal(grant.accessTokens.length, 0);
+          assert.deepEqual(grant.accesses, [
+            {
+              ...cardAccess,
+              cardAuthorization: {
+                requestId: cardAccess.cardAuthorization?.requestId
+              }
+            },
+            quoteAccess
+          ]);
+        });
+
+        it('stores the decision deadline from the command', async () => {
+          const cmd = await makeCardGrantCmd();
+
+          await aggregate.handleBatch([cmd]);
+          await aggregate.flush();
+
+          const grant = await repo.fetchById(cmd.payload.id);
+          assert.deepEqual(
+            grant?.cardAuthorizationDeadline,
+            new Date(cmd.payload.cardAuthorizationDeadline)
+          );
+        });
+
+        it('fails with CardAuthorizationTimeoutError when the deadline has passed', async () => {
+          const cmd = await makeCardGrantCmd({
+            cardAuthorizationDeadline: new Date(Date.now() - 1).toISOString()
+          });
+
+          const { events } = await aggregate.handleBatch([cmd]);
+          await aggregate.flush();
+
+          assert.equal(events.length, 1);
+          assert.equal(events[0].msgName, GrantCreateFailedEvent.name);
+          const payload = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(payload.errorName, 'CardAuthorizationTimeoutError');
+          assert.equal(await repo.fetchById(cmd.payload.id), undefined);
         });
       });
 
