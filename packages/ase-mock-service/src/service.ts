@@ -21,6 +21,27 @@ interface Webhook {
   data: Record<string, unknown>;
 }
 
+// Received webhooks are kept so the e2e tests can read them back. Only the
+// latest are kept, so a long-running mock doesn't grow without limit.
+const MAX_RECORDED_WEBHOOKS = 1_000;
+
+class WebhookRecorder {
+  private readonly webhooks: Webhook[] = [];
+
+  record(webhook: Webhook): void {
+    this.webhooks.push(webhook);
+    if (this.webhooks.length > MAX_RECORDED_WEBHOOKS) {
+      this.webhooks.shift();
+    }
+  }
+
+  list(type?: string): Webhook[] {
+    return type
+      ? this.webhooks.filter((webhook) => webhook.type === type)
+      : this.webhooks;
+  }
+}
+
 class WebhookServiceError extends Error {
   readonly code: number;
   constructor(message: string, code: number) {
@@ -32,6 +53,7 @@ class WebhookServiceError extends Error {
 export class MockWebhookIntegrationService {
   private static server: FastifyInstance;
   private static adminClient: AdminApiClient;
+  private static webhooks = new WebhookRecorder();
   public static async start() {
     this.adminClient = createAdminClient(ADMIN_URL);
     this.server = Fastify({ logger: true });
@@ -43,6 +65,7 @@ export class MockWebhookIntegrationService {
     this.server.post<{ Body: Webhook }>('/webhooks', async (request, reply) => {
       try {
         console.log('Webhook received:', request.body);
+        this.webhooks.record(request.body);
         await this.handleWebhook(request.body);
         reply
           .code(200)
@@ -56,6 +79,11 @@ export class MockWebhookIntegrationService {
         }
       }
     });
+
+    this.server.get<{ Querystring: { type?: string } }>(
+      '/webhooks',
+      async (request) => this.webhooks.list(request.query.type)
+    );
 
     // ASE Rates mock handler
     this.server.get('/rates', this.handleGetRates.bind(this));
@@ -74,6 +102,8 @@ export class MockWebhookIntegrationService {
       case NotificationType.PaymentCompleted:
       case NotificationType.PaymentFailed:
       case NotificationType.GrantRevoked:
+      case NotificationType.CardAuthorizationRequested:
+      case NotificationType.CardAuthorizationFailed:
         console.log('Webhook received:', webhook);
         break;
       default: {

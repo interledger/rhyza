@@ -36,6 +36,15 @@ const OPEN_PAYMENTS_AUTH_URL = 'http://localhost:3003';
 const IDP_INTERACTION_URL = 'http://localhost:3004';
 const NODE_B_OPEN_PAYMENTS_URL = 'http://localhost:4002';
 const NODE_B_OPEN_PAYMENTS_AUTH_URL = 'http://localhost:4003';
+// ase-mock-service records the webhooks it receives (GET /webhooks).
+const ASE_MOCK_URL = 'http://localhost:3000';
+// Longer than CARD_AUTHORIZATION_TIMEOUT_MS (10s): a card grant request waits
+// for the issuer ASE's decision.
+const CARD_GRANT_REQUEST_TIMEOUT_MS = 15_000;
+// EMV TLV data: the card's request, and the issuer ASE's results.
+const CARD_TLV_DATA = '9F02060000000010009F1A020840';
+const APPROVED_TLV_DATA = '8A0230308904123456';
+const DECLINED_TLV_DATA = '8A023531';
 const IDP_SECRET = 'idp-secret';
 const CLIENT_FINISH_URI = 'http://localhost:3344/finish'; // Never called: the test reads interact_ref from the finish redirect itself.
 const CONTINUE_WAIT_MS = 5_500;
@@ -1376,6 +1385,431 @@ describe('E2E tests', () => {
       );
     });
   });
+
+  // Node A is the issuer: the cardholder's wallet and its authorization
+  // server. Node B is the merchant. The test plays the issuer ASE, reading
+  // card_authorization.requested from ase-mock-service and deciding through
+  // the Admin API.
+  describe('Card payments', { concurrency: true }, () => {
+    const receiveAmount = { assetCode, assetScale: 2, value: '1000' };
+    let merchantApiClient: AuthenticatedClient;
+
+    before(async () => {
+      // The Merchant API is the Open Payments client. Card grant responses
+      // carry cardAuthorization, which the SDK's spec doesn't have yet.
+      merchantApiClient = await setUpOpClient({
+        admin: adminClientB,
+        openPaymentsUrl: NODE_B_OPEN_PAYMENTS_URL,
+        assetCode,
+        pathName: 'card-merchant-api',
+        publicName: 'Merchant API (OP, Node B)',
+        requestTimeoutMs: CARD_GRANT_REQUEST_TIMEOUT_MS,
+        validateResponses: false
+      });
+    });
+
+    // Creates the cardholder and merchant wallets and the merchant's incoming
+    // payment for receiveAmount.
+    const setUpCardPayment = async (
+      t: TestContext,
+      progress: { failed: boolean },
+      name: string
+    ): Promise<CardPaymentSetup> => {
+      const setup = {} as CardPaymentSetup;
+
+      await step(t, progress, 'set up node A cardholder wallet', async () => {
+        setup.cardholder = await createOpWalletAddress({
+          admin: adminClient,
+          openPaymentsUrl: OPEN_PAYMENTS_URL,
+          assetCode,
+          pathName: `card-${name}-cardholder`,
+          publicName: `Cardholder ${name} (OP, Node A)`
+        });
+      });
+
+      await step(t, progress, 'set up node B merchant wallet', async () => {
+        setup.merchant = await createOpWalletAddress({
+          admin: adminClientB,
+          openPaymentsUrl: NODE_B_OPEN_PAYMENTS_URL,
+          assetCode,
+          pathName: `card-${name}-merchant`,
+          publicName: `Merchant ${name} (OP, Node B)`
+        });
+      });
+
+      await step(t, progress, 'create merchant incoming payment', async () => {
+        setup.incomingPaymentToken = await requestIncomingPaymentToken(
+          merchantApiClient,
+          setup.merchant.authServer
+        );
+        setup.incomingPayment = await merchantApiClient.incomingPayment.create(
+          {
+            url: NODE_B_OPEN_PAYMENTS_URL,
+            accessToken: setup.incomingPaymentToken
+          },
+          {
+            walletAddress: setup.merchant.id,
+            incomingAmount: receiveAmount
+          }
+        );
+      });
+
+      return setup;
+    };
+
+    // Sends the card grant request and waits for its
+    // card_authorization.requested webhook. The grant response only arrives
+    // once the issuer ASE decides, so it is returned unresolved.
+    const requestCardGrantAndWebhook = async (
+      t: TestContext,
+      progress: { failed: boolean },
+      setup: CardPaymentSetup,
+      requestId: string
+    ): Promise<{
+      grantResponse: Promise<CardGrant>;
+      requested: CardAuthorizationRequestedData;
+    }> => {
+      let grantResponse: Promise<CardGrant>;
+      let requested: CardAuthorizationRequestedData;
+
+      await step(t, progress, 'request card grant', async () => {
+        grantResponse = requestCardGrant(merchantApiClient, {
+          walletAddress: setup.cardholder,
+          receiver: setup.incomingPayment.id,
+          receiveAmount,
+          cardAuthorization: { tlvData: CARD_TLV_DATA, requestId }
+        });
+        // Asserted by the step that awaits it.
+        grantResponse.catch(() => {});
+      });
+
+      await step(
+        t,
+        progress,
+        'issuer ASE receives card_authorization.requested',
+        async () => {
+          requested = await waitForWebhook<CardAuthorizationRequestedData>({
+            type: 'card_authorization.requested',
+            match: (data) => data.cardAuthorization.requestId === requestId
+          });
+          assert.equal(requested.identifier, setup.cardholder.id);
+          assert.deepEqual(requested.limits, {
+            receiver: setup.incomingPayment.id,
+            receiveAmount
+          });
+          assert.deepEqual(requested.cardAuthorization, {
+            tlvData: CARD_TLV_DATA,
+            requestId
+          });
+        }
+      );
+
+      return { grantResponse: grantResponse!, requested: requested! };
+    };
+
+    test('approved card payment', async (t) => {
+      const progress = { failed: false };
+      const requestId = randomUUID();
+      let grant: CardGrant;
+      let quote: Quote;
+      let outgoingPayment: OutgoingPayment;
+
+      const setup = await setUpCardPayment(t, progress, 'approved');
+      const { grantResponse, requested } = await requestCardGrantAndWebhook(
+        t,
+        progress,
+        setup,
+        requestId
+      );
+      const grantId = requested?.id;
+
+      await step(t, progress, 'approve through admin API', async () => {
+        const decision = await adminClient.grants.approveCardAuthorization(
+          grantId,
+          { tlvData: APPROVED_TLV_DATA }
+        );
+        assert.equal(decision.id, grantId);
+      });
+
+      await step(t, progress, 'grant response is approved', async () => {
+        grant = await grantResponse;
+        assert.ok(grant.access_token.value);
+        assert.ok(grant.continue.access_token.value);
+        const access = grant.access_token.access.find(
+          (item) => item.cardAuthorization
+        );
+        assert.deepEqual(access?.cardAuthorization, {
+          tlvData: APPROVED_TLV_DATA,
+          requestId
+        });
+      });
+
+      await step(t, progress, 'create quote with card token', async () => {
+        quote = await merchantApiClient.quote.create(
+          { url: OPEN_PAYMENTS_URL, accessToken: grant.access_token.value },
+          {
+            walletAddress: setup.cardholder.id,
+            receiver: setup.incomingPayment.id,
+            method: 'ilp'
+          }
+        );
+        assert.deepEqual(quote.receiveAmount, receiveAmount);
+      });
+
+      await step(t, progress, 'create outgoing payment', async () => {
+        outgoingPayment = await merchantApiClient.outgoingPayment.create(
+          { url: OPEN_PAYMENTS_URL, accessToken: grant.access_token.value },
+          { walletAddress: setup.cardholder.id, quoteId: quote.id }
+        );
+        assert.deepEqual(outgoingPayment.debitAmount, quote.debitAmount);
+      });
+
+      await step(t, progress, 'outgoing payment completes', async () => {
+        const sent = await poll({
+          request: () =>
+            merchantApiClient.outgoingPayment.get({
+              url: toHostUrl(outgoingPayment.id, OPEN_PAYMENTS_URL),
+              accessToken: grant.access_token.value
+            }),
+          stopWhen: (payment) =>
+            payment.failed ||
+            payment.sentAmount.value === payment.debitAmount.value,
+          pollingFrequencyMs: 100,
+          timeoutMs: 5_000
+        });
+        assert.equal(sent.failed, false);
+      });
+
+      await step(
+        t,
+        progress,
+        'merchant incoming payment completes',
+        async () => {
+          const completed = await poll({
+            request: () =>
+              merchantApiClient.incomingPayment.get({
+                url: toHostUrl(
+                  setup.incomingPayment.id,
+                  NODE_B_OPEN_PAYMENTS_URL
+                ),
+                accessToken: setup.incomingPaymentToken
+              }),
+            stopWhen: (payment) => payment.completed,
+            pollingFrequencyMs: 100,
+            timeoutMs: 5_000
+          });
+          assert.deepEqual(completed.receivedAmount, receiveAmount);
+        }
+      );
+    });
+
+    test('declined card authorization', async (t) => {
+      const progress = { failed: false };
+      const requestId = randomUUID();
+      let grant: CardGrant;
+
+      const setup = await setUpCardPayment(t, progress, 'declined');
+      const { grantResponse, requested } = await requestCardGrantAndWebhook(
+        t,
+        progress,
+        setup,
+        requestId
+      );
+      const grantId = requested?.id;
+
+      await step(t, progress, 'decline through admin API', async () => {
+        const decision = await adminClient.grants.declineCardAuthorization(
+          grantId,
+          { tlvData: DECLINED_TLV_DATA }
+        );
+        assert.equal(decision.id, grantId);
+      });
+
+      await step(t, progress, 'grant response is declined', async () => {
+        grant = await grantResponse;
+        const access = grant.access_token.access.find(
+          (item) => item.cardAuthorization
+        );
+        assert.deepEqual(access?.cardAuthorization, {
+          tlvData: DECLINED_TLV_DATA,
+          requestId
+        });
+        assert.equal(access?.limits?.receiveAmount?.value, '0');
+      });
+
+      await step(t, progress, 'grant is revoked', async () => {
+        const revoked = await poll({
+          request: () => adminClient.grants.getGrant(grantId),
+          stopWhen: (grant) => grant.state === 'REVOKED',
+          pollingFrequencyMs: 100,
+          timeoutMs: 5_000
+        });
+        assert.equal(revoked.state, 'REVOKED');
+      });
+
+      await step(t, progress, 'card token cannot create a quote', async () => {
+        await assert.rejects(
+          merchantApiClient.quote.create(
+            { url: OPEN_PAYMENTS_URL, accessToken: grant.access_token.value },
+            {
+              walletAddress: setup.cardholder.id,
+              receiver: setup.incomingPayment.id,
+              method: 'ilp'
+            }
+          ),
+          isInactiveTokenError
+        );
+      });
+
+      await step(
+        t,
+        progress,
+        'card token cannot create an outgoing payment',
+        async () => {
+          await assert.rejects(
+            merchantApiClient.outgoingPayment.create(
+              {
+                url: OPEN_PAYMENTS_URL,
+                accessToken: grant.access_token.value
+              },
+              {
+                walletAddress: setup.cardholder.id,
+                incomingPayment: setup.incomingPayment.id,
+                debitAmount: receiveAmount
+              }
+            ),
+            isInactiveTokenError
+          );
+        }
+      );
+    });
+
+    test('card authorization timeout', async (t) => {
+      const progress = { failed: false };
+      const requestId = randomUUID();
+
+      const setup = await setUpCardPayment(t, progress, 'timeout');
+      const { grantResponse, requested } = await requestCardGrantAndWebhook(
+        t,
+        progress,
+        setup,
+        requestId
+      );
+      const grantId = requested?.id;
+
+      await step(t, progress, 'grant request times out', async () => {
+        // The issuer ASE never decides.
+        await assert.rejects(grantResponse, (err) => {
+          assert.ok(err instanceof OpenPaymentsClientError);
+          assert.equal(err.status, 503);
+          assert.equal(err.code, 'request_denied');
+          return true;
+        });
+      });
+
+      await step(t, progress, 'grant stays pending', async () => {
+        const pending = await adminClient.grants.getGrant(grantId);
+        assert.equal(pending.state, 'PENDING');
+      });
+
+      await step(t, progress, 'late approval is rejected', async () => {
+        await assert.rejects(
+          adminClient.grants.approveCardAuthorization(grantId, {
+            tlvData: APPROVED_TLV_DATA
+          })
+        );
+      });
+    });
+
+    test('card grant precheck failure', async (t) => {
+      const progress = { failed: false };
+      const requestId = randomUUID();
+
+      const setup = await setUpCardPayment(t, progress, 'precheck');
+
+      await step(t, progress, 'card grant request is rejected', async () => {
+        // A card grant must name its receiver.
+        await assert.rejects(
+          requestCardGrant(merchantApiClient, {
+            walletAddress: setup.cardholder,
+            receiveAmount,
+            cardAuthorization: {
+              tlvData: CARD_TLV_DATA,
+              requestId,
+              pinBlock: 'pin-block',
+              pwk: { key: 'key', kvc: 'kvc', iv: 'iv' }
+            }
+          }),
+          (err) => {
+            assert.ok(err instanceof OpenPaymentsClientError);
+            assert.equal(err.status, 400);
+            assert.equal(err.code, 'invalid_request');
+            return true;
+          }
+        );
+      });
+
+      await step(
+        t,
+        progress,
+        'issuer ASE receives card_authorization.failed',
+        async () => {
+          const failed = await waitForWebhook<CardAuthorizationFailedData>({
+            type: 'card_authorization.failed',
+            match: (data) => data.cardAuthorization?.requestId === requestId
+          });
+          assert.equal(failed.identifier, setup.cardholder.id);
+          // The PIN block and its key are never passed on.
+          assert.deepEqual(failed.cardAuthorization, {
+            requestId,
+            tlvData: CARD_TLV_DATA
+          });
+        }
+      );
+    });
+
+    test('POS cancellation after approval', async (t) => {
+      const progress = { failed: false };
+      const requestId = randomUUID();
+      let grant: CardGrant;
+
+      const setup = await setUpCardPayment(t, progress, 'cancelled');
+      const { grantResponse, requested } = await requestCardGrantAndWebhook(
+        t,
+        progress,
+        setup,
+        requestId
+      );
+      const grantId = requested?.id;
+
+      await step(t, progress, 'approve through admin API', async () => {
+        await adminClient.grants.approveCardAuthorization(grantId, {
+          tlvData: APPROVED_TLV_DATA
+        });
+        grant = await grantResponse;
+      });
+
+      await step(t, progress, 'Merchant API revokes the grant', async () => {
+        await merchantApiClient.grant.cancel({
+          url: grant.continue.uri,
+          accessToken: grant.continue.access_token.value
+        });
+      });
+
+      await step(t, progress, 'issuer ASE receives grant.revoked', async () => {
+        const revoked = await waitForWebhook<GrantRevokedData>({
+          type: 'grant.revoked',
+          match: (data) => data.id === grantId
+        });
+        assert.equal('revokedBy' in revoked, false);
+        assert.ok(
+          revoked.access?.some(
+            (access) => access.cardAuthorization?.requestId === requestId
+          )
+        );
+      });
+    });
+  });
 });
 
 // One-time setup on both nodes, shared by every test.
@@ -1529,7 +1963,10 @@ async function requestIncomingPaymentToken(
 }
 
 async function setUpOpClient(
-  opts: OpWalletAddressOpts
+  opts: OpWalletAddressOpts & {
+    requestTimeoutMs?: number;
+    validateResponses?: boolean;
+  }
 ): Promise<AuthenticatedClient> {
   const created = await createWalletAddress(
     opts.admin,
@@ -1563,8 +2000,128 @@ async function setUpOpClient(
     walletAddressUrl: identityWalletAddress.id,
     privateKey,
     keyId,
-    useHttp: true
+    useHttp: true,
+    ...(opts.requestTimeoutMs && { requestTimeoutMs: opts.requestTimeoutMs }),
+    ...(opts.validateResponses !== undefined && {
+      validateResponses: opts.validateResponses
+    })
   });
+}
+
+interface CardPaymentSetup {
+  cardholder: WalletAddress;
+  merchant: WalletAddress;
+  incomingPaymentToken: string;
+  incomingPayment: IncomingPayment;
+}
+
+interface Amount {
+  value: string;
+  assetCode: string;
+  assetScale: number;
+}
+
+interface CardAuthorization {
+  tlvData: string;
+  requestId: string;
+  pinBlock?: string;
+  pwk?: { key: string; kvc: string; iv: string };
+}
+
+interface CardGrant {
+  access_token: {
+    value: string;
+    manage: string;
+    access: {
+      type: string;
+      limits?: { receiver?: string; receiveAmount?: Amount };
+      cardAuthorization?: { tlvData: string; requestId: string };
+    }[];
+  };
+  continue: { uri: string; access_token: { value: string } };
+}
+
+interface CardAuthorizationRequestedData {
+  id: string;
+  identifier: string;
+  client: string;
+  limits: { receiver: string; receiveAmount: Amount };
+  cardAuthorization: CardAuthorization;
+}
+
+interface CardAuthorizationFailedData {
+  errorName: string;
+  message: string;
+  identifier?: string;
+  client: string;
+  cardAuthorization?: { requestId: string; tlvData?: string };
+}
+
+interface GrantRevokedData {
+  id: string;
+  access?: { cardAuthorization?: { requestId: string } }[];
+}
+
+// Requests a card grant: an outgoing-payment access with cardAuthorization,
+// plus a quote access, and no interaction.
+function requestCardGrant(
+  client: AuthenticatedClient,
+  args: {
+    walletAddress: WalletAddress;
+    receiver?: string;
+    receiveAmount: Amount;
+    cardAuthorization: CardAuthorization;
+  }
+): Promise<CardGrant> {
+  const request = {
+    access_token: {
+      access: [
+        {
+          type: 'outgoing-payment',
+          actions: ['create', 'read'],
+          identifier: args.walletAddress.id,
+          limits: {
+            ...(args.receiver && { receiver: args.receiver }),
+            receiveAmount: args.receiveAmount
+          },
+          cardAuthorization: args.cardAuthorization
+        },
+        { type: 'quote', actions: ['create'] }
+      ]
+    }
+  };
+  return client.grant.request(
+    { url: args.walletAddress.authServer },
+    request as unknown as Parameters<AuthenticatedClient['grant']['request']>[1]
+  ) as unknown as Promise<CardGrant>;
+}
+
+function isInactiveTokenError(err: unknown): boolean {
+  assert.ok(err instanceof OpenPaymentsClientError);
+  assert.equal(err.status, 403);
+  assert.equal(err.code, 'inactive_token');
+  return true;
+}
+
+// Polls node A's ase-mock-service for a webhook it received and returns its
+// data.
+async function waitForWebhook<T>(args: {
+  type: string;
+  match: (data: T) => boolean;
+}): Promise<T> {
+  const url = `${ASE_MOCK_URL}/webhooks?type=${encodeURIComponent(args.type)}`;
+  const webhook = await poll({
+    request: async () => {
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      const webhooks = (await response.json()) as { data: T }[];
+      return webhooks.find((webhook) => args.match(webhook.data));
+    },
+    stopWhen: (webhook) => webhook !== undefined,
+    pollingFrequencyMs: 100,
+    timeoutMs: 5_000
+  });
+  return webhook!.data;
 }
 
 async function poll<T>(args: {
