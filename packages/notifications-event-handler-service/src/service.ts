@@ -14,6 +14,11 @@ const BC_NAME = process.env.BC_NAME || 'NOTIFICATIONS';
 const APP_NAME = process.env.APP_NAME || 'NOTIFICATIONS_EVENT_HANDLER_SVC';
 const INSTANCE_ID = `${APP_NAME}_${crypto.randomUUID()}`;
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27018';
+const WEBHOOK_URL =
+  process.env['WEBHOOK_URL'] || 'http://localhost:3000/webhooks';
+const MERCHANT_CARD_PAYMENTS_ENABLED =
+  process.env['MERCHANT_CARD_PAYMENTS_ENABLED'] === 'true';
+const MERCHANT_API_WEBHOOK_URL = process.env['MERCHANT_API_WEBHOOK_URL'];
 
 export class NotificationsEventHandlerService {
   private static integrationEventHandler: IntegrationEventHandler;
@@ -44,7 +49,12 @@ export class NotificationsEventHandlerService {
 
     this.integrationEventHandler = new IntegrationEventHandler(
       this.msgConsumer,
-      this.msgProducer
+      this.msgProducer,
+      {
+        webhookUrl: WEBHOOK_URL,
+        merchantCardPaymentsEnabled: MERCHANT_CARD_PAYMENTS_ENABLED,
+        merchantApiWebhookUrl: MERCHANT_API_WEBHOOK_URL
+      }
     );
 
     await this.integrationEventHandler.start();

@@ -1,5 +1,6 @@
 'use strict';
 
+import { v5 as uuidv5 } from 'uuid';
 import {
   INotification,
   NotificationStatus,
@@ -34,10 +35,12 @@ export class Notification implements INotification {
   private _status: NotificationStatus;
   private _createdAt: Date;
   private _sentAt: Date | null;
+  private readonly _targetUrl: string;
 
   constructor(
     id: string,
     type: NotificationType,
+    targetUrl: string,
     options: NotificationOptions = {}
   ) {
     this._id = id;
@@ -58,6 +61,7 @@ export class Notification implements INotification {
     this._createdAt = createdAt;
     this._sentAt = sentAt;
     this.maxAttempts = maxAttempts;
+    this._targetUrl = targetUrl;
   }
 
   get id(): string {
@@ -88,6 +92,10 @@ export class Notification implements INotification {
     return this._type;
   }
 
+  get targetUrl(): string {
+    return this._targetUrl;
+  }
+
   toObject(): INotification {
     return {
       id: this._id,
@@ -97,12 +105,13 @@ export class Notification implements INotification {
       status: this._status,
       maxAttempts: this.maxAttempts,
       createdAt: this._createdAt,
-      sentAt: this._sentAt
+      sentAt: this._sentAt,
+      targetUrl: this._targetUrl
     };
   }
 
   static fromObject(obj: INotification): Notification {
-    return new Notification(obj.id, obj.type, {
+    return new Notification(obj.id, obj.type, obj.targetUrl, {
       data: obj.data,
       attempts: obj.attempts,
       status: obj.status,
@@ -131,4 +140,15 @@ export class Notification implements INotification {
         ? NotificationStatus.PENDING_RETRY
         : NotificationStatus.FAILED;
   }
+}
+
+// The id of the notification that delivers a source event to one target URL.
+// It is derived, not random, so a redelivered event maps to the same
+// notification. Including the target URL gives each target its own id, so one
+// event can fan out to several targets that are sent and retried on their own.
+export function notificationId(
+  sourceEventId: string,
+  targetUrl: string
+): string {
+  return uuidv5(`${sourceEventId}:${targetUrl}`, uuidv5.URL);
 }

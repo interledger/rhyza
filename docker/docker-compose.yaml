@@ -217,7 +217,6 @@ services:
     environment:
       KAFKA_URL: kafka:19092
       MONGODB_URL: mongodb://root:mongoPass@mongodb:27017/
-      WEBHOOK_URL: http://ase-mock-service:3000/webhooks
     depends_on:
       init-kafka:
         condition: service_completed_successfully
@@ -237,6 +236,7 @@ services:
       MONGODB_URL: mongodb://root:mongoPass@mongodb:27017/
       NOTIFICATION_BATCH_SIZE: 10
       RETRY_INTERVAL_MS: 20000
+      WEBHOOK_URL: http://ase-mock-service:3000/webhooks
     depends_on:
       mongodb:
         condition: service_healthy

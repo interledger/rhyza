@@ -25,6 +25,8 @@ webhooks:
       summary: Payment intent completed
       description: >-
         Sent when a payment intent has received its full incoming amount or if it was completed manually.
+        With `MERCHANT_CARD_PAYMENTS_ENABLED`, it is also sent to `MERCHANT_API_WEBHOOK_URL`, as a separate
+        event with its own `id`, so the Merchant API can complete card transactions.
       requestBody:
         required: true
         content:
