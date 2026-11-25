@@ -2235,6 +2235,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         const created = events[0] as PaymentCreatedEvent;
         assert.equal(created.payload.id, cmd.payload.id);
         assert.equal(created.msgKey, paymentIntent.id);
+        assert.equal(created.payload.grantId, 'grant-1');
 
         await aggregate.flush();
         const stored = repo.getAll().find((p) => p.id === paymentIntent.id);

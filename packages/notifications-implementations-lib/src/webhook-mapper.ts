@@ -106,6 +106,7 @@ function getWebhookData(type: NotificationType, data: Record<string, unknown>) {
           assetScale: paymentData.receiveAssetScale
         },
         state: paymentData.state,
+        ...(paymentData.grantId && { grantId: paymentData.grantId }),
         ...('metadata' in paymentData &&
           paymentData.metadata && {
             metadata: paymentData.metadata

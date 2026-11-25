@@ -876,6 +876,7 @@ export class PaymentIntentAggregate {
       return new PaymentCreatedEvent(
         {
           id: payment.id,
+          grantId: payment.grantId,
           paymentIntentId: payment.paymentIntentId,
           quoteId: payment.quoteId,
           senderWalletAddressId: payment.senderWalletAddressId,

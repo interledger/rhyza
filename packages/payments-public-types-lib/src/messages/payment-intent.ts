@@ -294,6 +294,7 @@ export class QuoteCreateFailedEvent extends PaymentIntentDomainEvent {
 
 export type PaymentCreatedPayload = {
   id: string;
+  grantId?: string;
   paymentIntentId: string;
   quoteId?: string;
   senderWalletAddress: string;

@@ -237,6 +237,10 @@ components:
         paymentIntentId:
           type: string
           format: uuid
+        grantId:
+          type: string
+          format: uuid
+          description: The grant the payment was created under. Set for any payment created under a grant.
         debitAmount:
           $ref: '#/components/schemas/amount'
         sentAmount:
