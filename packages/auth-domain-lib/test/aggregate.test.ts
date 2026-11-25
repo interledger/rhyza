@@ -9,7 +9,11 @@ import {
 } from '@interledger/http-signature-utils';
 
 import { GrantAggregate } from '../src/grant/aggregate';
-import { GRANT_POLL_MS, GrantEntity } from '../src/grant/entity';
+import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
+  GRANT_POLL_MS,
+  GrantEntity
+} from '../src/grant/entity';
 import {
   AcceptInteractionCmd,
   AdminRevokeGrantCmd,
@@ -270,11 +274,28 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.id, cmd.payload.id);
         assert.ok(payload.accessTokenValue);
         assert.ok(payload.accessTokenManagementId);
-        assert.equal(payload.accessTokenExpiresIn, 10_000);
+        assert.equal(
+          payload.accessTokenExpiresIn,
+          DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+        );
         assert.ok(payload.continueId);
         assert.ok(payload.continueToken);
         assert.equal(payload.interactionNonce, undefined);
         assert.deepEqual(payload.access, cmd.payload.access);
+      });
+
+      it('issues the access token with the configured expiry', async () => {
+        const configured = new GrantAggregate(
+          repo,
+          walletAddressService,
+          logger,
+          { accessTokenExpiryMs: 30_000 }
+        );
+        const cmd = await makeCreateGrantCmd();
+        const { events } = await configured.handleBatch([cmd]);
+
+        const payload = (events[0] as GrantCreatedEvent).payload;
+        assert.equal(payload.accessTokenExpiresIn, 30_000);
       });
 
       it('creates an interactive grant pending continuation for OUTGOING_PAYMENT access', async () => {
@@ -913,7 +934,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.state, GrantState.ISSUED);
         assert.ok(payload.accessTokenValue);
         assert.ok(payload.accessTokenManagementId);
-        assert.equal(payload.accessTokenExpiresIn, 10_000);
+        assert.equal(
+          payload.accessTokenExpiresIn,
+          DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+        );
         assert.ok(payload.continueToken);
         assert.ok(payload.continueId);
 
@@ -1129,7 +1153,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.ok(payload.newAccessTokenManagementId);
         assert.notEqual(payload.newAccessTokenValue, tokenValue);
         assert.notEqual(payload.newAccessTokenManagementId, managementId);
-        assert.equal(payload.newAccessTokenExpiresIn, 10_000);
+        assert.equal(
+          payload.newAccessTokenExpiresIn,
+          DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+        );
       });
 
       it('rotates the token when the client key is hosted at a wallet address', async () => {
@@ -1159,7 +1186,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.ok(payload.newAccessTokenManagementId);
         assert.notEqual(payload.newAccessTokenValue, tokenValue);
         assert.notEqual(payload.newAccessTokenManagementId, managementId);
-        assert.equal(payload.newAccessTokenExpiresIn, 10_000);
+        assert.equal(
+          payload.newAccessTokenExpiresIn,
+          DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+        );
       });
 
       it('fails with UnknownAccessTokenError for an unknown token value', async () => {

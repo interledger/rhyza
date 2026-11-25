@@ -2,7 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 
-import { GrantEntity } from '../src/grant/entity';
+import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
+  GrantEntity
+} from '../src/grant/entity';
 import {
   CardAuthorizationFinalizedError,
   CardAuthorizationTimeoutError,
@@ -105,6 +108,24 @@ function makeContinuableGrant(overrides: Partial<IGrant> = {}): GrantEntity {
 
 describe('GrantEntity', () => {
   describe('create', () => {
+    it('issues the access token with the given expiry', () => {
+      const { accessToken } = GrantEntity.create(
+        makeCreateGrantInput({
+          accesses: [
+            { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] }
+          ]
+        }),
+        30_000
+      );
+
+      assert.ok(accessToken);
+      assert.equal(accessToken.expiresInMs, 30_000);
+      assert.equal(
+        accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+        30_000
+      );
+    });
+
     it('issues an access token and continue credentials if the grant is non-interactive', () => {
       const id = randomUUID();
       const client = 'https://wallet.example/alice';
@@ -134,12 +155,12 @@ describe('GrantEntity', () => {
       assert.ok(accessToken);
       assert.ok(accessToken.value);
       assert.ok(accessToken.managementId);
-      assert.equal(accessToken.expiresInMs, 10_000); // Default access token expiry
+      assert.equal(accessToken.expiresInMs, DEFAULT_ACCESS_TOKEN_EXPIRY_MS);
       assert.ok(accessToken.expiresAt instanceof Date);
       assert.equal(
         accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
-        10_000
-      ); // Default access token expiry
+        DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+      );
       assert.ok(accessToken.createdAt instanceof Date);
 
       assert.equal(entity.accessTokens.length, 1);
@@ -870,7 +891,7 @@ describe('GrantEntity', () => {
       assert.notEqual(rotated.value, accessToken.value);
       assert.notEqual(rotated.managementId, accessToken.managementId);
       assert.ok(rotated.createdAt instanceof Date);
-      assert.equal(rotated.expiresInMs, 10_000);
+      assert.equal(rotated.expiresInMs, DEFAULT_ACCESS_TOKEN_EXPIRY_MS);
 
       // Old token is now revoked on the entity.
       const revoked = entity.accessTokens.find(

@@ -40,7 +40,7 @@ import { getInterval } from './utils';
 
 export const GRANT_POLL_MS = 5_000; // 5 seconds
 const INTERACTION_EXPIRY_MS = 600_000; // 10 minutes
-const ACCESS_TOKEN_EXPIRY_MS = 10_000; // 10 seconds
+export const DEFAULT_ACCESS_TOKEN_EXPIRY_MS = 600_000; // 10 minutes
 
 interface IGrantInput {
   id: string;
@@ -195,7 +195,8 @@ export class GrantEntity implements IGrant {
       | 'lastContinuedAt'
       | 'accessTokens'
       | 'createdAt'
-    >
+    >,
+    accessTokenExpiryMs: number = DEFAULT_ACCESS_TOKEN_EXPIRY_MS
   ): {
     entity: GrantEntity;
     accessToken?: IAccessToken;
@@ -250,7 +251,7 @@ export class GrantEntity implements IGrant {
       entity.stateTransition(GrantState.ISSUED);
       entity.issueContinueCredentials();
 
-      const accessToken = entity.createAccessToken();
+      const accessToken = entity.createAccessToken(accessTokenExpiryMs);
       return { entity, accessToken };
     }
   }
@@ -304,12 +305,15 @@ export class GrantEntity implements IGrant {
   // The issuer ASE approves the card authorization with its result tlvData.
   // The grant is issued, so the access token's expiry starts now rather than
   // when the grant was requested.
-  approveCardAuthorization(tlvData: string): ICardAuthorizationDecision {
+  approveCardAuthorization(
+    tlvData: string,
+    accessTokenExpiryMs: number = DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+  ): ICardAuthorizationDecision {
     this.recordCardAuthorizationResult(tlvData);
     this.stateTransition(GrantState.ISSUED);
     this.issueContinueCredentials();
     return {
-      accessToken: this.createAccessToken(),
+      accessToken: this.createAccessToken(accessTokenExpiryMs),
       continueId: this._continueId as string,
       continueToken: this._continueToken as string
     };
@@ -322,7 +326,10 @@ export class GrantEntity implements IGrant {
   // declined card authorization; the outcome itself is in the result tlvData.
   // Revoking clears the grant's continue credentials, so the ones issued here
   // are returned for the response only.
-  declineCardAuthorization(tlvData: string): ICardAuthorizationDecision {
+  declineCardAuthorization(
+    tlvData: string,
+    accessTokenExpiryMs: number = DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+  ): ICardAuthorizationDecision {
     const cardAccess = this.recordCardAuthorizationResult(tlvData);
     if (cardAccess.limits) {
       // Limit amounts are decimal strings at runtime (they arrive over gRPC
@@ -334,7 +341,7 @@ export class GrantEntity implements IGrant {
     }
     this.issueContinueCredentials();
     const decision = {
-      accessToken: this.createAccessToken(),
+      accessToken: this.createAccessToken(accessTokenExpiryMs),
       continueId: this._continueId as string,
       continueToken: this._continueToken as string
     };
@@ -567,7 +574,8 @@ export class GrantEntity implements IGrant {
   continue(
     continueToken: string,
     continueId: string,
-    interactRef?: string
+    interactRef?: string,
+    accessTokenExpiryMs: number = DEFAULT_ACCESS_TOKEN_EXPIRY_MS
   ): IAccessToken | undefined {
     this.assertContinueCredentials(continueToken, continueId);
 
@@ -596,7 +604,7 @@ export class GrantEntity implements IGrant {
       if (this._state === GrantState.APPROVED) {
         this.stateTransition(GrantState.ISSUED);
         this.issueContinueCredentials();
-        return this.createAccessToken();
+        return this.createAccessToken(accessTokenExpiryMs);
       }
 
       throw new InvalidGrantError(
@@ -619,7 +627,7 @@ export class GrantEntity implements IGrant {
 
       this.stateTransition(GrantState.ISSUED);
       this.issueContinueCredentials();
-      return this.createAccessToken();
+      return this.createAccessToken(accessTokenExpiryMs);
     }
   }
 
@@ -661,14 +669,14 @@ export class GrantEntity implements IGrant {
   }
 
   // Issues a new access token for this grant.
-  private createAccessToken(): IAccessToken {
+  private createAccessToken(expiryMs: number): IAccessToken {
     const createdAt = new Date();
     const newAccessToken: IAccessToken = {
       value: generateAccessToken(),
       managementId: uuid(),
-      expiresInMs: ACCESS_TOKEN_EXPIRY_MS,
+      expiresInMs: expiryMs,
       createdAt,
-      expiresAt: new Date(createdAt.getTime() + ACCESS_TOKEN_EXPIRY_MS)
+      expiresAt: new Date(createdAt.getTime() + expiryMs)
     };
     this._accessTokens.set(newAccessToken.value, newAccessToken);
     return newAccessToken;
@@ -730,7 +738,11 @@ export class GrantEntity implements IGrant {
     return accessToken as IAccessToken;
   }
 
-  rotateAccessToken(value: string, managementId: string): IAccessToken {
+  rotateAccessToken(
+    value: string,
+    managementId: string,
+    accessTokenExpiryMs: number = DEFAULT_ACCESS_TOKEN_EXPIRY_MS
+  ): IAccessToken {
     const accessToken = this._accessTokens.get(value);
     if (!accessToken || accessToken.managementId !== managementId) {
       throw new UnknownAccessTokenError();
@@ -745,7 +757,7 @@ export class GrantEntity implements IGrant {
     }
 
     this.revokeAccessToken(value, managementId);
-    return this.createAccessToken();
+    return this.createAccessToken(accessTokenExpiryMs);
   }
 
   private getOutgoingPaymentAccess(): OutgoingPaymentAccessItem | undefined {

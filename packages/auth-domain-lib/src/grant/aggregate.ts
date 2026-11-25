@@ -76,7 +76,11 @@ import {
   ISpentAmounts,
   ISerializedSpentAmounts
 } from './interfaces';
-import { GRANT_POLL_MS, GrantEntity } from './entity';
+import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
+  GRANT_POLL_MS,
+  GrantEntity
+} from './entity';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
 
 export interface IGrantService {
@@ -112,11 +116,17 @@ export class GrantAggregate {
   private requestIdToClientKeyMap = new Map<string, IJsonWebKey>();
   private requestIdToClientNameMap = new Map<string, string>();
 
+  private _accessTokenExpiryMs: number;
+
   constructor(
     private _repo: IGrantRepository,
     private _walletAddressService: IWalletAddressService,
-    private _logger: ILogger
-  ) {}
+    private _logger: ILogger,
+    options: { accessTokenExpiryMs?: number } = {}
+  ) {
+    this._accessTokenExpiryMs =
+      options.accessTokenExpiryMs ?? DEFAULT_ACCESS_TOKEN_EXPIRY_MS;
+  }
 
   async handleBatch(cmds: IMessage[]): Promise<{ events: IMessage[] }> {
     this._logger.debug(`handleBatch — ${cmds.length} cmd(s)`);
@@ -409,7 +419,8 @@ export class GrantAggregate {
 
       const { id } = cmd.payload;
       const { entity, accessToken } = GrantEntity.create(
-        this.toCreateGrantInput(cmd)
+        this.toCreateGrantInput(cmd),
+        this._accessTokenExpiryMs
       );
 
       this.grantMap.set(id, entity);
@@ -602,7 +613,8 @@ export class GrantAggregate {
       const accessToken = grant.continue(
         continueToken,
         continueId,
-        interactRef
+        interactRef,
+        this._accessTokenExpiryMs
       );
 
       this.grantMap.set(id, grant);
@@ -719,8 +731,8 @@ export class GrantAggregate {
       // grant.revoked webhook is sent.
       const { accessToken, continueId, continueToken } =
         decision === 'APPROVE'
-          ? grant.approveCardAuthorization(tlvData)
-          : grant.declineCardAuthorization(tlvData);
+          ? grant.approveCardAuthorization(tlvData, this._accessTokenExpiryMs)
+          : grant.declineCardAuthorization(tlvData, this._accessTokenExpiryMs);
       this.decidedCardAuthorizationAccessTokens.set(id, accessToken);
 
       const payload = {
@@ -883,7 +895,11 @@ export class GrantAggregate {
         throw new UnauthorizedRequestError();
       }
 
-      const accessToken = grant.rotateAccessToken(value, managementId);
+      const accessToken = grant.rotateAccessToken(
+        value,
+        managementId,
+        this._accessTokenExpiryMs
+      );
       const revokedToken = grant.accessTokens.find(
         (t) => t.value === value
       ) as IAccessToken;

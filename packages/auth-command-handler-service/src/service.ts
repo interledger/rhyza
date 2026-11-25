@@ -9,7 +9,10 @@ import {
   MongoDbGrantRepo,
   WalletAddressAdapter
 } from 'auth-implementations-lib';
-import { GrantAggregate } from 'auth-domain-lib';
+import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
+  GrantAggregate
+} from 'auth-domain-lib';
 import { AuthCommandHandler } from './cmd-handler';
 import process from 'process';
 import crypto from 'crypto';
@@ -29,6 +32,11 @@ const CONSUMER_BATCH_TIMEOUT_MS =
   (process.env['CONSUMER_BATCH_TIMEOUT_MS'] &&
     parseInt(process.env['CONSUMER_BATCH_TIMEOUT_MS'])) ||
   50;
+// Applies to the access tokens of all grants.
+const ACCESS_TOKEN_EXPIRY_MS =
+  (process.env['ACCESS_TOKEN_EXPIRY_MS'] &&
+    parseInt(process.env['ACCESS_TOKEN_EXPIRY_MS'])) ||
+  DEFAULT_ACCESS_TOKEN_EXPIRY_MS;
 
 export class AuthCommandHandlerService {
   private static _logger: ILogger;
@@ -61,7 +69,8 @@ export class AuthCommandHandlerService {
     const aggregate = new GrantAggregate(
       this.repo,
       walletAddressAdapter,
-      this._logger
+      this._logger,
+      { accessTokenExpiryMs: ACCESS_TOKEN_EXPIRY_MS }
     );
 
     this.msgProducer = kafkaBuilder.buildProducer({});
