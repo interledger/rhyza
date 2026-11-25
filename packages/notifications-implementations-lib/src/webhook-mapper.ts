@@ -34,6 +34,16 @@ interface CardAuthorizationRequestedPayload {
   };
 }
 
+// The auth BC's CardAuthorizationFailedEvent payload.
+interface CardAuthorizationFailedPayload {
+  grantId: string;
+  errorName: string;
+  message: string;
+  identifier?: string;
+  client: string;
+  cardAuthorization?: { requestId: string; tlvData?: string };
+}
+
 export function notificationToWebhookBody(notification: INotification) {
   return {
     id: notification.id,
@@ -133,6 +143,22 @@ function getWebhookData(type: NotificationType, data: Record<string, unknown>) {
           }
         },
         cardAuthorization: cardData.cardAuthorization
+      };
+    }
+
+    case NotificationType.CardAuthorizationFailed: {
+      const failedData = data as unknown as CardAuthorizationFailedPayload;
+      return {
+        errorName: failedData.errorName,
+        message: failedData.message,
+        identifier: failedData.identifier,
+        client: failedData.client,
+        ...(failedData.cardAuthorization && {
+          cardAuthorization: {
+            requestId: failedData.cardAuthorization.requestId,
+            tlvData: failedData.cardAuthorization.tlvData
+          }
+        })
       };
     }
 

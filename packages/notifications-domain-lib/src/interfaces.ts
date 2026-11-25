@@ -25,7 +25,8 @@ export enum NotificationType {
   PaymentCompleted = 'payment.completed',
   PaymentFailed = 'payment.failed',
   GrantRevoked = 'grant.revoked',
-  CardAuthorizationRequested = 'card_authorization.requested'
+  CardAuthorizationRequested = 'card_authorization.requested',
+  CardAuthorizationFailed = 'card_authorization.failed'
 }
 
 export interface INotificationRepository {

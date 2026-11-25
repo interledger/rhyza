@@ -47,6 +47,7 @@ import {
   RevertedGrantSpentAmountEvent,
   RevertGrantSpentAmountFailedEvent,
   CardAuthorizationRequestedEvent,
+  CardAuthorizationFailedEvent,
   CardAuthorizationGrantApprovedEvent,
   CardAuthorizationGrantDeclinedEvent,
   CardAuthorizationDecisionFailedEvent
@@ -489,10 +490,23 @@ export class GrantAggregate {
       this._logger.debug(
         `handleCreateCardAuthorizationGrantCommand — failed id: ${cmd.payload.id} error: ${(err as Error).message}`
       );
-      return new GrantCreateFailedEvent(
+      // Any failure, including a bad signature from an unknown client, so the
+      // issuer ASE sees every failed attempt. Only requestId and tlvData are
+      // copied from the card data.
+      const cardAccess = cmd.payload.access?.find(
+        (access) => access.cardAuthorization
+      );
+      const cardAuthorization = cardAccess?.cardAuthorization;
+      return new CardAuthorizationFailedEvent(
         {
           grantId: cmd.payload.id,
-          ...getErrorDetails(err)
+          ...getErrorDetails(err),
+          identifier: cardAccess?.identifier,
+          client: cmd.payload.client,
+          cardAuthorization: cardAuthorization && {
+            requestId: cardAuthorization.requestId,
+            tlvData: cardAuthorization.tlvData
+          }
         },
         cmd.requestId
       );

@@ -163,6 +163,12 @@ export abstract class AuthDomainEvent extends DomainEvent {
     return evt.msgName === CardAuthorizationGrantDeclinedEvent.name;
   }
 
+  static isCardAuthorizationFailedEvent(
+    evt: DomainEvent
+  ): evt is CardAuthorizationFailedEvent {
+    return evt.msgName === CardAuthorizationFailedEvent.name;
+  }
+
   static isCardAuthorizationDecisionFailedEvent(
     evt: DomainEvent
   ): evt is CardAuthorizationDecisionFailedEvent {
@@ -540,6 +546,31 @@ export class CardAuthorizationRequestedEvent extends AuthDomainEvent {
 
   constructor(payload: CardAuthorizationRequestedPayload, requestId?: string) {
     super(payload.id, requestId);
+    this.payload = payload;
+  }
+}
+
+// A card grant request that failed before the issuer ASE was asked: a bad
+// HTTP message signature or an invalid card grant request. No grant is
+// stored. Sent to the issuer ASE as the card_authorization.failed webhook, so
+// it carries the card data needed to match the attempt (tlvData, requestId),
+// but never pinBlock or pwk.
+export interface CardAuthorizationFailedPayload
+  extends GrantDomainErrorPayload {
+  identifier?: string;
+  client: string;
+  cardAuthorization?: {
+    requestId: string;
+    tlvData?: string;
+  };
+}
+
+export class CardAuthorizationFailedEvent extends AuthDomainEvent {
+  payload: CardAuthorizationFailedPayload;
+
+  constructor(payload: CardAuthorizationFailedPayload, requestId?: string) {
+    super(payload.grantId, requestId);
+    this.isErrorEvent = true;
     this.payload = payload;
   }
 }

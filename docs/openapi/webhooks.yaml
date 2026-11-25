@@ -107,6 +107,20 @@ webhooks:
       responses:
         '200':
           description: Card authorization requested
+  cardAuthorizationFailed:
+    post:
+      summary: Card authorization failed
+      description: |
+        Sent when a card (EMV) grant request fails before the issuer is asked for a decision: the HTTP message signature is invalid, or the request is not a valid card grant request. No grant is stored. Sent so the FSP can see failed attempts, for example for fraud monitoring. The client may not be verified.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/cardAuthorizationFailedEvent'
+      responses:
+        '200':
+          description: Card authorization failed
 
 components:
   schemas:
@@ -522,3 +536,41 @@ components:
                           type: string
                         iv:
                           type: string
+    cardAuthorizationFailedEvent:
+      allOf:
+        - $ref: '#/components/schemas/webhookEvent'
+        - type: object
+          properties:
+            type:
+              type: string
+              const: card_authorization.failed
+            data:
+              type: object
+              required:
+                - errorName
+                - message
+                - client
+              properties:
+                errorName:
+                  type: string
+                  description: Why the request failed, e.g. UnauthorizedRequestError or InvalidGrantInputError.
+                message:
+                  type: string
+                identifier:
+                  type: string
+                  format: uri
+                  description: The cardholder's wallet address, if the request had one.
+                client:
+                  type: string
+                  description: The client the request claimed to be. Not verified when the signature is invalid.
+                cardAuthorization:
+                  type: object
+                  required:
+                    - requestId
+                  properties:
+                    requestId:
+                      type: string
+                      description: Client-generated identifier for the request.
+                    tlvData:
+                      type: string
+                      description: EMV card data as TLV.

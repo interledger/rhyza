@@ -18,6 +18,7 @@ import {
 } from 'auth-public-types-lib';
 import {
   ApproveCardAuthorizationCmd,
+  CardAuthorizationFailedEvent,
   CardAuthorizationDecisionFailedEvent,
   DeclineCardAuthorizationCmd,
   CardAuthorizationGrantApprovedEvent,
@@ -274,21 +275,45 @@ describe('createGrantWithCardAuthorization', () => {
     assert.equal(errorName(error), AuthErrorName.CardAuthorizationTimeout);
   });
 
-  it('answers right away when a precheck fails', async () => {
-    const { answered, started } = call(
-      harness.server,
-      '_handleCreateGrantWithCardAuthorization',
-      makeGrantRequest()
-    );
-    await started;
-    const [cmd] = harness.sent;
+  for (const [name, errorType, code] of [
+    [
+      AuthErrorName.InvalidGrantInput,
+      'InvalidArgument',
+      status.INVALID_ARGUMENT
+    ],
+    [
+      AuthErrorName.UnauthorizedRequest,
+      'PermissionDenied',
+      status.PERMISSION_DENIED
+    ]
+  ] as const) {
+    it(`answers right away with ${name} when a precheck fails`, async () => {
+      const { answered, started } = call(
+        harness.server,
+        '_handleCreateGrantWithCardAuthorization',
+        makeGrantRequest()
+      );
+      await started;
+      const [cmd] = harness.sent;
 
-    await harness.deliver(failedEvent(cmd));
+      await harness.deliver(
+        new CardAuthorizationFailedEvent(
+          {
+            grantId: cmd.payload.id,
+            errorName: name,
+            errorType,
+            message: 'precheck failed',
+            client: cmd.payload.client
+          },
+          cmd.requestId
+        )
+      );
 
-    const [error] = await answered;
-    assert.equal(error?.code, status.INVALID_ARGUMENT);
-    assert.equal(errorName(error), AuthErrorName.InvalidGrantInput);
-  });
+      const [error] = await answered;
+      assert.equal(error?.code, code);
+      assert.equal(errorName(error), name);
+    });
+  }
 
   it('fails with CardAuthorizationTimeoutError when no decision comes in time', async () => {
     const harness = makeHarness(20);

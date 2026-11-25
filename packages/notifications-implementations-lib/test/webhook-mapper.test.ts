@@ -120,4 +120,41 @@ describe('notificationToWebhookBody', () => {
       }
     });
   });
+
+  test('maps card_authorization.failed', () => {
+    const id = randomUUID();
+    const notification = new Notification(
+      id,
+      NotificationType.CardAuthorizationFailed,
+      {
+        data: {
+          grantId: randomUUID(),
+          errorName: 'UnauthorizedRequestError',
+          errorType: 'PermissionDenied',
+          message: 'invalid signature',
+          identifier: 'https://wallet.example/alice',
+          client: 'https://merchant.example/pos',
+          cardAuthorization: {
+            requestId: 'request-1',
+            tlvData: '9F02060000000001009F1A020840'
+          }
+        }
+      }
+    );
+
+    assert.deepEqual(notificationToWebhookBody(notification), {
+      id,
+      type: 'card_authorization.failed',
+      data: {
+        errorName: 'UnauthorizedRequestError',
+        message: 'invalid signature',
+        identifier: 'https://wallet.example/alice',
+        client: 'https://merchant.example/pos',
+        cardAuthorization: {
+          requestId: 'request-1',
+          tlvData: '9F02060000000001009F1A020840'
+        }
+      }
+    });
+  });
 });

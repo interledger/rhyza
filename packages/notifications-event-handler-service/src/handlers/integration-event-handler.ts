@@ -1,4 +1,5 @@
 import {
+  CardAuthorizationFailedEvent,
   CardAuthorizationRequestedEvent,
   GrantRevokedEvent
 } from 'auth-domain-lib';
@@ -58,7 +59,9 @@ export class IntegrationEventHandler {
       [PaymentFailedEvent.name]: NotificationType.PaymentFailed,
       [GrantRevokedEvent.name]: NotificationType.GrantRevoked,
       [CardAuthorizationRequestedEvent.name]:
-        NotificationType.CardAuthorizationRequested
+        NotificationType.CardAuthorizationRequested,
+      [CardAuthorizationFailedEvent.name]:
+        NotificationType.CardAuthorizationFailed
     };
 
   private async _handleEvent(message: IMessage) {

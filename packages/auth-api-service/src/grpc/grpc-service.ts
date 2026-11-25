@@ -997,6 +997,14 @@ export class AuthServiceServer {
         null,
         this._toCreateGrantResponse(event.payload)
       );
+    } else if (AuthDomainEvent.isCardAuthorizationFailedEvent(event)) {
+      // A card precheck failed: answer right away, with the same errors as
+      // createGrant.
+      this._resolvePendingResponse(
+        pending,
+        requestId,
+        toServiceError(event.payload)
+      );
     } else if (AuthDomainEvent.isGrantCreateFailedEvent(event)) {
       const payload: GrantCreateFailedEvent['payload'] = event.payload;
       this._resolvePendingResponse(pending, requestId, toServiceError(payload));

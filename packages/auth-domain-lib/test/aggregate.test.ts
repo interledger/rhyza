@@ -35,6 +35,7 @@ import {
   GrantCreatedEvent,
   GrantCreateFailedEvent,
   CardAuthorizationRequestedEvent,
+  CardAuthorizationFailedEvent,
   CardAuthorizationGrantApprovedEvent,
   CardAuthorizationGrantDeclinedEvent,
   CardAuthorizationDecisionFailedEvent,
@@ -377,24 +378,41 @@ describe('GrantAggregate.handleBatch', () => {
           };
 
           const { events } = await aggregate.handleBatch([cmd]);
+          await aggregate.flush();
 
           assert.equal(events.length, 1);
-          assert.equal(events[0].msgName, GrantCreateFailedEvent.name);
-          const payload = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(events[0].msgName, CardAuthorizationFailedEvent.name);
+          const payload = (events[0] as CardAuthorizationFailedEvent).payload;
           assert.equal(payload.errorName, 'InvalidGrantInputError');
           assert.equal(payload.grantId, cmd.payload.id);
+          assert.equal(await repo.fetchById(cmd.payload.id), undefined);
         });
 
-        it('fails with UnauthorizedRequestError when the signature is invalid', async () => {
+        it('fails with CardAuthorizationFailedEvent when the signature is invalid', async () => {
           const cmd = await makeCardGrantCmd();
           const otherKeys = generateTestKeys();
           cmd.payload.client = JSON.stringify(otherKeys.publicKey);
+          const [cardAccess] = cmd.payload.access;
 
           const { events } = await aggregate.handleBatch([cmd]);
+          await aggregate.flush();
 
           assert.equal(events.length, 1);
-          const payload = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(events[0].msgName, CardAuthorizationFailedEvent.name);
+          assert.equal(events[0].requestId, cmd.requestId);
+          const payload = (events[0] as CardAuthorizationFailedEvent).payload;
           assert.equal(payload.errorName, 'UnauthorizedRequestError');
+          assert.equal(payload.identifier, cardAccess.identifier);
+          assert.equal(payload.client, cmd.payload.client);
+          assert.deepEqual(payload.cardAuthorization, {
+            requestId: cardAccess.cardAuthorization?.requestId,
+            tlvData: cardAccess.cardAuthorization?.tlvData
+          });
+          // The request had a PIN, but it never leaves the command.
+          assert.ok(cardAccess.cardAuthorization?.pinBlock);
+          assert.ok(!JSON.stringify(payload).includes('pin-block'));
+          assert.ok(!JSON.stringify(payload).includes('"pwk"'));
+          assert.equal(await repo.fetchById(cmd.payload.id), undefined);
         });
 
         describe('decision', () => {
@@ -653,8 +671,8 @@ describe('GrantAggregate.handleBatch', () => {
           await aggregate.flush();
 
           assert.equal(events.length, 1);
-          assert.equal(events[0].msgName, GrantCreateFailedEvent.name);
-          const payload = (events[0] as GrantCreateFailedEvent).payload;
+          assert.equal(events[0].msgName, CardAuthorizationFailedEvent.name);
+          const payload = (events[0] as CardAuthorizationFailedEvent).payload;
           assert.equal(payload.errorName, 'CardAuthorizationTimeoutError');
           assert.equal(await repo.fetchById(cmd.payload.id), undefined);
         });
