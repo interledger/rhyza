@@ -1,6 +1,7 @@
 import {
   CardAuthorizationFailedEvent,
   CardAuthorizationRequestedEvent,
+  GrantRevokedBy,
   GrantRevokedEvent
 } from 'auth-domain-lib';
 import {
@@ -90,6 +91,15 @@ export class IntegrationEventHandler {
     const type = this.messageToNotificationType[message.msgName];
 
     if (!type) {
+      return;
+    }
+
+    // The ASE revoked the grant itself through the Admin API, so it isn't told.
+    if (
+      type === NotificationType.GrantRevoked &&
+      (message as GrantRevokedEvent).payload.revokedBy !==
+        GrantRevokedBy.OPEN_PAYMENTS_CLIENT
+    ) {
       return;
     }
 

@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { IMessage, IMessageConsumer, IMessageProducer } from 'common-types-lib';
+import { GrantRevokedBy, GrantRevokedEvent } from 'auth-domain-lib';
 import {
   CreateNotificationCmd,
   notificationId,
@@ -31,7 +32,9 @@ async function startedHandler(merchantApiWebhookUrl?: string) {
   } as unknown as IMessageConsumer;
   const producer = {
     send: async (msgs: IMessage | IMessage[]) => {
-      sent.push(...((Array.isArray(msgs) ? msgs : [msgs]) as CreateNotificationCmd[]));
+      sent.push(
+        ...((Array.isArray(msgs) ? msgs : [msgs]) as CreateNotificationCmd[])
+      );
       return [];
     }
   } as unknown as IMessageProducer;
@@ -158,5 +161,26 @@ describe('IntegrationEventHandler', () => {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].payload.type, NotificationType.PaymentCreated);
     assert.equal(sent[0].payload.targetUrl, WEBHOOK_URL);
+  });
+
+  test('sends grant.revoked when the Open Payments client revoked the grant', async () => {
+    const { sent, deliver } = await startedHandler();
+    const message = event(GrantRevokedEvent.name);
+    message.payload.revokedBy = GrantRevokedBy.OPEN_PAYMENTS_CLIENT;
+
+    await deliver(message);
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].payload.type, NotificationType.GrantRevoked);
+  });
+
+  test('does not send grant.revoked when the grant was revoked through the Admin API', async () => {
+    const { sent, deliver } = await startedHandler();
+    const message = event(GrantRevokedEvent.name);
+    message.payload.revokedBy = GrantRevokedBy.ADMIN;
+
+    await deliver(message);
+
+    assert.equal(sent.length, 0);
   });
 });

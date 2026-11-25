@@ -126,7 +126,9 @@ function getWebhookData(type: NotificationType, data: Record<string, unknown>) {
     }
 
     case NotificationType.GrantRevoked: {
-      return data;
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { revokedBy, ...grantData } = data;
+      return grantData;
     }
 
     case NotificationType.CardAuthorizationRequested: {

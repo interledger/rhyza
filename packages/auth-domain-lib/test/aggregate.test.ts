@@ -68,6 +68,7 @@ import {
   AccessAction,
   AccessType,
   GrantState,
+  GrantRevokedBy,
   IAccessLimit,
   IGrant,
   InteractionState
@@ -1547,6 +1548,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(events.length, 1);
         assert.equal(events[0].msgName, GrantRevokedEvent.name);
         assert.equal((events[0] as GrantRevokedEvent).payload.id, grantId);
+        assert.equal(
+          (events[0] as GrantRevokedEvent).payload.revokedBy,
+          GrantRevokedBy.OPEN_PAYMENTS_CLIENT
+        );
 
         const stored = await repo.fetchById(grantId);
         assert.ok(stored);
@@ -1578,6 +1583,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(events.length, 1);
         assert.equal(events[0].msgName, GrantRevokedEvent.name);
         assert.equal((events[0] as GrantRevokedEvent).payload.id, grantId);
+        assert.equal(
+          (events[0] as GrantRevokedEvent).payload.revokedBy,
+          GrantRevokedBy.OPEN_PAYMENTS_CLIENT
+        );
 
         const stored = await repo.fetchById(grantId);
         assert.ok(stored);
@@ -1723,6 +1732,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(events.length, 1);
         assert.equal(events[0].msgName, GrantRevokedEvent.name);
         assert.equal((events[0] as GrantRevokedEvent).payload.id, grantId);
+        assert.equal(
+          (events[0] as GrantRevokedEvent).payload.revokedBy,
+          GrantRevokedBy.ADMIN
+        );
 
         const stored = await repo.fetchById(grantId);
         assert.ok(stored);
@@ -1748,6 +1761,10 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(events.length, 1);
         assert.equal(events[0].msgName, GrantRevokedEvent.name);
         assert.equal((events[0] as GrantRevokedEvent).payload.id, grantId);
+        assert.equal(
+          (events[0] as GrantRevokedEvent).payload.revokedBy,
+          GrantRevokedBy.ADMIN
+        );
 
         const stored = await repo.fetchById(grantId);
         assert.equal(stored?.state, GrantState.REVOKED);

@@ -165,6 +165,14 @@ export const GrantState = {
 } as const;
 export type GrantState = keyof typeof GrantState;
 
+// Who revoked a grant: the Open Payments client through its continue handle,
+// or the ASE through the Admin API.
+export const GrantRevokedBy = {
+  OPEN_PAYMENTS_CLIENT: 'OPEN_PAYMENTS_CLIENT',
+  ADMIN: 'ADMIN'
+} as const;
+export type GrantRevokedBy = keyof typeof GrantRevokedBy;
+
 export interface IInteraction {
   interactRef: string;
   state: InteractionState;

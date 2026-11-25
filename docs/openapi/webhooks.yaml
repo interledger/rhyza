@@ -83,7 +83,7 @@ webhooks:
   grantRevoked:
     post:
       summary: Grant revoked
-      description: Sent when a grant is revoked.
+      description: Sent when an Open Payments client revokes a grant. Not sent for grants revoked through the Admin API.
       requestBody:
         required: true
         content:

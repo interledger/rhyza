@@ -55,6 +55,7 @@ import {
 import {
   AccessAction,
   AccessType,
+  GrantRevokedBy,
   IAccessItem,
   IAccessLimit,
   IAccessToken,
@@ -692,6 +693,7 @@ export class GrantAggregate {
           id,
           createdAt: grant.createdAt,
           status: grant.state,
+          revokedBy: GrantRevokedBy.OPEN_PAYMENTS_CLIENT,
           access: grant.accesses,
           client: grant.client,
           clientName: grant.clientName,
@@ -778,7 +780,8 @@ export class GrantAggregate {
         {
           id,
           status: grant.state,
-          createdAt: grant.createdAt
+          createdAt: grant.createdAt,
+          revokedBy: GrantRevokedBy.ADMIN
         },
         cmd.requestId
       );

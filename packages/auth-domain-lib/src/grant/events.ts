@@ -1,5 +1,6 @@
 import { DomainEventTopics, DomainEvent, AppErrorType } from 'common-types-lib';
 import {
+  GrantRevokedBy,
   GrantState,
   IAccessItem,
   IAccessLimit,
@@ -250,6 +251,7 @@ export interface GrantRevokedPayload {
   id: string;
   createdAt: Date;
   status: GrantState;
+  revokedBy: GrantRevokedBy;
   access?: IAccessItem[];
   client?: string | IJsonWebKey;
   clientName?: string;

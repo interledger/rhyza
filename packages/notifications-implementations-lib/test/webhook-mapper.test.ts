@@ -159,4 +159,27 @@ describe('notificationToWebhookBody', () => {
       }
     });
   });
+
+  test('leaves revokedBy out of grant.revoked', () => {
+    const grantId = randomUUID();
+    const notification = new Notification(
+      randomUUID(),
+      NotificationType.GrantRevoked,
+      'https://fsp.example/webhooks',
+      {
+        data: {
+          id: grantId,
+          status: 'REVOKED',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          revokedBy: 'OPEN_PAYMENTS_CLIENT'
+        }
+      }
+    );
+
+    assert.deepEqual(notificationToWebhookBody(notification).data, {
+      id: grantId,
+      status: 'REVOKED',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    });
+  });
 });
