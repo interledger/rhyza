@@ -22,7 +22,7 @@ test('POST /liquidity/deposit forwards a validated deposit', async () => {
     payload: {
       assetCode: 'USD',
       peerId: 'peer-1',
-      amount: 100,
+      amount: '100',
       amountScale: 2
     }
   });

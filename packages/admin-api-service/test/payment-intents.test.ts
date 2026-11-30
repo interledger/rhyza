@@ -35,7 +35,7 @@ test('POST /payment-intents resolves a full walletAddressUrl by pathName only', 
     url: '/payment-intents',
     payload: {
       walletAddress: 'https://wallet.com/alice',
-      incomingAmount: 100
+      incomingAmount: '100'
     }
   });
 
@@ -114,7 +114,7 @@ test('POST /payment-intents validates required fields', async () => {
   const response = await app.inject({
     method: 'POST',
     url: '/payment-intents',
-    payload: { incomingAmount: 100 }
+    payload: { incomingAmount: '100' }
   });
 
   assert.equal(response.statusCode, 400);

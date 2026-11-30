@@ -30,7 +30,7 @@ export async function liquidityRoutes(
       await palClient.ledgerDepositToAse({
         requestId: requestId,
         peerId: peerId,
-        amount: amount.toString(),
+        amount,
         assetCode: assetCode,
         amountScale: amountScale
       });

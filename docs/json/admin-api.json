@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Rhyza Admin API",
-    "version": "0.0.22",
+    "version": "0.0.23",
     "license": {
       "name": "ISC",
       "identifier": "ISC"
@@ -1478,9 +1478,10 @@
             "description": "The identifier of the peer."
           },
           "amount": {
-            "type": "integer",
+            "type": "string",
+            "format": "uint64",
             "description": "Amount in raw ledger units at the asset scale (100000 = 1000.00 at scale 2).",
-            "example": 100000
+            "example": "100000"
           },
           "amountScale": {
             "type": "number",
@@ -1835,7 +1836,8 @@
             "description": "The wallet address that will receive the funds."
           },
           "incomingAmount": {
-            "type": "number",
+            "type": "string",
+            "format": "uint64",
             "description": "The maximum amount to be received. The payment intent will complete after reaching this amount."
           },
           "expiresAt": {
@@ -1896,7 +1898,8 @@
         "properties": {
           "value": {
             "type": "string",
-            "description": "The value of the amount."
+            "format": "uint64",
+            "description": "The value is an unsigned 64-bit integer amount, represented as a string."
           },
           "assetCode": {
             "type": "string",
@@ -1977,10 +1980,12 @@
           },
           "debitAmount": {
             "type": "string",
+            "format": "uint64",
             "description": "The amount to be debited from the sender's account."
           },
           "receiveAmount": {
             "type": "string",
+            "format": "uint64",
             "description": "The amount to be received by the recipient."
           }
         }
@@ -2089,14 +2094,17 @@
               },
               "debitAmount": {
                 "type": "string",
+                "format": "uint64",
                 "description": "Amount debited from the sender, when determined."
               },
               "receiveAmount": {
                 "type": "string",
+                "format": "uint64",
                 "description": "Amount received by the recipient, when determined."
               },
               "sourceAmount": {
                 "type": "string",
+                "format": "uint64",
                 "description": "Source amount used while the quote is calculated."
               },
               "senderAssetCode": {
@@ -2131,10 +2139,12 @@
               },
               "debitAmount": {
                 "type": "string",
+                "format": "uint64",
                 "description": "Amount debited from the sender."
               },
               "receiveAmount": {
                 "type": "string",
+                "format": "uint64",
                 "description": "Amount received by the recipient."
               },
               "exchangeRate": {
@@ -2194,7 +2204,8 @@
             "description": "The ID of the quote used for this payment."
           },
           "debitAmount": {
-            "type": "number",
+            "type": "string",
+            "format": "uint64",
             "description": "The amount to debit from the sender."
           },
           "metadata": {
