@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Rhyza Admin API
-  version: 0.0.21
+  version: 0.0.22
   license:
     name: ISC
     identifier: ISC
@@ -785,29 +785,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required:
-                - assetCode
-                - peerId
-                - amount
-                - amountScale
-              properties:
-                assetCode:
-                  type: string
-                  description: Asset code (also the ledger id).
-                  example: USD
-                peerId:
-                  type: string
-                  description: The identifier of the peer.
-                amount:
-                  type: integer
-                  description: >-
-                    Amount in raw ledger units at the asset scale
-                    (100000 = 1000.00 at scale 2).
-                  example: 100000
-                amountScale:
-                  type: number
-                  description: The number of decimal places for the amount asset (e.g., 2 for "USD").
+              $ref: '#/components/schemas/LiquidityDeposit'
       responses:
         '200':
           description: >-
@@ -977,6 +955,32 @@ components:
       schema:
         type: string
   schemas:
+    LiquidityDeposit:
+      type: object
+      description: Liquidity deposit details.
+      required:
+        - assetCode
+        - peerId
+        - amount
+        - amountScale
+      properties:
+        assetCode:
+          type: string
+          description: Asset code (also the ledger id).
+          example: USD
+        peerId:
+          type: string
+          description: The identifier of the peer.
+        amount:
+          type: string
+          format: uint64
+          description: >-
+            Amount in raw ledger units at the asset scale
+            (100000 = 1000.00 at scale 2).
+          example: '100000'
+        amountScale:
+          type: number
+          description: The number of decimal places for the amount asset (e.g., 2 for "USD").
     FxRateSet:
       type: object
       description: Exchange rate to store.
@@ -989,10 +993,12 @@ components:
       properties:
         sourceAssetCode:
           type: string
+          minLength: 1
           description: Asset code the rate converts from.
           example: USD
         destinationAssetCode:
           type: string
+          minLength: 1
           description: Asset code the rate converts to.
           example: EUR
         rate:
@@ -1238,7 +1244,8 @@ components:
           type: string
           description: The wallet address that will receive the funds.
         incomingAmount:
-          type: number
+          type: string
+          format: uint64
           description: The maximum amount to be received. The payment intent will complete after reaching this amount.
         expiresAt:
           type: string
@@ -1283,7 +1290,8 @@ components:
       properties:
         value:
           type: string
-          description: The value of the amount.
+          format: uint64
+          description: The value is an unsigned 64-bit integer amount, represented as a string.
         assetCode:
           type: string
           description: The asset code for the amount.
@@ -1347,9 +1355,11 @@ components:
           description: The sender's wallet address.
         debitAmount:
           type: string
+          format: uint64
           description: The amount to be debited from the sender's account.
         receiveAmount:
           type: string
+          format: uint64
           description: The amount to be received by the recipient.
     QuoteState:
       type: string
@@ -1431,12 +1441,15 @@ components:
               description: The quote is still being calculated.
             debitAmount:
               type: string
+              format: uint64
               description: Amount debited from the sender, when determined.
             receiveAmount:
               type: string
+              format: uint64
               description: Amount received by the recipient, when determined.
             sourceAmount:
               type: string
+              format: uint64
               description: Source amount used while the quote is calculated.
             senderAssetCode:
               type: string
@@ -1459,9 +1472,11 @@ components:
               description: When the quote expires.
             debitAmount:
               type: string
+              format: uint64
               description: Amount debited from the sender.
             receiveAmount:
               type: string
+              format: uint64
               description: Amount received by the recipient.
             exchangeRate:
               type: number
@@ -1503,7 +1518,8 @@ components:
           type: string
           description: The ID of the quote used for this payment.
         debitAmount:
-          type: number
+          type: string
+          format: uint64
           description: The amount to debit from the sender.
         metadata:
           type: object
@@ -1553,8 +1569,6 @@ components:
           description: The unique identifier for the payment intent.
     PaymentCancel:
       type: object
-      required:
-        - intentId
       properties:
         reason:
           type: string
