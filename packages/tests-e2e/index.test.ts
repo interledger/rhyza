@@ -222,7 +222,7 @@ describe('E2E tests', () => {
         const paymentIntent =
           await adminClient.paymentIntents.createPaymentIntent({
             walletAddress: receiverAddress,
-            incomingAmount: 100
+            incomingAmount: '100'
           });
         assert.ok(paymentIntent.id);
         paymentIntentId = paymentIntent.id;
@@ -261,7 +261,7 @@ describe('E2E tests', () => {
     });
 
     test('local cross-currency payment', async (t) => {
-      const incomingAmount = 1000;
+      const incomingAmount = '1000';
       const progress = { failed: false };
       let senderAddress: string;
       let receiverAddress: string;
@@ -360,7 +360,7 @@ describe('E2E tests', () => {
     });
 
     test('remote payment', async (t) => {
-      const incomingAmount = 1000;
+      const incomingAmount = '1000';
       const progress = { failed: false };
       let senderAddress: string;
       let receiverAddress: string;
@@ -1439,7 +1439,7 @@ async function setUpNodes(
   const deposit = await nodeA.liquidity.liquidityDeposit({
     assetCode,
     peerId: NODE_B_PEER_ID,
-    amount: 100000,
+    amount: '100000',
     amountScale: 2
   });
   assert.ok(deposit.id);
