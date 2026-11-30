@@ -189,7 +189,7 @@ describe('E2E tests', () => {
     await environment?.down();
   });
 
-  describe('Admin API', () => {
+  describe('Admin API', { concurrency: true }, () => {
     test('local payment', async (t) => {
       const progress = { failed: false };
       let senderAddress: string;
