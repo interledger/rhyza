@@ -8,6 +8,7 @@ import {
   AuthClientGrantNotFoundError
 } from 'auth-client-lib';
 import { httpStatusFromAuthClientError } from '../src/errors.js';
+import { createTestApp } from './helpers.js';
 
 describe('httpStatusFromAuthClientError', () => {
   test('maps an auth client error to its mapped status', () => {
@@ -35,4 +36,16 @@ describe('httpStatusFromAuthClientError', () => {
     assert.equal(httpStatusFromAuthClientError('other'), 500);
     assert.equal(httpStatusFromAuthClientError(undefined), 500);
   });
+});
+
+test('error handler returns the standard response for unhandled errors', async () => {
+  const app = createTestApp();
+  app.get('/error', async () => {
+    throw new Error('sensitive internal details');
+  });
+
+  const response = await app.inject({ method: 'GET', url: '/error' });
+
+  assert.equal(response.statusCode, 500);
+  assert.deepEqual(response.json(), { error: 'Unhandled error' });
 });

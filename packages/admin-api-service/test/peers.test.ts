@@ -124,6 +124,5 @@ test('POST /peers validates required fields', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /http/);
+  assert.match(response.json().error, /http/);
 });

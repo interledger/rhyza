@@ -83,8 +83,7 @@ test('POST /liquidity/deposit validates integer amounts', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /amount/);
+  assert.match(response.json().error, /amount/);
 });
 
 test('POST /rates validates positive rates', async () => {
@@ -104,6 +103,5 @@ test('POST /rates validates positive rates', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /rate/);
+  assert.match(response.json().error, /rate/);
 });

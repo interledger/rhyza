@@ -35,7 +35,7 @@ test('POST /payments requires exactly one payment-intent identifier', async () =
     });
 
     assert.equal(response.statusCode, 400);
-    assert.equal(response.json().code, 'FST_ERR_VALIDATION');
+    assert.equal(typeof response.json().error, 'string');
   }
 });
 
@@ -97,6 +97,6 @@ test('POST payment cancellation validates and forwards its body', async () => {
     payload: { reason: 123 }
   });
   assert.equal(invalidResponse.statusCode, 400);
-  assert.equal(invalidResponse.json().code, 'FST_ERR_VALIDATION');
+  assert.match(invalidResponse.json().error, /reason/);
   assert.equal(cancellations.length, 1);
 });

@@ -79,6 +79,5 @@ test('POST /assets validates required fields', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /scale/);
+  assert.match(response.json().error, /scale/);
 });

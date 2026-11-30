@@ -102,8 +102,7 @@ test('POST /wallet-addresses validates required fields', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /assetCode/);
+  assert.match(response.json().error, /assetCode/);
   assert.equal(called, false);
 });
 
@@ -177,6 +176,5 @@ test('POST /wallet-addresses/:id/keys validates the JWK', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /alg/);
+  assert.match(response.json().error, /alg/);
 });

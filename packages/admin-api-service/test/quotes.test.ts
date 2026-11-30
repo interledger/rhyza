@@ -35,7 +35,7 @@ test('POST /quotes requires exactly one payment-intent identifier', async () => 
     });
 
     assert.equal(response.statusCode, 400);
-    assert.equal(response.json().code, 'FST_ERR_VALIDATION');
+    assert.equal(typeof response.json().error, 'string');
   }
 });
 

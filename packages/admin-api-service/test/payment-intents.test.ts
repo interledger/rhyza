@@ -100,7 +100,7 @@ test('POST /payment-intents returns 400 for an invalid expiresAt', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
+  assert.match(response.json().error, /expiresAt/);
   assert.equal(called, false);
 });
 
@@ -118,8 +118,7 @@ test('POST /payment-intents validates required fields', async () => {
   });
 
   assert.equal(response.statusCode, 400);
-  assert.equal(response.json().code, 'FST_ERR_VALIDATION');
-  assert.match(response.json().message, /walletAddress/);
+  assert.match(response.json().error, /walletAddress/);
   assert.equal(called, false);
 });
 
