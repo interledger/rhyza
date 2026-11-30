@@ -152,7 +152,7 @@ export interface GrantCreatedPayload {
   interactionNonce?: string;
   accessTokenValue?: string;
   accessTokenManagementId?: string;
-  accessTokenExpiresIn?: number;
+  accessTokenExpiresInSeconds?: number;
   access?: IAccessItem[];
   subjectIds?: ISubjectId[];
 }
@@ -184,7 +184,7 @@ export interface GrantContinuedPayload {
   state: GrantState;
   accessTokenValue?: string;
   accessTokenManagementId?: string;
-  accessTokenExpiresIn?: number;
+  accessTokenExpiresInSeconds?: number;
   access?: IAccessItem[];
   continueId?: string;
   continueToken?: string;
@@ -273,7 +273,7 @@ export interface TokenRotatedPayload {
   id: string;
   newAccessTokenValue: string;
   newAccessTokenManagementId: string;
-  newAccessTokenExpiresIn: number;
+  newAccessTokenExpiresInSeconds: number;
   access?: IAccessItem[];
 }
 
