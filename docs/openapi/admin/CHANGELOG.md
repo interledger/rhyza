@@ -4,13 +4,11 @@
 ## API Changes
 
 ### GET /grants
--  the `result/items/accesses/items/limits/debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `result/items/accesses/items/limits/receiveAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `result/items/accesses/items/limits/debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200` (shared schema: `Amount`, also at `result/items/accesses/items/limits/receiveAmount/value`)
 
 
 ### GET /grants/{id}
--  the `accesses/items/limits/debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `accesses/items/limits/receiveAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `accesses/items/limits/debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200` (shared schema: `Amount`, also at `accesses/items/limits/receiveAmount/value`)
 
 
 ### POST /liquidity/deposit
@@ -18,8 +16,7 @@
 
 
 ### GET /payment-intents
--  the `result/items/incomingAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `result/items/receivedAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `result/items/incomingAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200` (shared schema: `Amount`, also at `result/items/receivedAmount/value`)
 
 
 ### POST /payment-intents
@@ -27,40 +24,32 @@
 
 
 ### GET /payment-intents/{id}
--  the `incomingAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `receivedAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `incomingAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200` (shared schema: `Amount`, also at `receivedAmount/value`)
 
 
 ### GET /payment-intents/{intentId}/payments/{id}
--  the `debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `receiveAmount/oneOf[#/components/schemas/Amount]/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `sentAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200` (shared schema: `Amount`,also at `receiveAmount/oneOf[#/components/schemas/Amount]/value`, `sentAmount/value`)
 
 
 ### GET /payment-intents/{intentId}/quotes/{id}
 -  the `oneOf[#/components/schemas/CompletedQuote]/allOf[subschema #2]/debitAmount` response's property `format` was narrowed from `none` to `uint64` for status `200`
 -  the `oneOf[#/components/schemas/CompletedQuote]/allOf[subschema #2]/receiveAmount` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `oneOf[#/components/schemas/PendingQuote]/allOf[subschema #2]/debitAmount` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `oneOf[#/components/schemas/PendingQuote]/allOf[subschema #2]/debitAmount` response's property `format` was narrowed from `none`to `uint64` for status `200`
 -  the `oneOf[#/components/schemas/PendingQuote]/allOf[subschema #2]/receiveAmount` response's property `format` was narrowed from `none` to `uint64` for status `200`
 -  the `oneOf[#/components/schemas/PendingQuote]/allOf[subschema #2]/sourceAmount` response's property `format` was narrowed from `none` to `uint64` for status `200`
 
 
 ### GET /payments
--  the `result/items/debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `result/items/receiveAmount/oneOf[#/components/schemas/Amount]/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
--  the `result/items/sentAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200`
+-  the `result/items/debitAmount/value` response's property `format` was narrowed from `none` to `uint64` for status `200` (shared schema: `Amount`, also at `result/items/receiveAmount/oneOf[#/components/schemas/Amount]/value`, `result/items/sentAmount/value`)
 
 
 ### POST /payments
-- :warning: the `oneOf[#/components/schemas/PaymentCreateFromPaymentIntentId]/allOf[#/components/schemas/PaymentCreateBase]/debitAmount` request property `type/format` changed from `number` to `string/uint64`
-- :warning: the `oneOf[#/components/schemas/PaymentCreateFromPaymentIntentUrl]/allOf[#/components/schemas/PaymentCreateBase]/debitAmount` request property `type/format` changed from `number` to `string/uint64`
+- :warning: the `oneOf[#/components/schemas/PaymentCreateFromPaymentIntentId]/allOf[#/components/schemas/PaymentCreateBase]/debitAmount` request property `type/format` changed from `number` to `string/uint64` (shared schema: `PaymentCreateBase`, also at `oneOf[#/components/schemas/PaymentCreateFromPaymentIntentUrl]/allOf[#/components/schemas/PaymentCreateBase]/debitAmount`)
 
 
 ### POST /quotes
-- :warning: the `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentId]/allOf[#/components/schemas/QuoteCreateBase]/debitAmount` request property `format` changed from `none` to `uint64`
-- :warning: the `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentId]/allOf[#/components/schemas/QuoteCreateBase]/receiveAmount` request property `format` changed from `none` to `uint64`
-- :warning: the `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentUrl]/allOf[#/components/schemas/QuoteCreateBase]/debitAmount` request property `format` changed from `none` to `uint64`
-- :warning: the `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentUrl]/allOf[#/components/schemas/QuoteCreateBase]/receiveAmount` request property `format` changed from `none` to `uint64`
+- :warning: the `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentId]/allOf[#/components/schemas/QuoteCreateBase]/debitAmount` request property `format` changed from `none` to `uint64` (shared schema: `QuoteCreateBase`, also at `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentUrl]/allOf[#/components/schemas/QuoteCreateBase]/debitAmount`)
+- :warning: the `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentId]/allOf[#/components/schemas/QuoteCreateBase]/receiveAmount` request property `format` changed from `none` to `uint64` (shared schema: `QuoteCreateBase`, also at `oneOf[#/components/schemas/QuoteCreateFromPaymentIntentUrl]/allOf[#/components/schemas/QuoteCreateBase]/receiveAmount`)
 -  the `allOf[subschema #2]/debitAmount` response's property `format` was narrowed from `none` to `uint64` for status `201`
 -  the `allOf[subschema #2]/receiveAmount` response's property `format` was narrowed from `none` to `uint64` for status `201`
 
@@ -73,8 +62,7 @@
 
 
 ## Info
--  a breaking change was detected but the major version did not increase, from `0.0.21` to `0.0.22`
-
+-  the API version changed from `0.0.21` to `0.0.22`
 
 
 # API Changelog 0.0.20 vs. 0.0.21
