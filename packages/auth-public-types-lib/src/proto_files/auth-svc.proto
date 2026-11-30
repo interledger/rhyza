@@ -31,7 +31,7 @@ message AccessItem {
 message AccessToken {
 	string value = 1;
 	string management_id = 2;
-	int32 expires_in = 3;
+	int32 expires_in_seconds = 3;
 	string revoked_at = 4; // Date string
 }
 
@@ -104,7 +104,7 @@ message CreateGrantResponse {
 	optional string interaction_nonce = 4;
 	optional string access_token_value = 5;
 	optional string access_token_management_id = 6;
-	optional int32 access_token_expires_in = 7;
+	optional int32 access_token_expires_in_seconds = 7;
 	repeated AccessItem access = 8;
 	repeated SubjectId sub_ids = 9;
 }
@@ -158,7 +158,7 @@ message ContinueGrantResponse {
 	string state = 2;
 	optional string access_token_value = 3;
 	optional string access_token_management_id = 4;
-	optional int32 access_token_expires_in = 5;
+	optional int32 access_token_expires_in_seconds = 5;
 	repeated AccessItem access = 6;
 	string continue_id = 7;
 	string continue_token = 8;
@@ -227,7 +227,7 @@ message RotateTokenResponse {
 	string grant_id = 1;
 	string new_access_token_value = 2;
 	string new_access_token_management_id = 3;
-	int32 new_access_token_expires_in = 4;
+	int32 new_access_token_expires_in_seconds = 4;
 	repeated AccessItem access = 5;
 }
 
