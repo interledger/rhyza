@@ -863,6 +863,7 @@ export class GrantAggregate {
       return new GrantInteractionFinishFailedEvent(
         {
           grantId: id,
+          clientFinishUri: this.grantMap.get(id)?.finishUri,
           ...getErrorDetails(error)
         },
         cmd.requestId

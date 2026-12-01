@@ -45,7 +45,8 @@ import {
   FinishInteractionResponse,
   HandleInteractionChoiceResponse,
   ValidateOutgoingPaymentGrantLimitRequest,
-  GrantSpentAmounts
+  GrantSpentAmounts,
+  CLIENT_FINISH_URI_METADATA_KEY
 } from 'auth-public-types-lib';
 
 import {
@@ -879,7 +880,14 @@ export class AuthServiceServer {
     } else if (AuthDomainEvent.isGrantInteractionFinishFailedEvent(event)) {
       const payload: GrantInteractionFinishFailedEvent['payload'] =
         event.payload;
-      this._resolvePendingResponse(pending, requestId, toServiceError(payload));
+      const error = toServiceError(payload);
+      if (payload.clientFinishUri) {
+        error.metadata.set(
+          CLIENT_FINISH_URI_METADATA_KEY,
+          payload.clientFinishUri
+        );
+      }
+      this._resolvePendingResponse(pending, requestId, error);
     } else if (AuthDomainEvent.isTokenIntrospectedEvent(event)) {
       const response = new IntrospectTokenResponse();
       const payload: TokenIntrospectedEvent['payload'] = event.payload;

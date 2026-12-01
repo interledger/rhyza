@@ -310,12 +310,20 @@ export class GrantEntity implements IGrant {
   }
 
   finishInteraction(nonce: string): IGrant {
-    if (!this._interaction || this._interactionNonce !== nonce) {
+    if (!this._interaction) {
       throw new UnknownInteractionError();
     }
 
+    if (Date.now() > this._interaction.expiresAt.getTime()) {
+      throw new InvalidInteractionError('Interaction has expired');
+    }
+
+    if (this._interactionNonce !== nonce) {
+      throw new InvalidInteractionError('Invalid interaction nonce');
+    }
+
     if (this._interaction.state === InteractionState.PENDING) {
-      throw new InvalidInteractionError();
+      throw new InvalidInteractionError('Invalid interaction state');
     }
 
     if (this._interaction.state === InteractionState.APPROVED) {

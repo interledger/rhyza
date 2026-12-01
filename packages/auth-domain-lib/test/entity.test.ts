@@ -1197,7 +1197,7 @@ describe('GrantEntity', () => {
         );
       });
 
-      it('throws UnknownInteractionError when the provided nonce does not match', () => {
+      it('throws InvalidInteractionError when the provided nonce does not match', () => {
         const createdAt = new Date();
         const entity = makeGrant({
           interactionNonce: generateNonce(),
@@ -1212,7 +1212,8 @@ describe('GrantEntity', () => {
         assert.throws(
           () => entity.finishInteraction('wrong-nonce'),
           (err: Error) => {
-            assert(err instanceof UnknownInteractionError);
+            assert(err instanceof InvalidInteractionError);
+            assert.equal(err.message, 'Invalid interaction nonce');
             return true;
           }
         );

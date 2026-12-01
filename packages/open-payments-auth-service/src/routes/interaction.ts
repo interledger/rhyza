@@ -92,10 +92,22 @@ export async function interactionRoutes(
           'unknown_interaction'
         );
       }
-      if (
-        err instanceof AuthClientInvalidInteractionError ||
-        err instanceof AuthClientInvalidGrantError
-      ) {
+
+      if (err instanceof AuthClientInvalidInteractionError) {
+        if (err.clientFinishUri) {
+          const redirectUrl = new URL(err.clientFinishUri);
+          redirectUrl.searchParams.set('result', 'invalid_interaction');
+          redirectUrl.searchParams.set('message', err.message);
+          return reply.redirect(redirectUrl.toString());
+        }
+        throw new OpenPaymentsAuthServerRouteError(
+          401,
+          'interaction is not active',
+          'invalid_interaction'
+        );
+      }
+
+      if (err instanceof AuthClientInvalidGrantError) {
         throw new OpenPaymentsAuthServerRouteError(
           401,
           'interaction is not active',
