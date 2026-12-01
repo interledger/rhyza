@@ -903,7 +903,7 @@ describe('GrantEntity', () => {
       assert.deepEqual(result, { active: true, access: [accesses[0]] });
     });
 
-    it('returns active: false when a matching access item does not have sufficiently overlapping actions', () => {
+    it('returns active: true with no access when a matching access item does not have sufficiently overlapping actions', () => {
       const accesses = [
         { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] }
       ];
@@ -917,10 +917,10 @@ describe('GrantEntity', () => {
         requestedAccesses
       );
 
-      assert.deepEqual(result, { active: false });
+      assert.deepEqual(result, { active: true, access: [] });
     });
 
-    it('returns active: false when a matching access item only has a subset of the requested actions', () => {
+    it('returns active: true with no access when a matching access item only has a subset of the requested actions', () => {
       const accesses = [
         { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.CREATE] }
       ];
@@ -937,7 +937,7 @@ describe('GrantEntity', () => {
         requestedAccesses
       );
 
-      assert.deepEqual(result, { active: false });
+      assert.deepEqual(result, { active: true, access: [] });
     });
 
     it('returns active: true when a read request matches a grant access item with read-all', () => {
@@ -974,7 +974,7 @@ describe('GrantEntity', () => {
       assert.deepEqual(result, { active: true, access: [accesses[0]] });
     });
 
-    it('returns active: false when the grant does not cover every requested access', () => {
+    it('returns active: true with only the covered access items when the grant does not cover every requested access', () => {
       const accesses = [
         { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] }
       ];
@@ -988,7 +988,87 @@ describe('GrantEntity', () => {
         }
       ]);
 
-      assert.deepEqual(result, { active: false });
+      assert.deepEqual(result, { active: true, access: [accesses[0]] });
+    });
+
+    describe('identifier', () => {
+      const walletAddress = 'https://wallet.example/alice';
+
+      it('matches a grant access item with an identifier when the request omits one', () => {
+        const accesses = [
+          {
+            type: AccessType.INCOMING_PAYMENT,
+            actions: [AccessAction.READ],
+            identifier: walletAddress
+          }
+        ];
+        const { entity, accessToken } = createIssuedGrant(accesses);
+
+        const result = entity.introspectAccessToken(accessToken.value, [
+          { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] }
+        ]);
+
+        assert.deepEqual(result, { active: true, access: [accesses[0]] });
+      });
+
+      it('matches when the requested identifier equals the grant identifier', () => {
+        const accesses = [
+          {
+            type: AccessType.INCOMING_PAYMENT,
+            actions: [AccessAction.READ],
+            identifier: walletAddress
+          }
+        ];
+        const { entity, accessToken } = createIssuedGrant(accesses);
+
+        const result = entity.introspectAccessToken(accessToken.value, [
+          {
+            type: AccessType.INCOMING_PAYMENT,
+            actions: [AccessAction.READ],
+            identifier: walletAddress
+          }
+        ]);
+
+        assert.deepEqual(result, { active: true, access: [accesses[0]] });
+      });
+
+      it('matches a grant access item without an identifier when the request sets one', () => {
+        const accesses = [
+          { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] }
+        ];
+        const { entity, accessToken } = createIssuedGrant(accesses);
+
+        const result = entity.introspectAccessToken(accessToken.value, [
+          {
+            type: AccessType.INCOMING_PAYMENT,
+            actions: [AccessAction.READ],
+            identifier: walletAddress
+          }
+        ]);
+
+        assert.deepEqual(result, { active: true, access: [accesses[0]] });
+      });
+
+      it('does not match when the requested identifier differs from the grant identifier', () => {
+        const accesses = [
+          {
+            type: AccessType.INCOMING_PAYMENT,
+            actions: [AccessAction.READ],
+            identifier: walletAddress
+          }
+        ];
+        const { entity, accessToken } = createIssuedGrant(accesses);
+
+        const result = entity.introspectAccessToken(accessToken.value, [
+          {
+            type: AccessType.INCOMING_PAYMENT,
+            actions: [AccessAction.READ],
+            identifier: 'https://wallet.example/bob'
+          }
+        ]);
+
+        assert.deepEqual(result, { active: true, access: [] });
+      });
     });
     describe('finishInteraction', () => {
       function makeGrant(overrides: Partial<IGrant> = {}): GrantEntity {
@@ -1863,6 +1943,112 @@ describe('GrantEntity', () => {
 
       assert.equal(result?.total.debit, 50n);
       assert.equal(result?.interval?.total.debit, 0n);
+    });
+  });
+
+  describe('getCurrentSpentAmounts', () => {
+    const MONTHLY = 'R/2024-01-01T00:00:00.000Z/P1M';
+    const january = {
+      start: new Date('2024-01-01T00:00:00.000Z').getTime(),
+      end: new Date('2024-02-01T00:00:00.000Z').getTime(),
+      total: { debit: 30n, receive: 25n }
+    };
+
+    function makeGrant(
+      spentAmounts: ISpentAmounts | undefined,
+      interval?: string
+    ): GrantEntity {
+      return GrantEntity.fromObject({
+        id: randomUUID(),
+        createdAt: new Date(),
+        state: GrantState.ISSUED,
+        accessTokens: [],
+        accesses: [
+          {
+            type: AccessType.OUTGOING_PAYMENT,
+            actions: [AccessAction.CREATE],
+            limits: {
+              receiver: 'https://wallet.example/bob',
+              debitAmount: 100n,
+              assetCode: 'USD',
+              assetScale: 2,
+              ...(interval ? { interval } : {})
+            } as IAccessLimit
+          }
+        ],
+        spentAmounts
+      } as IGrant);
+    }
+
+    it('returns undefined when spent amounts have not been initialized', () => {
+      assert.equal(makeGrant(undefined).getCurrentSpentAmounts(), undefined);
+    });
+
+    it('returns only the totals for a grant without an interval', () => {
+      const entity = makeGrant({
+        total: { debit: 40n, receive: 35n },
+        interval: january
+      });
+
+      assert.deepEqual(
+        entity.getCurrentSpentAmounts(new Date('2024-01-15T00:00:00.000Z')),
+        { total: { debit: 40n, receive: 35n } }
+      );
+    });
+
+    it('returns the tracked interval when it contains the given date', () => {
+      const entity = makeGrant(
+        { total: { debit: 40n, receive: 35n }, interval: january },
+        MONTHLY
+      );
+
+      assert.deepEqual(
+        entity.getCurrentSpentAmounts(new Date('2024-01-15T00:00:00.000Z')),
+        { total: { debit: 40n, receive: 35n }, interval: january }
+      );
+    });
+
+    it('returns a zeroed current interval when the tracked interval has passed', () => {
+      const entity = makeGrant(
+        { total: { debit: 40n, receive: 35n }, interval: january },
+        MONTHLY
+      );
+
+      const result = entity.getCurrentSpentAmounts(
+        new Date('2024-03-10T00:00:00.000Z')
+      );
+
+      assert.deepEqual(result, {
+        total: { debit: 40n, receive: 35n },
+        interval: {
+          start: new Date('2024-03-01T00:00:00.000Z').getTime(),
+          end: new Date('2024-04-01T00:00:00.000Z').getTime(),
+          total: { debit: 0n, receive: 0n }
+        }
+      });
+      assert.deepEqual(entity.spentAmounts?.interval, january);
+    });
+
+    it('returns a zeroed current interval when nothing has been spent yet', () => {
+      const entity = makeGrant({ total: { debit: 0n, receive: 0n } }, MONTHLY);
+
+      const result = entity.getCurrentSpentAmounts(
+        new Date('2024-01-15T00:00:00.000Z')
+      );
+
+      assert.deepEqual(result?.interval?.total, { debit: 0n, receive: 0n });
+    });
+
+    it('omits the interval when no repetition contains the given date', () => {
+      const entity = makeGrant(
+        { total: { debit: 40n, receive: 35n }, interval: january },
+        'R2/2024-01-01T00:00:00.000Z/P1M'
+      );
+
+      assert.deepEqual(
+        entity.getCurrentSpentAmounts(new Date('2024-06-10T00:00:00.000Z')),
+        { total: { debit: 40n, receive: 35n } }
+      );
     });
   });
 

@@ -619,7 +619,9 @@ export class PaymentIntentAggregate {
             createdAt: completedQuote.createdAt.toISOString(),
             debitAmount: String(completedQuote.debitAmount),
             receiveAmount: String(completedQuote.receiveAmount),
-            exchangeRate: completedQuote.exchangeRate
+            exchangeRate: completedQuote.exchangeRate,
+            receiveAssetCode: paymentIntent.assetCode,
+            receiveAssetScale: paymentIntent.assetScale
           },
           cmd.requestId
         );
@@ -1007,7 +1009,10 @@ export class PaymentIntentAggregate {
           createdAt: completedQuote.createdAt.toISOString(),
           debitAmount: String(completedQuote.debitAmount),
           receiveAmount: String(completedQuote.receiveAmount),
-          exchangeRate: completedQuote.exchangeRate
+          exchangeRate: completedQuote.exchangeRate,
+          receiveAssetCode: paymentIntent.assetCode,
+          receiveAssetScale: paymentIntent.assetScale,
+          paymentIntentRemoteUrl: paymentIntent.remoteUrl
         },
         cmd.requestId
       );
@@ -1405,6 +1410,7 @@ export class PaymentIntentAggregate {
           id: payment.id,
           paymentIntentId: payment.paymentIntentId,
           senderWalletAddress: payment.senderWalletAddress,
+          senderWalletAddressId: payment.senderWalletAddressId,
           debitAmount: String(payment.debitAmount),
           receiveAmount:
             payment.receiveAmount === null

@@ -115,7 +115,7 @@ describe('E2E tests', () => {
       const paymentIntent =
         await adminClient.paymentIntents.createPaymentIntent({
           walletAddress: receiverAddress,
-          incomingAmount: 100
+          incomingAmount: '100'
         });
       assert.ok(paymentIntent.id);
       paymentIntentId = paymentIntent.id;
@@ -155,7 +155,7 @@ describe('E2E tests', () => {
 
   test('Remote', async (t) => {
     const assetCode = 'USD';
-    const incomingAmount = 1000;
+    const incomingAmount = '1000';
     const progress = { failed: false };
     const adminClientB = createAdminClient(NODE_B_ADMIN_API_URL);
     let senderAddress = '';
@@ -234,7 +234,7 @@ describe('E2E tests', () => {
       const deposit = await adminClient.liquidity.liquidityDeposit({
         assetCode,
         peerId: NODE_B_PEER_ID,
-        amount: 100000,
+        amount: '100000',
         amountScale: 2
       });
       assert.ok(deposit.id);

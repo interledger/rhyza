@@ -31,7 +31,9 @@ import {
   RotateTokenRequest as PbRotateTokenRequest,
   RevokeTokenRequest as PbRevokeTokenRequest,
   AccessItem as PbAccessItem,
-  SubjectId as PbSubjectId
+  SubjectId as PbSubjectId,
+  ValidateOutgoingPaymentGrantLimitRequest as PbValidateOutgoingPaymentGrantLimitRequest,
+  GrantSpentAmounts as PbGrantSpentAmounts
 } from 'auth-public-types-lib';
 import {
   AccessItem,
@@ -42,6 +44,7 @@ import {
   FinishInteractionResult,
   GetGrantResult,
   GrantFinish,
+  GrantSpentAmountsResult,
   HandleInteractionChoiceResult,
   InteractionResult,
   IntrospectTokenResult,
@@ -265,15 +268,22 @@ export class AuthClient {
     });
   }
 
+  // With `returnSpentAmounts`, an active token with the requested access also
+  // returns the grant's spent amounts. Interval amounts are for the interval
+  // containing the time of introspection.
   introspectToken(
     id: string,
+    signatureData: SignatureRequestData,
     tokenValue: string,
-    access: AccessItem[]
+    access: AccessItem[],
+    options: { returnSpentAmounts?: boolean } = {}
   ): Promise<IntrospectTokenResult> {
     const request = new PbIntrospectTokenRequest();
     request.setId(id);
     request.setTokenValue(tokenValue);
     request.setAccessList(access.map(toPbAccessItem));
+    request.setSignatureData(this.toSignatureData(signatureData));
+    request.setReturnSpentAmounts(options.returnSpentAmounts ?? false);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.introspectToken(
@@ -283,6 +293,32 @@ export class AuthClient {
             reject(clientErrorFromGrpcError(error));
           } else {
             resolve(fromPbIntrospectTokenResponse(response));
+          }
+        }
+      );
+    });
+  }
+
+  validateOutgoingPaymentGrantLimit(
+    id: string,
+    debitAmount: bigint,
+    receiveAmount: bigint,
+    createdAt: string
+  ): Promise<GrantSpentAmountsResult> {
+    const request = new PbValidateOutgoingPaymentGrantLimitRequest();
+    request.setId(id);
+    request.setDebitAmountValue(String(debitAmount));
+    request.setReceiveAmountValue(String(receiveAmount));
+    request.setCreatedAt(createdAt);
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.validateOutgoingPaymentGrantLimit(
+        request,
+        (error: ServiceError | null, response: PbGrantSpentAmounts) => {
+          if (error) {
+            reject(clientErrorFromGrpcError(error));
+          } else {
+            resolve(fromPbGrantSpentAmounts(response));
           }
         }
       );
@@ -653,10 +689,31 @@ function fromPbRotateTokenResponse(
 function fromPbIntrospectTokenResponse(
   response: PbIntrospectTokenResponse
 ): IntrospectTokenResult {
+  const spentAmounts = response.getSpentAmounts();
   return {
     active: response.getActive(),
     grantId: response.getGrantId(),
-    access: response.getAccessList().map(fromPbAccessItem)
+    access: response.getAccessList().map(fromPbAccessItem),
+    ...(spentAmounts
+      ? { spentAmounts: fromPbGrantSpentAmounts(spentAmounts) }
+      : {})
+  };
+}
+
+function fromPbGrantSpentAmounts(
+  response: PbGrantSpentAmounts
+): GrantSpentAmountsResult {
+  const intervalDebit = response.getIntervalSpentDebitAmount();
+  const intervalReceive = response.getIntervalSpentReceiveAmount();
+
+  return {
+    grantId: response.getId(),
+    totalSpentDebitAmount: BigInt(response.getTotalSpentDebitAmount()),
+    totalSpentReceiveAmount: BigInt(response.getTotalSpentReceiveAmount()),
+    intervalSpentDebitAmount: intervalDebit ? BigInt(intervalDebit) : undefined,
+    intervalSpentReceiveAmount: intervalReceive
+      ? BigInt(intervalReceive)
+      : undefined
   };
 }
 

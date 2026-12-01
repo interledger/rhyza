@@ -278,6 +278,9 @@ export type QuoteCompletedPayload = {
   debitAmount: string;
   receiveAmount: string;
   exchangeRate: number;
+  receiveAssetCode: string;
+  receiveAssetScale: number;
+  paymentIntentRemoteUrl?: string;
 };
 
 export class QuoteCompletedEvent extends PaymentIntentDomainEvent {
@@ -567,6 +570,7 @@ export type PaymentFailedPayload = {
   grantId?: string;
   paymentIntentId: string;
   senderWalletAddress: string;
+  senderWalletAddressId: string;
   debitAmount: string | null;
   receiveAmount: string | null;
   sentAmount: string | null;
