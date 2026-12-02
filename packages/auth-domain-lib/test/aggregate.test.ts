@@ -1627,6 +1627,34 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.access, undefined);
       });
 
+      it('returns active: false for an expired access token', async (context) => {
+        context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        aggregate = new GrantAggregate(repo, walletAddressService, logger, 30);
+
+        const { id, tokenValue, keys } = await createAndFlushIssuedGrant();
+
+        const before = await aggregate.handleBatch([
+          await makeIntrospectTokenCmd({ id, tokenValue }, keys)
+        ]);
+        assert.equal(before.events[0].msgName, TokenIntrospectedEvent.name);
+        assert.equal(
+          (before.events[0] as TokenIntrospectedEvent).payload.active,
+          true
+        );
+
+        context.mock.timers.tick(30_000 + 1);
+
+        const { events } = await aggregate.handleBatch([
+          await makeIntrospectTokenCmd({ id, tokenValue }, keys)
+        ]);
+
+        assert.equal(events.length, 1);
+        assert.equal(events[0].msgName, TokenIntrospectedEvent.name);
+        const payload = (events[0] as TokenIntrospectedEvent).payload;
+        assert.equal(payload.active, false);
+        assert.equal(payload.access, undefined);
+      });
+
       it('restricts the returned access to the requested access items', async () => {
         const access = [
           { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] },
