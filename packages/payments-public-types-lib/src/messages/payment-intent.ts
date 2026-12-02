@@ -252,6 +252,22 @@ export class PaymentIntentCompleteFailedEvent extends PaymentIntentDomainEvent {
   }
 }
 
+export type PaymentIntentExpiredPayload = {
+  id: string;
+  state: PaymentIntentState;
+  expiresAt: Date;
+};
+
+export class PaymentIntentExpiredEvent extends PaymentIntentDomainEvent {
+  payload: PaymentIntentExpiredPayload;
+
+  constructor(payload: PaymentIntentExpiredPayload, requestId?: string) {
+    super(payload.id);
+    this.payload = payload;
+    this.requestId = requestId;
+  }
+}
+
 export type QuoteCompletedPayload = {
   id: string;
   paymentIntentId: string;
@@ -262,6 +278,9 @@ export type QuoteCompletedPayload = {
   debitAmount: string;
   receiveAmount: string;
   exchangeRate: number;
+  receiveAssetCode: string;
+  receiveAssetScale: number;
+  paymentIntentRemoteUrl?: string;
 };
 
 export class QuoteCompletedEvent extends PaymentIntentDomainEvent {
@@ -551,6 +570,7 @@ export type PaymentFailedPayload = {
   grantId?: string;
   paymentIntentId: string;
   senderWalletAddress: string;
+  senderWalletAddressId: string;
   debitAmount: string | null;
   receiveAmount: string | null;
   sentAmount: string | null;
@@ -577,13 +597,20 @@ export class PaymentFailedEvent extends PaymentIntentDomainEvent {
 export type PaymentExpiredPayload = {
   paymentIntentId: string;
   paymentId: string;
+  ledgerTransferId: string;
+  peerId: string;
+  requestId: string;
+  debitAmount: string;
+  assetCode: string;
+  assetScale: number;
+  expiresAt: Date;
 };
 
 export class PaymentExpiredEvent extends PaymentIntentDomainEvent {
   payload: PaymentExpiredPayload;
 
   constructor(payload: PaymentExpiredPayload, requestId?: string) {
-    super(payload.paymentId);
+    super(payload.paymentIntentId);
     this.payload = payload;
     this.requestId = requestId;
   }

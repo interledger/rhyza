@@ -377,7 +377,14 @@ describe('IlpEventHandler', () => {
     await consumer.deliver([
       new PaymentExpiredEvent({
         paymentIntentId: 'intent-1',
-        paymentId: 'pay-1'
+        paymentId: 'pay-1',
+        ledgerTransferId: 'transfer-1',
+        peerId: 'peer-1',
+        requestId: 'req-1',
+        debitAmount: '100',
+        assetCode: 'USD',
+        assetScale: 2,
+        expiresAt: new Date()
       })
     ]);
 

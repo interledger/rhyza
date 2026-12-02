@@ -43,7 +43,9 @@ import {
   Grant,
   FinishInteractionRequest,
   FinishInteractionResponse,
-  HandleInteractionChoiceResponse
+  HandleInteractionChoiceResponse,
+  ValidateOutgoingPaymentGrantLimitRequest,
+  GrantSpentAmounts
 } from 'auth-public-types-lib';
 
 import {
@@ -75,6 +77,7 @@ import {
   GrantRevokedEvent,
   GrantRevokeFailedEvent,
   TokenIntrospectedEvent,
+  TokenIntrospectionFailedEvent,
   TokenRotatedEvent,
   TokenRotationFailedEvent,
   TokenRevokedEvent,
@@ -88,7 +91,11 @@ import {
   GrantInteractionFinishFailedEvent,
   GrantInteractionChoiceFailedEvent,
   GrantState,
-  IGrant
+  IGrant,
+  ValidateOutgoingPaymentGrantLimitCmd,
+  OutgoingPaymentGrantLimitValidatedEvent,
+  OutgoingPaymentGrantLimitValidationFailedEvent,
+  ISerializedSpentAmounts
 } from 'auth-domain-lib';
 import crypto from 'crypto';
 import { IGrantRepository } from 'auth-domain-lib/src';
@@ -160,6 +167,7 @@ export class AuthServiceServer {
       createGrant: this._handleUnary.bind(this),
       continueGrant: this._handleUnary.bind(this),
       revokeGrant: this._handleUnary.bind(this),
+      validateOutgoingPaymentGrantLimit: this._handleUnary.bind(this),
       adminRevokeGrant: this._handleUnary.bind(this),
       introspectToken: this._handleUnary.bind(this),
       rotateToken: this._handleUnary.bind(this),
@@ -273,14 +281,15 @@ export class AuthServiceServer {
       const accessList = call.request.getAccessList().map((item: any) => ({
         type: item.getType().toString(),
         actions: item.getActionsList().map((a: any) => a.toString()),
-        identifier: item.getIdentifier(),
+        identifier: item.getIdentifier() || undefined,
         limits: item.getLimits()
           ? {
               receiver: item.getLimits().getReceiver(),
               assetCode: item.getLimits().getAssetCode(),
               assetScale: item.getLimits().getAssetScale(),
-              debitAmount: item.getLimits().getDebitAmountValue(),
-              receiveAmount: item.getLimits().getReceiveAmountValue(),
+              debitAmount: item.getLimits().getDebitAmountValue() || undefined,
+              receiveAmount:
+                item.getLimits().getReceiveAmountValue() || undefined,
               interval: item.getLimits().getInterval()
             }
           : undefined
@@ -448,6 +457,21 @@ export class AuthServiceServer {
       );
       await this._msgProducer.send(cmd);
     } else if (call.request instanceof IntrospectTokenRequest) {
+      const signatureDataMsg = call.request.getSignatureData();
+      if (!signatureDataMsg) {
+        callback(new Error('Missing signature data'));
+        return;
+      }
+      const signatureData = {
+        url: signatureDataMsg.getUrl(),
+        method: signatureDataMsg.getMethod(),
+        body: signatureDataMsg.hasBody()
+          ? signatureDataMsg.getBody()
+          : undefined,
+        headers: JSON.parse(signatureDataMsg.getHeaders()),
+        kid: signatureDataMsg.getKid()
+      };
+
       const commandId = crypto.randomUUID();
       this._storePendingResponse(commandId, call, callback);
 
@@ -455,17 +479,21 @@ export class AuthServiceServer {
         {
           id: call.request.getId(),
           tokenValue: call.request.getTokenValue(),
+          returnSpentAmounts: call.request.getReturnSpentAmounts(),
+          signatureData,
           access: call.request.getAccessList().map((item: any) => ({
             type: item.getType().toString(),
             actions: item.getActionsList().map((a: any) => a.toString()),
-            identifier: item.getIdentifier(),
+            identifier: item.getIdentifier() || undefined,
             limits: item.getLimits()
               ? {
                   receiver: item.getLimits().getReceiver(),
                   assetCode: item.getLimits().getAssetCode(),
                   assetScale: item.getLimits().getAssetScale(),
-                  debitAmount: item.getLimits().getDebitAmountValue(),
-                  receiveAmount: item.getLimits().getReceiveAmountValue(),
+                  debitAmount:
+                    item.getLimits().getDebitAmountValue() || undefined,
+                  receiveAmount:
+                    item.getLimits().getReceiveAmountValue() || undefined,
                   interval: item.getLimits().getInterval()
                 }
               : undefined
@@ -528,6 +556,22 @@ export class AuthServiceServer {
           value: call.request.getTokenValue(),
           managementId: call.request.getManagementId(),
           signatureData
+        },
+        commandId
+      );
+      await this._msgProducer.send(cmd);
+    } else if (
+      call.request instanceof ValidateOutgoingPaymentGrantLimitRequest
+    ) {
+      const commandId = crypto.randomUUID();
+      this._storePendingResponse(commandId, call, callback);
+
+      const cmd = new ValidateOutgoingPaymentGrantLimitCmd(
+        {
+          id: call.request.getId(),
+          debitAmountValue: call.request.getDebitAmountValue(),
+          receiveAmountValue: call.request.getReceiveAmountValue(),
+          createdAt: call.request.getCreatedAt()
         },
         commandId
       );
@@ -844,7 +888,15 @@ export class AuthServiceServer {
       for (const access of payload.access || []) {
         response.addAccess(this.getAccessListResponse(access));
       }
+      if (payload.spentAmounts) {
+        response.setSpentAmounts(
+          this._toPbGrantSpentAmounts(payload.id, payload.spentAmounts)
+        );
+      }
       this._resolvePendingResponse(pending, requestId, null, response);
+    } else if (AuthDomainEvent.isTokenIntrospectionFailedEvent(event)) {
+      const payload: TokenIntrospectionFailedEvent['payload'] = event.payload;
+      this._resolvePendingResponse(pending, requestId, toServiceError(payload));
     } else if (AuthDomainEvent.isTokenRotatedEvent(event)) {
       const response = new RotateTokenResponse();
       const payload: TokenRotatedEvent['payload'] = event.payload;
@@ -889,11 +941,45 @@ export class AuthServiceServer {
       const payload: GrantInteractionChoiceFailedEvent['payload'] =
         event.payload;
       this._resolvePendingResponse(pending, requestId, toServiceError(payload));
+      this._resolvePendingResponse(pending, requestId, toServiceError(payload));
+    } else if (
+      AuthDomainEvent.isOutgoingPaymentGrantLimitValidatedEvent(event)
+    ) {
+      const payload: OutgoingPaymentGrantLimitValidatedEvent['payload'] =
+        event.payload;
+      const response = this._toPbGrantSpentAmounts(
+        payload.id,
+        payload.spentAmounts
+      );
+      this._resolvePendingResponse(pending, requestId, null, response);
+    } else if (
+      AuthDomainEvent.isOutgoingPaymentGrantLimitValidationFailedEvent(event)
+    ) {
+      const payload: OutgoingPaymentGrantLimitValidationFailedEvent['payload'] =
+        event.payload;
+      this._resolvePendingResponse(pending, requestId, toServiceError(payload));
     } else {
       console.warn(
         `Unknown response event — msgName: ${message.msgName}, requestId: ${requestId}`
       );
     }
+  }
+
+  private _toPbGrantSpentAmounts(
+    grantId: string,
+    spentAmounts: ISerializedSpentAmounts
+  ): GrantSpentAmounts {
+    const response = new GrantSpentAmounts();
+    response.setId(grantId);
+    response.setTotalSpentDebitAmount(spentAmounts.total.debit);
+    response.setTotalSpentReceiveAmount(spentAmounts.total.receive);
+    if (spentAmounts.interval) {
+      response.setIntervalSpentDebitAmount(spentAmounts.interval.total.debit);
+      response.setIntervalSpentReceiveAmount(
+        spentAmounts.interval.total.receive
+      );
+    }
+    return response;
   }
 
   private _resolvePendingResponse(

@@ -1,6 +1,7 @@
 export const PaymentIntentState = {
   CREATED: 'CREATED',
-  COMPLETED: 'COMPLETED'
+  COMPLETED: 'COMPLETED',
+  EXPIRED: 'EXPIRED'
 } as const;
 export type PaymentIntentState = keyof typeof PaymentIntentState;
 
