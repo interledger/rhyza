@@ -1,4 +1,9 @@
-import { ILogger, IMessageConsumer, IMessageProducer } from 'common-types-lib';
+import {
+  ILogger,
+  IMessageConsumer,
+  IMessageProducer,
+  isValidIlpAddress
+} from 'common-types-lib';
 import {
   KafkaBuilder,
   MessageSerializationFactory,
@@ -44,6 +49,12 @@ export class IlpCommandHandlerService {
   }): Promise<void> {
     this._logger = deps?.logger ?? new PinoLogger();
     this._logger.info('Starting IlpCommandHandlerService...');
+
+    if (!isValidIlpAddress(ILP_ADDRESS)) {
+      const message = `ILP_ADDRESS is not a valid ILP address: ${ILP_ADDRESS}`;
+      this._logger.error(message);
+      throw new Error(message);
+    }
 
     let serverSecret: Buffer;
     try {

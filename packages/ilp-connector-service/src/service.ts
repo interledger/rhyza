@@ -4,7 +4,8 @@ import {
   DomainEventTopics,
   ILogger,
   IMessageConsumer,
-  IMessageProducer
+  IMessageProducer,
+  isValidIlpAddress
 } from 'common-types-lib';
 import {
   KafkaBuilder,
@@ -60,6 +61,12 @@ export class IlpConnectorService {
   }): Promise<void> {
     this._logger = deps?.logger ?? new PinoLogger();
     this._logger.info('Starting IlpConnectorService...');
+
+    if (!isValidIlpAddress(ILP_ADDRESS)) {
+      const message = `ILP_ADDRESS is not a valid ILP address: ${ILP_ADDRESS}`;
+      this._logger.error(message);
+      throw new Error(message);
+    }
 
     let producer = deps?.producer;
     let consumer = deps?.consumer;

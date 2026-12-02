@@ -104,6 +104,40 @@ test('POST /peers returns 409 without creating ILP config for a duplicate', asyn
   assert.equal(ilpCalled, false);
 });
 
+test('POST /peers rejects an invalid ILP static address before creating anything', async () => {
+  const calls: string[] = [];
+  const app = createTestApp();
+  app.register(peerRoutes, {
+    palClient: {
+      createPeer: async () => {
+        calls.push('pal.create');
+      }
+    } as unknown as PalClient,
+    ilpClient: {
+      createPeer: async () => {
+        calls.push('ilp.create');
+      }
+    } as unknown as IlpClient
+  });
+
+  for (const ilpStaticAddress of [
+    '.*',
+    'g.(bob',
+    'G.bob',
+    `g.${'a'.repeat(1022)}`
+  ]) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/peers',
+      payload: { ...peerPayload, ilpStaticAddress }
+    });
+
+    assert.equal(response.statusCode, 400, ilpStaticAddress);
+    assert.match(response.json().error, /ilpStaticAddress/);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('POST /peers validates required fields', async () => {
   const app = createTestApp();
   app.register(peerRoutes, {

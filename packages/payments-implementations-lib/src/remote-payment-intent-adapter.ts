@@ -1,5 +1,6 @@
 'use strict';
 
+import { isValidIlpAddress } from 'common-types-lib';
 import {
   IRemotePaymentIntentService,
   PaymentIntentDestination,
@@ -58,6 +59,12 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
     if (!ilpMethod.ilpAddress) {
       throw new Error(
         `Remote incoming payment ${url} response missing ILP ilpAddress`
+      );
+    }
+
+    if (!isValidIlpAddress(ilpMethod.ilpAddress)) {
+      throw new Error(
+        `Remote incoming payment ${url} response has an invalid ILP ilpAddress`
       );
     }
 

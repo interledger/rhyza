@@ -63,8 +63,8 @@ export class MongoDbPeerRepo implements IPalPeerRepository {
           await db.createCollection<IPalPeerDto>(COLLECTION_NAME);
         await this._collection.createIndex({ id: 1 }, { unique: true });
         await this._collection.createIndex({
-          'communicationMethod.type': 1,
-          'communicationMethod.staticAddress': 1
+          'communicationMethodDefinition.type': 1,
+          'communicationMethodDefinition.staticAddress': 1
         });
       }
     } catch (e: unknown) {
@@ -130,19 +130,11 @@ export class MongoDbPeerRepo implements IPalPeerRepository {
     this._checkInitialisedOrThrow();
 
     try {
+      // The address can come from a remote server: match it exactly, never as
+      // a pattern. ILP addresses are case-sensitive.
       const doc = await this._collection.findOne({
-        $and: [
-          {
-            'communicationMethodDefinition.type': {
-              $regex: new RegExp(`^${commType}$`, 'i')
-            }
-          },
-          {
-            'communicationMethodDefinition.staticAddress': {
-              $regex: new RegExp(`^${staticAddress}$`, 'i')
-            }
-          }
-        ]
+        'communicationMethodDefinition.type': commType,
+        'communicationMethodDefinition.staticAddress': staticAddress
       });
 
       if (!doc) {
