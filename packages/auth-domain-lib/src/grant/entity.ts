@@ -192,11 +192,12 @@ export class GrantEntity implements IGrant {
     const createdAt = new Date();
 
     let hasOutgoingPaymentAccess = false;
-    const isInteractiveGrant = input.accesses?.some((access) => {
-      if (access.type === AccessType.OUTGOING_PAYMENT)
-        hasOutgoingPaymentAccess = true;
-      return InteractiveAccessType.includes(access.type);
-    });
+    const isInteractiveGrant =
+      input.accesses?.some((access) => {
+        if (access.type === AccessType.OUTGOING_PAYMENT)
+          hasOutgoingPaymentAccess = true;
+        return InteractiveAccessType.includes(access.type);
+      }) || !!input.subjectIds?.length;
 
     if (
       isInteractiveGrant &&
@@ -431,7 +432,9 @@ export class GrantEntity implements IGrant {
       if (this._state === GrantState.APPROVED) {
         this.stateTransition(GrantState.ISSUED);
         this.issueContinueCredentials();
-        return this.createAccessToken(accessTokenExpirySeconds);
+        return this._accesses?.length
+          ? this.createAccessToken(accessTokenExpirySeconds)
+          : undefined;
       }
 
       throw new InvalidGrantError(
@@ -454,7 +457,9 @@ export class GrantEntity implements IGrant {
 
       this.stateTransition(GrantState.ISSUED);
       this.issueContinueCredentials();
-      return this.createAccessToken(accessTokenExpirySeconds);
+      return this._accesses?.length
+        ? this.createAccessToken(accessTokenExpirySeconds)
+        : undefined;
     }
   }
 

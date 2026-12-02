@@ -519,7 +519,8 @@ export class GrantAggregate {
           continueToken: grant.continueToken,
           continueWaitSeconds: grant.continueToken
             ? this._continueWaitSeconds
-            : undefined
+            : undefined,
+          subjectIds: grant.subjectIds
         },
         cmd.requestId
       );

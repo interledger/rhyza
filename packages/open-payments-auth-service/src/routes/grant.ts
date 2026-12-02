@@ -48,6 +48,7 @@ type CreateGrantSuccessResponse =
 type ContinueGrantSuccessResponse = {
   access_token?: components['schemas']['access_token'];
   continue: components['schemas']['continue'];
+  subject?: components['schemas']['subject'];
 };
 
 export async function grantRoutes(
@@ -257,19 +258,31 @@ export async function grantRoutes(
         throw err;
       }
 
+      const continueResponse = createContinueResponse(
+        result.id,
+        result.continueId,
+        result.continueToken,
+        openPaymentsAuthServerUrl,
+        result.continueWaitSeconds
+      );
+
+      const subjectResponse = result.subjectIds.map(
+        (subjectId): components['schemas']['subject']['sub_ids'][number] => ({
+          format: subjectId.format as 'uri',
+          id: subjectId.id
+        })
+      );
+
       if (
         !result.accessTokenValue ||
         !result.accessTokenManagementId ||
         !result.accessTokenExpiresIn
       ) {
         return reply.status(200).send({
-          continue: createContinueResponse(
-            result.id,
-            result.continueId,
-            result.continueToken,
-            openPaymentsAuthServerUrl,
-            result.continueWaitSeconds
-          )
+          continue: continueResponse,
+          subject: subjectResponse.length
+            ? { sub_ids: subjectResponse }
+            : undefined
         });
       }
 
@@ -282,12 +295,10 @@ export async function grantRoutes(
           access: result.access,
           openPaymentsAuthServerUrl
         }),
-        continue: createContinueResponse(
-          result.id,
-          result.continueId,
-          result.continueToken,
-          openPaymentsAuthServerUrl
-        )
+        continue: continueResponse,
+        subject: subjectResponse.length
+          ? { sub_ids: subjectResponse }
+          : undefined
       });
     }
   );

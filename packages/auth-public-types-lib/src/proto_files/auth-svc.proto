@@ -164,6 +164,7 @@ message ContinueGrantResponse {
 	string continue_id = 7;
 	string continue_token = 8;
 	optional int32 continue_wait_seconds = 9;
+	repeated SubjectId subject_ids = 10;
 }
 
 message RevokeGrantRequest {
