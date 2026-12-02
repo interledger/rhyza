@@ -55,18 +55,21 @@ export class MongoDbPeerRepo implements IPalPeerRepository {
         return collection.name === COLLECTION_NAME;
       });
 
-      // load or create the collection (and add its indexes) - should check version and perform migrations
+      // load or create the collection - should check version and perform migrations
       if (collectionExists) {
         this._collection = db.collection<IPalPeerDto>(COLLECTION_NAME);
       } else {
         this._collection =
           await db.createCollection<IPalPeerDto>(COLLECTION_NAME);
-        await this._collection.createIndex({ id: 1 }, { unique: true });
-        await this._collection.createIndex({
-          'communicationMethodDefinition.type': 1,
-          'communicationMethodDefinition.staticAddress': 1
-        });
       }
+
+      // On every start, so that a collection created before an index existed
+      // gets it. createIndex does nothing for an index that is already there.
+      await this._collection.createIndex({ id: 1 }, { unique: true });
+      await this._collection.createIndex({
+        'communicationMethodDefinition.type': 1,
+        'communicationMethodDefinition.staticAddress': 1
+      });
     } catch (e: unknown) {
       if (e instanceof Error) {
         this._logger.error(e);

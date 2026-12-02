@@ -2,7 +2,7 @@
 
 import { after, before, beforeEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { Db, MongoClient } from 'mongodb';
+import { Db, Document, MongoClient } from 'mongodb';
 import { GenericContainer, StartedTestContainer } from 'testcontainers';
 import { ConsoleLogger } from 'common-types-lib';
 import { IPalPeerDto } from 'pal-public-types-lib';
@@ -12,6 +12,14 @@ const MONGO_IMAGE = 'mongo:8';
 const MONGO_PORT = 27017;
 const DB_NAME = 'pal';
 const COLLECTION_NAME = 'peers';
+
+function hasStaticAddressIndex(indexes: Document[]): boolean {
+  return indexes.some(
+    (index) =>
+      index.key['communicationMethodDefinition.type'] === 1 &&
+      index.key['communicationMethodDefinition.staticAddress'] === 1
+  );
+}
 
 function makePeer(id: string, staticAddress: string): IPalPeerDto {
   return {
@@ -27,6 +35,7 @@ function makePeer(id: string, staticAddress: string): IPalPeerDto {
 
 describe('MongoDbPeerRepo.fetchByCommsMethodAndAddress', () => {
   let container: StartedTestContainer;
+  let url: string;
   let client: MongoClient;
   let db: Db;
   let repo: MongoDbPeerRepo;
@@ -43,7 +52,7 @@ describe('MongoDbPeerRepo.fetchByCommsMethodAndAddress', () => {
           `Cause: ${(e as Error).message}`
       );
     }
-    const url = `mongodb://${container.getHost()}:${container.getMappedPort(MONGO_PORT)}`;
+    url = `mongodb://${container.getHost()}:${container.getMappedPort(MONGO_PORT)}`;
 
     client = new MongoClient(url);
     await client.connect();
@@ -107,11 +116,25 @@ describe('MongoDbPeerRepo.fetchByCommsMethodAndAddress', () => {
     const indexes = await db.collection(COLLECTION_NAME).indexes();
 
     assert.ok(
-      indexes.some(
-        (index) =>
-          index.key['communicationMethodDefinition.type'] === 1 &&
-          index.key['communicationMethodDefinition.staticAddress'] === 1
-      ),
+      hasStaticAddressIndex(indexes),
+      JSON.stringify(indexes.map((index) => index.key))
+    );
+  });
+
+  test('init indexes the static address of a collection that already exists', async () => {
+    await db.collection(COLLECTION_NAME).drop();
+    await db.createCollection(COLLECTION_NAME);
+
+    const restarted = new MongoDbPeerRepo(url, new ConsoleLogger());
+    try {
+      await restarted.init();
+    } finally {
+      await restarted.destroy();
+    }
+
+    const indexes = await db.collection(COLLECTION_NAME).indexes();
+    assert.ok(
+      hasStaticAddressIndex(indexes),
       JSON.stringify(indexes.map((index) => index.key))
     );
   });

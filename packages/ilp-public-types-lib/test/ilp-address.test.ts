@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isValidIlpAddress } from '../src';
+import { isValidIlpAddress } from '../src/ilp-address';
 
 test('isValidIlpAddress accepts addresses under every RFC 15 scheme', () => {
   for (const address of [

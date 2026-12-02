@@ -1,6 +1,6 @@
 'use strict';
 
-import { isValidIlpAddress } from 'common-types-lib';
+import { isValidIlpAddress } from 'ilp-public-types-lib';
 import {
   IRemotePaymentIntentService,
   PaymentIntentDestination,

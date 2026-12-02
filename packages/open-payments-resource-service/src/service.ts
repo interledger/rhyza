@@ -16,7 +16,8 @@ import { quoteRoutes } from './routes/quotes.js';
 
 import { FastifyOpenApiValidator } from './validator.js';
 import crypto from 'crypto';
-import { ILogger, isValidIlpAddress } from 'common-types-lib';
+import { ILogger } from 'common-types-lib';
+import { isValidIlpAddress } from 'ilp-public-types-lib';
 import { PinoLogger } from 'implementations-lib';
 
 const BC_NAME = 'OPEN_PAYMENTS';

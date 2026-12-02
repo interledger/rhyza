@@ -4,9 +4,9 @@ import {
   DomainEventTopics,
   ILogger,
   IMessageConsumer,
-  IMessageProducer,
-  isValidIlpAddress
+  IMessageProducer
 } from 'common-types-lib';
+import { isValidIlpAddress } from 'ilp-public-types-lib';
 import {
   KafkaBuilder,
   MessageSerializationFactory,

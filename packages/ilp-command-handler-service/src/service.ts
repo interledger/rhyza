@@ -1,9 +1,5 @@
-import {
-  ILogger,
-  IMessageConsumer,
-  IMessageProducer,
-  isValidIlpAddress
-} from 'common-types-lib';
+import { ILogger, IMessageConsumer, IMessageProducer } from 'common-types-lib';
+import { isValidIlpAddress } from 'ilp-public-types-lib';
 import {
   KafkaBuilder,
   MessageSerializationFactory,

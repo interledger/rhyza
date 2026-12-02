@@ -475,6 +475,9 @@ importers:
       ilp-implementations-lib:
         specifier: workspace:*
         version: link:../ilp-implementations-lib
+      ilp-public-types-lib:
+        specifier: workspace:*
+        version: link:../ilp-public-types-lib
       implementations-lib:
         specifier: workspace:*
         version: link:../implementations-lib
@@ -500,6 +503,9 @@ importers:
       ilp-packet:
         specifier: 3.1.4-alpha.2
         version: 3.1.4-alpha.2
+      ilp-public-types-lib:
+        specifier: workspace:*
+        version: link:../ilp-public-types-lib
       implementations-lib:
         specifier: workspace:*
         version: link:../implementations-lib
@@ -829,6 +835,9 @@ importers:
       ilp-client-lib:
         specifier: workspace:*
         version: link:../ilp-client-lib
+      ilp-public-types-lib:
+        specifier: workspace:*
+        version: link:../ilp-public-types-lib
       implementations-lib:
         specifier: workspace:*
         version: link:../implementations-lib
@@ -1248,6 +1257,9 @@ importers:
       common-types-lib:
         specifier: workspace:*
         version: link:../common-types-lib
+      ilp-public-types-lib:
+        specifier: workspace:*
+        version: link:../ilp-public-types-lib
       implementations-lib:
         specifier: workspace:*
         version: link:../implementations-lib
