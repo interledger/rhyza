@@ -512,6 +512,11 @@ describe('GrantEntity', () => {
       assert.ok(accessToken);
       assert.ok(accessToken.value);
       assert.ok(accessToken.managementId);
+      assert.equal(accessToken.expiresInSeconds, 600);
+      assert.equal(
+        accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+        600_000
+      );
       assert.equal(entity.accessTokens.length, 1);
       assert.equal(
         entity.accessTokens.find(
@@ -572,6 +577,11 @@ describe('GrantEntity', () => {
       assert.notEqual(entity.continueToken, prevToken);
       assert.notEqual(entity.continueId, prevId);
       assert.ok(accessToken);
+      assert.equal(accessToken.expiresInSeconds, 600); // Default access token expiry
+      assert.equal(
+        accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+        600_000
+      ); // Default access token expiry
       assert.equal(entity.accessTokens.length, 1);
       assert.equal(
         entity.accessTokens.find(
