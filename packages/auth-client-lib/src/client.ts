@@ -36,7 +36,8 @@ import {
   CardAuthorization as PbCardAuthorization,
   PinWorkingKey as PbPinWorkingKey,
   SubjectId as PbSubjectId,
-  ValidateOutgoingPaymentGrantLimitRequest as PbValidateOutgoingPaymentGrantLimitRequest
+  ValidateOutgoingPaymentGrantLimitRequest as PbValidateOutgoingPaymentGrantLimitRequest,
+  GrantSpentAmounts as PbGrantSpentAmounts
 } from 'auth-public-types-lib';
 import {
   AccessItem,
