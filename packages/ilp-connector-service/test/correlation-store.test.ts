@@ -5,8 +5,7 @@ import { describe, test } from 'node:test';
 import { InMemoryTransportCorrelationStore } from '../src/correlation/in-memory-store';
 import { outboundCorrelationTtlMs } from '../src/correlation/expiry';
 
-// The aggregate does not clock-check replies, so this TTL alone keeps a reply
-// that arrives after expiresAt from being applied.
+// Once this TTL runs out the connector drops a reply instead of forwarding it.
 describe('outboundCorrelationTtlMs', () => {
   test('an outbound correlation lives until expiresAt and no longer', () => {
     const ttl = outboundCorrelationTtlMs(

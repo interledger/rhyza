@@ -71,10 +71,13 @@ function isFinalRejectCode(rejectCode: string | undefined): boolean {
   return rejectCode?.startsWith('F') === true;
 }
 
-function packetHasExpired(expiresAt: Date | string): boolean {
+function packetHasExpired(
+  expiresAt: Date | string,
+  at: number = Date.now()
+): boolean {
   const deadline =
     expiresAt instanceof Date ? expiresAt.getTime() : Date.parse(expiresAt);
-  return !Number.isFinite(deadline) || deadline <= Date.now();
+  return !Number.isFinite(deadline) || deadline <= at;
 }
 
 function parseSharedSecret(
@@ -782,6 +785,28 @@ export class IlpPeerAggregate {
       stored.kind === 'PAYMENT' ? stored.sharedSecret : undefined;
 
     if (stored.kind === 'PAYMENT') {
+      // RFC 27: a fulfill only counts if it arrived before expiresAt. The
+      // connector stamps fulfilledAt on arrival, so a fulfill that arrived in
+      // time counts however late this command is processed.
+      if (packetHasExpired(stored.expiresAt, Date.parse(payload.fulfilledAt))) {
+        const expired = PacketCorrelation.fromObject(stored)
+          .expire()
+          .toObject();
+        await this.peerRepo.updatePacket(expired);
+        return [
+          new ILPPaymentFailedEvent(
+            {
+              peerId: stored.peerId,
+              paymentIntentId: stored.paymentIntentId,
+              paymentId: stored.paymentId,
+              failedAt: payload.fulfilledAt,
+              reason: 'EXPIRED'
+            },
+            stored.requestId
+          )
+        ];
+      }
+
       const fulfillment = payload.fulfillment
         ? Buffer.from(payload.fulfillment, 'base64')
         : Buffer.alloc(0);
@@ -862,6 +887,18 @@ export class IlpPeerAggregate {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
     if (stored.state === 'EXPIRED') {
+      return [];
+    }
+    // A quote reply that arrived after expiresAt is stale. rejectedAt is when
+    // the connector received it, not when this command is processed.
+    if (
+      stored.kind === 'QUOTE' &&
+      stored.state === 'PENDING' &&
+      packetHasExpired(stored.expiresAt, Date.parse(payload.rejectedAt))
+    ) {
+      await this.peerRepo.updatePacket(
+        PacketCorrelation.fromObject(stored).expire().toObject()
+      );
       return [];
     }
     // Read before transitioning: going terminal drops the secret so it isn't

@@ -824,7 +824,38 @@ describe('IlpCommandHandler — remote payment sending', () => {
     assert.equal(failed.payload.reason, 'REJECTED');
   });
 
-  test('a fulfill processed after expiresAt still confirms the payment', async () => {
+  test('a fulfill that arrived before expiresAt confirms the payment, however late it is processed', async () => {
+    const { producer, consumer } = await startedHandler();
+    const expiresAt = new Date(Date.now() - 1000);
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer,
+      expiresAt.toISOString()
+    );
+    producer.sent.length = 0;
+
+    await consumer.deliver([
+      new ProcessFulfillPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId: dispatch.payload.packetId,
+        fulfilledAt: new Date(expiresAt.getTime() - 1).toISOString(),
+        fulfillment
+      })
+    ]);
+
+    assert.ok(
+      producer.sent.find((m) => m.msgName === ILPPaymentConfirmedEvent.name),
+      'expected the payment to be confirmed'
+    );
+    assert.equal(
+      producer.sent.filter((m) => m.msgName === ILPPaymentFailedEvent.name)
+        .length,
+      0
+    );
+  });
+
+  test('a fulfill that arrived after expiresAt fails the payment as expired', async () => {
     const { producer, consumer } = await startedHandler();
     const { dispatch, fulfillment } = await startRemotePayment(
       consumer,
@@ -843,15 +874,16 @@ describe('IlpCommandHandler — remote payment sending', () => {
       })
     ]);
 
-    assert.ok(
-      producer.sent.find((m) => m.msgName === ILPPaymentConfirmedEvent.name),
-      'expected the payment to be confirmed'
-    );
     assert.equal(
-      producer.sent.filter((m) => m.msgName === ILPPaymentFailedEvent.name)
+      producer.sent.filter((m) => m.msgName === ILPPaymentConfirmedEvent.name)
         .length,
       0
     );
+    const failed = producer.sent.find(
+      (m) => m.msgName === ILPPaymentFailedEvent.name
+    ) as ILPPaymentFailedEvent;
+    assert.ok(failed);
+    assert.equal(failed.payload.reason, 'EXPIRED');
   });
 
   test('StartRemotePaymentCmd passes sharedSecret and STREAM fields on PaymentDispatch', async () => {
@@ -1292,7 +1324,7 @@ describe('IlpCommandHandler — remote quote sending', () => {
     );
   });
 
-  test('a quote reply processed after expiresAt still yields a quote', async () => {
+  async function deliverQuoteReply(expiresAt: Date, rejectedAt: Date) {
     const { producer, consumer, repo } = await startedHandler();
     await consumer.deliver([startQuote()]);
     const dispatch = producer.sent.find(
@@ -1301,10 +1333,7 @@ describe('IlpCommandHandler — remote quote sending', () => {
     const packetId = dispatch.payload.packetId;
     const stored = await repo.fetchPacketById(packetId);
     assert.ok(stored);
-    await repo.updatePacket({
-      ...stored,
-      expiresAt: new Date(Date.now() - 1_000)
-    });
+    await repo.updatePacket({ ...stored, expiresAt });
     const replyData = encodeStreamQuoteReply({
       sharedSecret: Buffer.from(TEST_QUOTE_SECRET, 'base64url'),
       prepareData: Buffer.from(dispatch.payload.data as string, 'base64'),
@@ -1320,16 +1349,45 @@ describe('IlpCommandHandler — remote quote sending', () => {
         packetId,
         rejectCode: 'F99',
         rejectMessage: 'quote response',
-        rejectedAt: new Date().toISOString(),
+        rejectedAt: rejectedAt.toISOString(),
         data: replyData.toString('base64')
       })
     ]);
+    return { producer, repo, packetId };
+  }
+
+  test('a quote reply that arrived before expiresAt yields a quote, however late it is processed', async () => {
+    const expiresAt = new Date(Date.now() - 1_000);
+    const { producer } = await deliverQuoteReply(
+      expiresAt,
+      new Date(expiresAt.getTime() - 1)
+    );
 
     const received = producer.sent.find(
       (m) => m.msgName === ILPQuoteReceivedEvent.name
     ) as ILPQuoteReceivedEvent;
     assert.ok(received, 'expected a ILPQuoteReceivedEvent');
     assert.equal(received.payload.destinationAmount, '95');
+  });
+
+  test('a quote reply that arrived after expiresAt yields no quote', async () => {
+    const { producer, repo, packetId } = await deliverQuoteReply(
+      new Date(Date.now() - 1_000),
+      new Date()
+    );
+
+    assert.equal(
+      producer.sent.filter((m) => m.msgName === ILPQuoteReceivedEvent.name)
+        .length,
+      0
+    );
+    assert.equal(
+      producer.sent.filter((m) => m.msgName === ILPQuoteFailedEvent.name)
+        .length,
+      0
+    );
+    const expired = await repo.fetchPacketById(packetId);
+    assert.equal(expired?.state, 'EXPIRED');
   });
 
   test('a transient reject is not a rate, however well it decrypts', async () => {
