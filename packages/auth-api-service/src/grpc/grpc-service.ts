@@ -107,8 +107,9 @@ import {
   OutgoingPaymentGrantLimitValidatedEvent,
   OutgoingPaymentGrantLimitValidationFailedEvent,
   ISerializedSpentAmounts,
-  CardAuthorizationGrantDeclinedEvent,
-  GrantCreatedPayload
+  GrantCreatedPayload,
+  CardAuthorizationGrantApprovedEvent,
+  CardAuthorizationGrantDeclinedEvent
 } from 'auth-domain-lib';
 import crypto from 'crypto';
 import { IGrantRepository } from 'auth-domain-lib/src';

@@ -74,7 +74,8 @@ import {
   IRevokedGrantUpdate,
   IUpdatedSpentAmountGrant,
   ISpentAmounts,
-  ISerializedSpentAmounts
+  ISerializedSpentAmounts,
+  IDecidedCardAuthorizationGrantUpdate
 } from './interfaces';
 import {
   DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
