@@ -12,7 +12,7 @@
 
 
 ## Info
--  a breaking change was detected but the major version did not increase, from `0.0.23` to `0.0.24`
+-  the API version changed from `0.0.23` to `0.0.24`
 
 
 # API Changelog 0.0.22 vs. 0.0.23
