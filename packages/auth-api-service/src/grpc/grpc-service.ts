@@ -48,7 +48,7 @@ import {
   FinishInteractionResponse,
   HandleInteractionChoiceResponse,
   ValidateOutgoingPaymentGrantLimitRequest,
-  GrantSpentAmountsResponse
+  GrantSpentAmounts
 } from 'auth-public-types-lib';
 
 import {
@@ -107,7 +107,6 @@ import {
   OutgoingPaymentGrantLimitValidatedEvent,
   OutgoingPaymentGrantLimitValidationFailedEvent,
   ISerializedSpentAmounts,
-  CardAuthorizationGrantApprovedEvent,
   CardAuthorizationGrantDeclinedEvent,
   GrantCreatedPayload
 } from 'auth-domain-lib';
@@ -1153,8 +1152,8 @@ export class AuthServiceServer {
   private _toPbGrantSpentAmounts(
     grantId: string,
     spentAmounts: ISerializedSpentAmounts
-  ): GrantSpentAmountsResponse {
-    const response = new GrantSpentAmountsResponse();
+  ): GrantSpentAmounts {
+    const response = new GrantSpentAmounts();
     response.setId(grantId);
     response.setTotalSpentDebitAmount(spentAmounts.total.debit);
     response.setTotalSpentReceiveAmount(spentAmounts.total.receive);

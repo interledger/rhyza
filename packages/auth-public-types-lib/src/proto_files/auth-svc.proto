@@ -11,7 +11,7 @@ service RhyzaAuth {
 	rpc GetGrantsPage(GetGrantsPageRequest) returns (GetGrantsPageResponse) {}
 	rpc ContinueGrant(ContinueGrantRequest) returns (ContinueGrantResponse) {}
 	rpc RevokeGrant(RevokeGrantRequest) returns (RevokeGrantResponse) {}
-	rpc ValidateOutgoingPaymentGrantLimit(ValidateOutgoingPaymentGrantLimitRequest) returns (GrantSpentAmountsResponse) {}
+	rpc ValidateOutgoingPaymentGrantLimit(ValidateOutgoingPaymentGrantLimitRequest) returns (GrantSpentAmounts) {}
 	rpc AdminRevokeGrant(AdminRevokeGrantRequest) returns (RevokeGrantResponse) {}
 	// The issuer ASE's decision on a card authorization grant.
 	rpc ApproveCardAuthorization(CardAuthorizationDecisionRequest) returns (CardAuthorizationDecisionResponse) {}
@@ -223,7 +223,7 @@ message RevertGrantSpentAmountRequest {
 	string created_at = 4; // Date String
 }
 
-message GrantSpentAmountsResponse {
+message GrantSpentAmounts {
 	string id = 1;
 	string total_spent_debit_amount = 2;
 	string total_spent_receive_amount = 3;
@@ -235,7 +235,7 @@ message IntrospectTokenResponse {
 	bool active = 1;
 	string grant_id = 2;
 	repeated AccessItem access = 3;
-	GrantSpentAmountsResponse spent_amounts = 4;
+	GrantSpentAmounts spent_amounts = 4;
 }
 
 message IntrospectTokenRequest {

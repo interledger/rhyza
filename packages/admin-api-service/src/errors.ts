@@ -1,5 +1,7 @@
 'use strict';
 
+import { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import { ILogger } from 'common-types-lib';
 import {
   AuthClientAlreadyExistsError,
   AuthClientCardAuthorizationFinalizedError,
@@ -21,6 +23,7 @@ import {
   AuthClientUnknownInteractionError,
   isAuthClientError
 } from 'auth-client-lib';
+import { components } from './types/generated/admin-api-types.js';
 
 const HTTP_STATUS_BY_ERROR_NAME: Record<string, number> = {
   [AuthClientPermissionDeniedError.name]: 401,
@@ -47,4 +50,27 @@ export function httpStatusFromAuthClientError(err: unknown): number {
   if (!isAuthClientError(err)) return 500;
   if (!Object.hasOwn(HTTP_STATUS_BY_ERROR_NAME, err.name)) return 500;
   return HTTP_STATUS_BY_ERROR_NAME[err.name];
+}
+
+export function createErrorHandler(logger: ILogger) {
+  return function errorHandler(
+    error: FastifyError,
+    _: FastifyRequest,
+    reply: FastifyReply
+  ) {
+    let adminApiError: components['schemas']['ErrorResponse'];
+    let statusCode: number;
+
+    if (error.validation) {
+      statusCode = 400;
+      adminApiError = { error: error.message };
+    } else {
+      logger.error(error, 'Unhandled error');
+
+      statusCode = 500;
+      adminApiError = { error: 'Unhandled error' };
+    }
+
+    reply.status(statusCode).send(adminApiError);
+  };
 }

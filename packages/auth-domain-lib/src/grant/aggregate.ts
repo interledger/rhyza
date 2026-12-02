@@ -73,7 +73,6 @@ import {
   IRotatedGrantUpdate,
   IRevokedGrantUpdate,
   IUpdatedSpentAmountGrant,
-  IDecidedCardAuthorizationGrantUpdate,
   ISpentAmounts,
   ISerializedSpentAmounts
 } from './interfaces';
