@@ -654,7 +654,9 @@ function fromPbCreateGrantResponse(
     interactionNonce: response.getInteractionNonce() || undefined,
     accessTokenValue: response.getAccessTokenValue() || undefined,
     accessTokenManagementId: response.getAccessTokenManagementId() || undefined,
-    accessTokenExpiresIn: response.getAccessTokenExpiresIn() || undefined,
+    accessTokenExpiresIn: response.hasAccessTokenExpiresInSeconds()
+      ? response.getAccessTokenExpiresInSeconds()
+      : undefined,
     access: response.getAccessList().map(fromPbAccessItem),
     subjectIds: response.getSubIdsList().map(fromPbSubjectId)
   };
@@ -667,7 +669,9 @@ function fromPbContinueGrantResponse(
     id: response.getId(),
     accessTokenValue: response.getAccessTokenValue() || undefined,
     accessTokenManagementId: response.getAccessTokenManagementId() || undefined,
-    accessTokenExpiresIn: response.getAccessTokenExpiresIn() || undefined,
+    accessTokenExpiresIn: response.hasAccessTokenExpiresInSeconds()
+      ? response.getAccessTokenExpiresInSeconds()
+      : undefined,
     access: response.getAccessList().map(fromPbAccessItem),
     continueId: response.getContinueId(),
     continueToken: response.getContinueToken()
@@ -681,7 +685,7 @@ function fromPbRotateTokenResponse(
     grantId: response.getGrantId(),
     newAccessTokenValue: response.getNewAccessTokenValue(),
     newAccessTokenManagementId: response.getNewAccessTokenManagementId(),
-    newAccessTokenExpiresIn: response.getNewAccessTokenExpiresIn(),
+    newAccessTokenExpiresIn: response.getNewAccessTokenExpiresInSeconds(),
     access: response.getAccessList().map(fromPbAccessItem)
   };
 }

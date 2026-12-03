@@ -261,11 +261,31 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.id, cmd.payload.id);
         assert.ok(payload.accessTokenValue);
         assert.ok(payload.accessTokenManagementId);
-        assert.equal(payload.accessTokenExpiresIn, 10_000);
+        assert.equal(payload.accessTokenExpiresInSeconds, 600);
         assert.ok(payload.continueId);
         assert.ok(payload.continueToken);
         assert.equal(payload.interactionNonce, undefined);
         assert.deepEqual(payload.access, cmd.payload.access);
+      });
+
+      it('issues the access token with the configured expiry', async () => {
+        aggregate = new GrantAggregate(repo, walletAddressService, logger, 30);
+        const cmd = await makeCreateGrantCmd();
+        const { events } = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+
+        assert.equal(events[0].msgName, GrantCreatedEvent.name);
+        const payload = (events[0] as GrantCreatedEvent).payload;
+        assert.equal(payload.accessTokenExpiresInSeconds, 30);
+
+        const stored = await repo.fetchById(cmd.payload.id);
+        const token = stored?.accessTokens[0];
+        assert.ok(token);
+        assert.equal(token.expiresInSeconds, 30);
+        assert.equal(
+          token.expiresAt.getTime() - token.createdAt.getTime(),
+          30_000
+        );
       });
 
       it('creates an interactive grant pending continuation for OUTGOING_PAYMENT access', async () => {
@@ -281,7 +301,7 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.accessTokenValue, undefined);
         assert.equal(payload.accessTokenValue, undefined);
         assert.equal(payload.accessTokenManagementId, undefined);
-        assert.equal(payload.accessTokenExpiresIn, undefined);
+        assert.equal(payload.accessTokenExpiresInSeconds, undefined);
       });
 
       describe('interactive grant input validation', () => {
@@ -581,13 +601,44 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.state, GrantState.ISSUED);
         assert.ok(payload.accessTokenValue);
         assert.ok(payload.accessTokenManagementId);
-        assert.equal(payload.accessTokenExpiresIn, 10_000);
+        assert.equal(payload.accessTokenExpiresInSeconds, 600);
         assert.ok(payload.continueToken);
         assert.ok(payload.continueId);
 
         const stored = await repo.fetchById(grantId);
         assert.equal(stored?.state, GrantState.ISSUED);
         assert.equal(stored?.accessTokens.length, 1);
+      });
+
+      it('issues the access token with the configured expiry when continued', async (context) => {
+        context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        aggregate = new GrantAggregate(repo, walletAddressService, logger, 30);
+
+        const { keys, grantId, continueToken, continueId } =
+          await createContinuableInteractiveGrant();
+        const interactRef = await approveInteraction(grantId);
+
+        context.mock.timers.tick(GRANT_POLL_MS + 1);
+
+        const { events } = await aggregate.handleBatch([
+          new ContinueGrantCmd(
+            {
+              id: grantId,
+              continueToken,
+              continueId,
+              interactRef,
+              signatureData: await signedSignatureData(
+                keys.privateKey,
+                keys.publicKey.kid
+              )
+            },
+            randomUUID()
+          )
+        ]);
+
+        assert.equal(events[0].msgName, GrantContinuedEvent.name);
+        const payload = (events[0] as GrantContinuedEvent).payload;
+        assert.equal(payload.accessTokenExpiresInSeconds, 30);
       });
 
       it('rotates the continue token and issues no access token when polled without an interact ref', async (context) => {
@@ -797,7 +848,32 @@ describe('GrantAggregate.handleBatch', () => {
         assert.ok(payload.newAccessTokenManagementId);
         assert.notEqual(payload.newAccessTokenValue, tokenValue);
         assert.notEqual(payload.newAccessTokenManagementId, managementId);
-        assert.equal(payload.newAccessTokenExpiresIn, 10_000);
+        assert.equal(payload.newAccessTokenExpiresInSeconds, 600);
+      });
+
+      it('issues the rotated token with the configured expiry', async () => {
+        aggregate = new GrantAggregate(repo, walletAddressService, logger, 30);
+        const { keys, grantId, tokenValue, managementId } =
+          await createIssuedGrant();
+
+        const { events } = await aggregate.handleBatch([
+          new RotateTokenCmd(
+            {
+              id: grantId,
+              value: tokenValue,
+              managementId,
+              signatureData: await signedSignatureData(
+                keys.privateKey,
+                keys.publicKey.kid
+              )
+            },
+            randomUUID()
+          )
+        ]);
+
+        assert.equal(events[0].msgName, TokenRotatedEvent.name);
+        const payload = (events[0] as TokenRotatedEvent).payload;
+        assert.equal(payload.newAccessTokenExpiresInSeconds, 30);
       });
 
       it('rotates the token when the client key is hosted at a wallet address', async () => {
@@ -827,7 +903,7 @@ describe('GrantAggregate.handleBatch', () => {
         assert.ok(payload.newAccessTokenManagementId);
         assert.notEqual(payload.newAccessTokenValue, tokenValue);
         assert.notEqual(payload.newAccessTokenManagementId, managementId);
-        assert.equal(payload.newAccessTokenExpiresIn, 10_000);
+        assert.equal(payload.newAccessTokenExpiresInSeconds, 600);
       });
 
       it('fails with UnknownAccessTokenError for an unknown token value', async () => {
@@ -1551,6 +1627,34 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(payload.access, undefined);
       });
 
+      it('returns active: false for an expired access token', async (context) => {
+        context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+        aggregate = new GrantAggregate(repo, walletAddressService, logger, 30);
+
+        const { id, tokenValue, keys } = await createAndFlushIssuedGrant();
+
+        const before = await aggregate.handleBatch([
+          await makeIntrospectTokenCmd({ id, tokenValue }, keys)
+        ]);
+        assert.equal(before.events[0].msgName, TokenIntrospectedEvent.name);
+        assert.equal(
+          (before.events[0] as TokenIntrospectedEvent).payload.active,
+          true
+        );
+
+        context.mock.timers.tick(30_000 + 1);
+
+        const { events } = await aggregate.handleBatch([
+          await makeIntrospectTokenCmd({ id, tokenValue }, keys)
+        ]);
+
+        assert.equal(events.length, 1);
+        assert.equal(events[0].msgName, TokenIntrospectedEvent.name);
+        const payload = (events[0] as TokenIntrospectedEvent).payload;
+        assert.equal(payload.active, false);
+        assert.equal(payload.access, undefined);
+      });
+
       it('restricts the returned access to the requested access items', async () => {
         const access = [
           { type: AccessType.INCOMING_PAYMENT, actions: [AccessAction.READ] },
@@ -2002,7 +2106,7 @@ describe('GrantAggregate.handleBatch', () => {
               {
                 value: TOKEN_VALUE,
                 managementId: randomUUID(),
-                expiresInMs: 600_000,
+                expiresInSeconds: 600,
                 expiresAt: new Date(now.getTime() + 600_000),
                 createdAt: now
               }

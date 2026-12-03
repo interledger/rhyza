@@ -99,11 +99,11 @@ describe('GrantEntity', () => {
       assert.ok(accessToken);
       assert.ok(accessToken.value);
       assert.ok(accessToken.managementId);
-      assert.equal(accessToken.expiresInMs, 10_000); // Default access token expiry
+      assert.equal(accessToken.expiresInSeconds, 600); // Default access token expiry
       assert.ok(accessToken.expiresAt instanceof Date);
       assert.equal(
         accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
-        10_000
+        600_000
       ); // Default access token expiry
       assert.ok(accessToken.createdAt instanceof Date);
 
@@ -124,6 +124,17 @@ describe('GrantEntity', () => {
       assert.equal(obj.id, id);
       assert.equal(obj.finishUri, finishUri);
       assert.equal(obj.spentAmounts, undefined); // Only initialized for interactive grants.
+    });
+
+    it('issues the access token with the given expiry', () => {
+      const { accessToken } = GrantEntity.create(makeCreateGrantInput(), 30);
+
+      assert.ok(accessToken);
+      assert.equal(accessToken.expiresInSeconds, 30);
+      assert.equal(
+        accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+        30_000
+      );
     });
 
     it('leaves the grant in pending state without an access token and creates continuation information for interactive grants', () => {
@@ -333,7 +344,7 @@ describe('GrantEntity', () => {
       assert.notEqual(rotated.value, accessToken.value);
       assert.notEqual(rotated.managementId, accessToken.managementId);
       assert.ok(rotated.createdAt instanceof Date);
-      assert.equal(rotated.expiresInMs, 10_000);
+      assert.equal(rotated.expiresInSeconds, 600);
 
       // Old token is now revoked on the entity.
       const revoked = entity.accessTokens.find(
@@ -349,6 +360,22 @@ describe('GrantEntity', () => {
 
       // Grant state is unchanged.
       assert.equal(entity.state, 'ISSUED');
+    });
+
+    it('issues the new token with the given expiry', () => {
+      const { entity, accessToken } = makeIssuedGrant();
+
+      const rotated = entity.rotateAccessToken(
+        accessToken.value,
+        accessToken.managementId,
+        30
+      );
+
+      assert.equal(rotated.expiresInSeconds, 30);
+      assert.equal(
+        rotated.expiresAt.getTime() - rotated.createdAt.getTime(),
+        30_000
+      );
     });
 
     it('throws UnknownAccessTokenError for an unknown token value', () => {
@@ -485,6 +512,11 @@ describe('GrantEntity', () => {
       assert.ok(accessToken);
       assert.ok(accessToken.value);
       assert.ok(accessToken.managementId);
+      assert.equal(accessToken.expiresInSeconds, 600);
+      assert.equal(
+        accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+        600_000
+      );
       assert.equal(entity.accessTokens.length, 1);
       assert.equal(
         entity.accessTokens.find(
@@ -545,6 +577,11 @@ describe('GrantEntity', () => {
       assert.notEqual(entity.continueToken, prevToken);
       assert.notEqual(entity.continueId, prevId);
       assert.ok(accessToken);
+      assert.equal(accessToken.expiresInSeconds, 600); // Default access token expiry
+      assert.equal(
+        accessToken.expiresAt.getTime() - accessToken.createdAt.getTime(),
+        600_000
+      ); // Default access token expiry
       assert.equal(entity.accessTokens.length, 1);
       assert.equal(
         entity.accessTokens.find(
@@ -848,7 +885,7 @@ describe('GrantEntity', () => {
       context.mock.timers.enable({ apis: ['Date'], now });
 
       const { entity, accessToken } = createIssuedGrant();
-      context.mock.timers.tick(accessToken.expiresInMs + 1);
+      context.mock.timers.tick(accessToken.expiresInSeconds * 1000 + 1);
 
       const result = entity.introspectAccessToken(accessToken.value);
 
