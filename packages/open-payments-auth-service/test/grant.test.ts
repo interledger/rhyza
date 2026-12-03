@@ -240,7 +240,7 @@ describe('createGrant with cardAuthorization', () => {
           continueToken: 'continue-token',
           accessTokenValue: 'token-1',
           accessTokenManagementId: 'manage-1',
-          accessTokenExpiresIn: 600_000,
+          accessTokenExpiresIn: 600,
           access: [
             {
               type: 'OUTGOING_PAYMENT',

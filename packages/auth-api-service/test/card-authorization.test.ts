@@ -191,7 +191,7 @@ describe('createGrantWithCardAuthorization', () => {
             continueToken: 'continue-token',
             accessTokenValue: 'token',
             accessTokenManagementId: 'manage-1',
-            accessTokenExpiresIn: 600_000
+            accessTokenExpiresInSeconds: 600
           },
           randomUUID()
         )

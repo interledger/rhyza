@@ -166,7 +166,7 @@ export class MongoDbGrantRepo implements IGrantRepository {
         : undefined,
       accessTokens: tokenDocs.map((token) => ({
         ...token,
-        expiresInMs: token.expiresInMs,
+        expiresInSeconds: token.expiresInSeconds,
         expiresAt: new Date(token.expiresAt),
         createdAt: new Date(token.createdAt),
         revokedAt: token.revokedAt ? new Date(token.revokedAt) : undefined
@@ -207,7 +207,7 @@ export class MongoDbGrantRepo implements IGrantRepository {
           grantId: grant.id,
           value: token.value,
           managementId: token.managementId,
-          expiresInMs: token.expiresInMs,
+          expiresInSeconds: token.expiresInSeconds,
           expiresAt: token.expiresAt,
           createdAt: token.createdAt,
           revokedAt: token.revokedAt
@@ -246,7 +246,7 @@ export class MongoDbGrantRepo implements IGrantRepository {
         grantId: u.id,
         value: u.newToken.value,
         managementId: u.newToken.managementId,
-        expiresInMs: u.newToken.expiresInMs,
+        expiresInSeconds: u.newToken.expiresInSeconds,
         expiresAt: u.newToken.expiresAt,
         createdAt: u.newToken.createdAt
       }));
@@ -294,7 +294,7 @@ export class MongoDbGrantRepo implements IGrantRepository {
                   grantId: grant.id,
                   value: token.value,
                   managementId: token.managementId,
-                  expiresInMs: token.expiresInMs,
+                  expiresInSeconds: token.expiresInSeconds,
                   expiresAt: token.expiresAt,
                   createdAt: token.createdAt,
                   revokedAt: token.revokedAt
@@ -381,7 +381,7 @@ export class MongoDbGrantRepo implements IGrantRepository {
                 grantId: id,
                 value: token.value,
                 managementId: token.managementId,
-                expiresInMs: token.expiresInMs,
+                expiresInSeconds: token.expiresInSeconds,
                 expiresAt: token.expiresAt,
                 createdAt: token.createdAt,
                 revokedAt: token.revokedAt

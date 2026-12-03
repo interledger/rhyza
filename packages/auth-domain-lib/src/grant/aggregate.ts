@@ -78,7 +78,7 @@ import {
   IDecidedCardAuthorizationGrantUpdate
 } from './interfaces';
 import {
-  DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
+  DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
   GRANT_POLL_MS,
   GrantEntity
 } from './entity';
@@ -117,17 +117,12 @@ export class GrantAggregate {
   private requestIdToClientKeyMap = new Map<string, IJsonWebKey>();
   private requestIdToClientNameMap = new Map<string, string>();
 
-  private _accessTokenExpiryMs: number;
-
   constructor(
     private _repo: IGrantRepository,
     private _walletAddressService: IWalletAddressService,
     private _logger: ILogger,
-    options: { accessTokenExpiryMs?: number } = {}
-  ) {
-    this._accessTokenExpiryMs =
-      options.accessTokenExpiryMs ?? DEFAULT_ACCESS_TOKEN_EXPIRY_MS;
-  }
+    private _accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS
+  ) {}
 
   async handleBatch(cmds: IMessage[]): Promise<{ events: IMessage[] }> {
     this._logger.debug(`handleBatch — ${cmds.length} cmd(s)`);
@@ -421,7 +416,7 @@ export class GrantAggregate {
       const { id } = cmd.payload;
       const { entity, accessToken } = GrantEntity.create(
         this.toCreateGrantInput(cmd),
-        this._accessTokenExpiryMs
+        this._accessTokenExpirySeconds
       );
 
       this.grantMap.set(id, entity);
@@ -438,7 +433,7 @@ export class GrantAggregate {
           interactionNonce: entity.interactionNonce,
           accessTokenValue: accessToken?.value,
           accessTokenManagementId: accessToken?.managementId,
-          accessTokenExpiresIn: accessToken?.expiresInMs,
+          accessTokenExpiresInSeconds: accessToken?.expiresInSeconds,
           access: entity.accesses,
           subjectIds: entity.subjectIds
         },
@@ -615,7 +610,7 @@ export class GrantAggregate {
         continueToken,
         continueId,
         interactRef,
-        this._accessTokenExpiryMs
+        this._accessTokenExpirySeconds
       );
 
       this.grantMap.set(id, grant);
@@ -629,7 +624,7 @@ export class GrantAggregate {
           state: grant.state,
           accessTokenValue: accessToken?.value,
           accessTokenManagementId: accessToken?.managementId,
-          accessTokenExpiresIn: accessToken?.expiresInMs,
+          accessTokenExpiresInSeconds: accessToken?.expiresInSeconds,
           access: grant.accesses,
           continueId: grant.continueId,
           continueToken: grant.continueToken,
@@ -733,8 +728,14 @@ export class GrantAggregate {
       // grant.revoked webhook is sent.
       const { accessToken, continueId, continueToken } =
         decision === 'APPROVE'
-          ? grant.approveCardAuthorization(tlvData, this._accessTokenExpiryMs)
-          : grant.declineCardAuthorization(tlvData, this._accessTokenExpiryMs);
+          ? grant.approveCardAuthorization(
+              tlvData,
+              this._accessTokenExpirySeconds
+            )
+          : grant.declineCardAuthorization(
+              tlvData,
+              this._accessTokenExpirySeconds
+            );
       this.decidedCardAuthorizationAccessTokens.set(id, accessToken);
 
       const payload = {
@@ -744,7 +745,7 @@ export class GrantAggregate {
         continueWaitMs: GRANT_POLL_MS,
         accessTokenValue: accessToken.value,
         accessTokenManagementId: accessToken.managementId,
-        accessTokenExpiresIn: accessToken.expiresInMs,
+        accessTokenExpiresInSeconds: accessToken.expiresInSeconds,
         access: grant.accesses
       };
       return decision === 'APPROVE'
@@ -901,7 +902,7 @@ export class GrantAggregate {
       const accessToken = grant.rotateAccessToken(
         value,
         managementId,
-        this._accessTokenExpiryMs
+        this._accessTokenExpirySeconds
       );
       const revokedToken = grant.accessTokens.find(
         (t) => t.value === value
@@ -919,7 +920,7 @@ export class GrantAggregate {
           id,
           newAccessTokenValue: accessToken.value,
           newAccessTokenManagementId: accessToken.managementId,
-          newAccessTokenExpiresIn: accessToken.expiresInMs,
+          newAccessTokenExpiresInSeconds: accessToken.expiresInSeconds,
           access: grant.accesses
         },
         cmd.requestId

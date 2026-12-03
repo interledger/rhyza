@@ -14,7 +14,7 @@
 # Other settings:
 #   RHYZA_IMAGE_TAG                image tag (default offline-payments-poc)
 #   CARD_AUTHORIZATION_TIMEOUT_MS  issuer decision window (default 10000)
-#   ACCESS_TOKEN_EXPIRY_MS         access token lifetime (default 600000)
+#   ACCESS_TOKEN_EXPIRY_SECONDS    access token lifetime (default 600)
 #
 # Host ports: Admin API 3001, Open Payments resource server 3002, Open Payments
 # auth server 3003, IDP interaction service 3004.
@@ -253,7 +253,7 @@ services:
     environment:
       KAFKA_URL: kafka:19092
       MONGODB_URL: mongodb://root:mongoPass@mongodb:27017
-      ACCESS_TOKEN_EXPIRY_MS: ${ACCESS_TOKEN_EXPIRY_MS:-600000}
+      ACCESS_TOKEN_EXPIRY_SECONDS: ${ACCESS_TOKEN_EXPIRY_SECONDS:-600}
     depends_on:
       mongodb:
         condition: service_healthy

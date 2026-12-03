@@ -207,7 +207,7 @@ export interface IGrant {
 export interface IAccessToken {
   value: string;
   managementId: string;
-  expiresInMs: number;
+  expiresInSeconds: number;
   expiresAt: Date;
   createdAt: Date;
   revokedAt?: Date;

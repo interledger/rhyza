@@ -883,8 +883,10 @@ export class AuthServiceServer {
     if (payload.accessTokenManagementId) {
       response.setAccessTokenManagementId(payload.accessTokenManagementId);
     }
-    if (payload.accessTokenExpiresIn) {
-      response.setAccessTokenExpiresIn(payload.accessTokenExpiresIn);
+    if (payload.accessTokenExpiresInSeconds) {
+      response.setAccessTokenExpiresInSeconds(
+        payload.accessTokenExpiresInSeconds
+      );
     }
 
     for (const access of payload.access || []) {
@@ -1023,8 +1025,10 @@ export class AuthServiceServer {
         response.setAccessTokenManagementId(payload.accessTokenManagementId);
       }
 
-      if (payload.accessTokenExpiresIn) {
-        response.setAccessTokenExpiresIn(payload.accessTokenExpiresIn);
+      if (payload.accessTokenExpiresInSeconds) {
+        response.setAccessTokenExpiresInSeconds(
+          payload.accessTokenExpiresInSeconds
+        );
       }
 
       for (const access of payload.access || []) {
@@ -1090,7 +1094,9 @@ export class AuthServiceServer {
       response.setNewAccessTokenManagementId(
         payload.newAccessTokenManagementId
       );
-      response.setNewAccessTokenExpiresIn(payload.newAccessTokenExpiresIn);
+      response.setNewAccessTokenExpiresInSeconds(
+        payload.newAccessTokenExpiresInSeconds
+      );
       for (const access of payload.access || []) {
         response.addAccess(this.getAccessListResponse(access));
       }

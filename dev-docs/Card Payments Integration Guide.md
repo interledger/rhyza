@@ -86,7 +86,7 @@ After an approval, the Merchant API pays with the card access token in two stand
 
 The grant's `receiver` and `receiveAmount` limits apply as for any grant, so every payment on it goes to the authorized receiver and the total can't pass the authorized amount. One payment per grant is expected but not enforced on its own.
 
-The access token is valid for `ACCESS_TOKEN_EXPIRY_MS` (10 minutes by default), counted from the approval, so the issuer's decision time doesn't use it up.
+The access token is valid for `ACCESS_TOKEN_EXPIRY_SECONDS` (10 minutes by default), counted from the approval, so the issuer's decision time doesn't use it up.
 
 To cancel after an approval, for example when the POS aborts, revoke the grant through its continue handle: `DELETE` the `continue.uri` with `continue.access_token`. The issuer ASE gets a `grant.revoked` webhook for it.
 
@@ -168,7 +168,7 @@ All settings are environment variables on Rhyza's services. The defaults work fo
 | Variable | Service | Side | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `CARD_AUTHORIZATION_TIMEOUT_MS` | auth-api-service | Issuer | 10000 | How long a card grant request waits for the issuer's decision |
-| `ACCESS_TOKEN_EXPIRY_MS` | auth-command-handler-service | Issuer | 600000 (10 min) | Access token lifetime for all grants, card ones included |
+| `ACCESS_TOKEN_EXPIRY_SECONDS` | auth-command-handler-service | Issuer | 600 (10 min) | Access token lifetime for all grants, card ones included |
 | `WEBHOOK_URL` | notifications-event-handler-service | Both | `http://localhost:3000/webhooks` | Where the ASE receives all webhooks |
 | `MERCHANT_CARD_PAYMENTS_ENABLED` | notifications-event-handler-service | Merchant | off | Also sends `payment_intent.completed` to the Merchant API |
 | `MERCHANT_API_WEBHOOK_URL` | notifications-event-handler-service | Merchant | none | Where the Merchant API receives it; required when the flag is on |
@@ -201,6 +201,6 @@ Good to know:
 
 - Resource URLs (wallet addresses, incoming payments) use the in-network host `open-payments-resource-service:3002`, so the authorization server can fetch client keys. To call them from the host, add `127.0.0.1 open-payments-resource-service` to `/etc/hosts`.
 - ILP isn't part of this flow, since payments stay on the one node. Only `ilp-api-service` runs, because the Admin API waits for it at startup.
-- `RHYZA_IMAGE_TAG`, `CARD_AUTHORIZATION_TIMEOUT_MS` and `ACCESS_TOKEN_EXPIRY_MS` can be overridden from the environment.
+- `RHYZA_IMAGE_TAG`, `CARD_AUTHORIZATION_TIMEOUT_MS` and `ACCESS_TOKEN_EXPIRY_SECONDS` can be overridden from the environment.
 
 For a reference client, see the `Card payments` e2e tests in `packages/tests-e2e`. They play the Merchant API and the issuer ASE against a two-node stack built from source (`pnpm docker:build`, then `pnpm e2e`), covering an approval and payment, a decline, a timeout, a precheck failure and a POS cancellation.&#32;

@@ -153,7 +153,7 @@ The expected flow is that the Merchant API creates a receiver-based quote (`rece
 
 If the payment fails after it was authorized, the issuer ASE is told through the existing `payment.failed` webhook. The `payment.created`, `payment.completed` and `payment.failed` payloads get a new optional `grantId` field, the grant the payment was created under. The issuer ASE matches it to the card authorization by grant id, as it does for `grant.revoked`. `grantId` is set for any payment created under a grant, not only card payments.
 
-How long the card grant is valid before the payment must be created (`expires_in`) is not card-specific. It is set once for all grants with `ACCESS_TOKEN_EXPIRY_MS` (default 10 minutes), and card grants use the same value. For a card grant, the token is created at approval, so the issuer ASE's decision time doesn't count against it.
+How long the card grant is valid before the payment must be created (`expires_in`) is not card-specific. It is set once for all grants with `ACCESS_TOKEN_EXPIRY_SECONDS` (default 10 minutes), and card grants use the same value. For a card grant, the token is created at approval, so the issuer ASE's decision time doesn't count against it.
 
 ## Merchant notification
 

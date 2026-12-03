@@ -10,7 +10,7 @@ import {
   WalletAddressAdapter
 } from 'auth-implementations-lib';
 import {
-  DEFAULT_ACCESS_TOKEN_EXPIRY_MS,
+  DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
   GrantAggregate
 } from 'auth-domain-lib';
 import { AuthCommandHandler } from './cmd-handler';
@@ -32,11 +32,10 @@ const CONSUMER_BATCH_TIMEOUT_MS =
   (process.env['CONSUMER_BATCH_TIMEOUT_MS'] &&
     parseInt(process.env['CONSUMER_BATCH_TIMEOUT_MS'])) ||
   50;
-// Applies to the access tokens of all grants.
-const ACCESS_TOKEN_EXPIRY_MS =
-  (process.env['ACCESS_TOKEN_EXPIRY_MS'] &&
-    parseInt(process.env['ACCESS_TOKEN_EXPIRY_MS'])) ||
-  DEFAULT_ACCESS_TOKEN_EXPIRY_MS;
+const ACCESS_TOKEN_EXPIRY_SECONDS =
+  (process.env['ACCESS_TOKEN_EXPIRY_SECONDS'] &&
+    parseInt(process.env['ACCESS_TOKEN_EXPIRY_SECONDS'])) ||
+  DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS;
 
 export class AuthCommandHandlerService {
   private static _logger: ILogger;
@@ -70,7 +69,7 @@ export class AuthCommandHandlerService {
       this.repo,
       walletAddressAdapter,
       this._logger,
-      { accessTokenExpiryMs: ACCESS_TOKEN_EXPIRY_MS }
+      ACCESS_TOKEN_EXPIRY_SECONDS
     );
 
     this.msgProducer = kafkaBuilder.buildProducer({});
