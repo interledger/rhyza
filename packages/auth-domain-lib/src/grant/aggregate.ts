@@ -30,6 +30,7 @@ import {
   GrantRevokedEvent,
   GrantRevokeFailedEvent,
   TokenIntrospectedEvent,
+  TokenIntrospectionFailedEvent,
   TokenRotatedEvent,
   TokenRotationFailedEvent,
   TokenRevokedEvent,
@@ -62,7 +63,9 @@ import {
   IWalletAddressService,
   IRotatedGrantUpdate,
   IRevokedGrantUpdate,
-  IUpdatedSpentAmountGrant
+  IUpdatedSpentAmountGrant,
+  ISpentAmounts,
+  ISerializedSpentAmounts
 } from './interfaces';
 import { DEFAULT_GRANT_CONTINUE_WAIT_SECONDS, GrantEntity } from './entity';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
@@ -150,7 +153,8 @@ export class GrantAggregate {
         cmd.msgName === ContinueGrantCmd.name ||
         cmd.msgName === RevokeGrantCmd.name ||
         cmd.msgName === RotateTokenCmd.name ||
-        cmd.msgName === RevokeTokenCmd.name
+        cmd.msgName === RevokeTokenCmd.name ||
+        cmd.msgName === IntrospectTokenCmd.name
       ) {
         grantIdSet.add(
           (
@@ -159,6 +163,7 @@ export class GrantAggregate {
               | RevokeGrantCmd
               | RotateTokenCmd
               | RevokeTokenCmd
+              | IntrospectTokenCmd
           ).payload.id
         );
         this.clientKeysToResolve.push({
@@ -169,6 +174,7 @@ export class GrantAggregate {
               | RevokeGrantCmd
               | RotateTokenCmd
               | RevokeTokenCmd
+              | IntrospectTokenCmd
           ).requestId,
           kid: (
             cmd as
@@ -176,11 +182,11 @@ export class GrantAggregate {
               | RevokeGrantCmd
               | RotateTokenCmd
               | RevokeTokenCmd
+              | IntrospectTokenCmd
           ).payload.signatureData.kid
         });
       } else if (
         cmd.msgName === AdminRevokeGrantCmd.name ||
-        cmd.msgName === IntrospectTokenCmd.name ||
         cmd.msgName === StartInteractionCmd.name ||
         cmd.msgName === AcceptInteractionCmd.name ||
         cmd.msgName === RejectInteractionCmd.name ||
@@ -193,7 +199,6 @@ export class GrantAggregate {
             cmd as
               | RevokeGrantCmd
               | AdminRevokeGrantCmd
-              | IntrospectTokenCmd
               | RotateTokenCmd
               | RevokeTokenCmd
               | StartInteractionCmd
@@ -264,7 +269,9 @@ export class GrantAggregate {
       } else if (cmd.msgName === AdminRevokeGrantCmd.name) {
         event = this.handleAdminRevokeGrantCommand(cmd as AdminRevokeGrantCmd);
       } else if (cmd.msgName === IntrospectTokenCmd.name) {
-        event = this.handleIntrospectTokenCommand(cmd as IntrospectTokenCmd);
+        event = await this.handleIntrospectTokenCommand(
+          cmd as IntrospectTokenCmd
+        );
       } else if (cmd.msgName === RotateTokenCmd.name) {
         event = await this.handleRotateTokenCommand(cmd as RotateTokenCmd);
       } else if (cmd.msgName === RevokeTokenCmd.name) {
@@ -411,16 +418,21 @@ export class GrantAggregate {
         }
       );
 
-      const { entity, accessToken } = GrantEntity.create({
-        ...cmd.payload,
-        clientName: this.requestIdToClientNameMap.get(cmd.requestId),
-        startMethods: cmd.payload.interact?.start as IStartMethod[] | undefined,
-        finishMethod: cmd.payload.interact?.finish?.method as IFinishMethod,
-        finishNonce: cmd.payload.interact?.finish?.nonce,
-        finishUri: cmd.payload.interact?.finish?.uri,
-        subjectIds: cmd.payload.subjectIds as ISubjectId[],
-        accesses: accessItems
-      });
+      const { entity, accessToken } = GrantEntity.create(
+        {
+          ...cmd.payload,
+          clientName: this.requestIdToClientNameMap.get(cmd.requestId),
+          startMethods: cmd.payload.interact?.start as
+            | IStartMethod[]
+            | undefined,
+          finishMethod: cmd.payload.interact?.finish?.method as IFinishMethod,
+          finishNonce: cmd.payload.interact?.finish?.nonce,
+          finishUri: cmd.payload.interact?.finish?.uri,
+          subjectIds: cmd.payload.subjectIds as ISubjectId[],
+          accesses: accessItems
+        },
+        this._continueWaitSeconds
+      );
 
       this.grantMap.set(id, entity);
       this.newGrantIds.push(id);
@@ -438,7 +450,7 @@ export class GrantAggregate {
           interactionNonce: entity.interactionNonce,
           accessTokenValue: accessToken?.value,
           accessTokenManagementId: accessToken?.managementId,
-          accessTokenExpiresIn: accessToken?.expiresInMs,
+          accessTokenExpiresInSeconds: accessToken?.expiresInSeconds,
           access: entity.accesses,
           subjectIds: entity.subjectIds
         },
@@ -504,7 +516,7 @@ export class GrantAggregate {
           state: grant.state,
           accessTokenValue: accessToken?.value,
           accessTokenManagementId: accessToken?.managementId,
-          accessTokenExpiresIn: accessToken?.expiresInMs,
+          accessTokenExpiresInSeconds: accessToken?.expiresInSeconds,
           access: grant.accesses,
           continueId: grant.continueId,
           continueToken: grant.continueToken,
@@ -628,7 +640,7 @@ export class GrantAggregate {
     }
   }
 
-  private handleIntrospectTokenCommand(cmd: IntrospectTokenCmd) {
+  private async handleIntrospectTokenCommand(cmd: IntrospectTokenCmd) {
     const { id, tokenValue, access } = cmd.payload;
     try {
       const grant = this.grantMap.get(id);
@@ -646,33 +658,54 @@ export class GrantAggregate {
         );
       }
 
+      // The request must be signed by the client the grant was issued to.
+      const clientKey =
+        this.requestIdToClientKeyMap.get(cmd.requestId) ??
+        this.resolveClientKeyForDirectedIdentityGrant(grant);
+      if (!clientKey) {
+        throw new UnauthorizedRequestError();
+      }
+
+      const {
+        signatureData: { url, method, body, headers }
+      } = cmd.payload;
+      const isValidSignature = await this.validateRequestSignature(
+        clientKey as JWK,
+        url,
+        method,
+        headers,
+        body
+      );
+      if (!isValidSignature) {
+        throw new UnauthorizedRequestError();
+      }
+
       const accessToken = grant.introspectAccessToken(tokenValue, access);
 
-      this.grantMap.set(id, grant);
+      const spentAmounts =
+        cmd.payload.returnSpentAmounts &&
+        accessToken.active &&
+        accessToken.access?.length
+          ? grant.getCurrentSpentAmounts()
+          : undefined;
+
       return new TokenIntrospectedEvent(
         {
           id,
           value: tokenValue,
           active: accessToken.active,
-          access: accessToken.access
+          access: accessToken.access,
+          ...(spentAmounts
+            ? { spentAmounts: serializeSpentAmounts(spentAmounts) }
+            : {})
         },
         cmd.requestId
       );
     } catch (err) {
-      this._logger.error(
+      return new TokenIntrospectionFailedEvent(
         {
-          grantId: cmd.payload.id,
-          value: tokenValue,
-          errorName: (err as Error).constructor.name,
-          message: (err as Error).message
-        },
-        `Failed to introspect token ${tokenValue} for grant ${cmd.payload.id}`
-      );
-      return new TokenIntrospectedEvent(
-        {
-          id: cmd.payload.id,
-          value: tokenValue,
-          active: false
+          grantId: id,
+          ...getErrorDetails(err)
         },
         cmd.requestId
       );
@@ -709,7 +742,11 @@ export class GrantAggregate {
         throw new UnauthorizedRequestError();
       }
 
-      const accessToken = grant.rotateAccessToken(value, managementId);
+      const accessToken = grant.rotateAccessToken(
+        value,
+        managementId,
+        this._continueWaitSeconds
+      );
       const revokedToken = grant.accessTokens.find(
         (t) => t.value === value
       ) as IAccessToken;
@@ -726,7 +763,7 @@ export class GrantAggregate {
           id,
           newAccessTokenValue: accessToken.value,
           newAccessTokenManagementId: accessToken.managementId,
-          newAccessTokenExpiresIn: accessToken.expiresInMs,
+          newAccessTokenExpiresInSeconds: accessToken.expiresInSeconds,
           access: grant.accesses
         },
         cmd.requestId
@@ -927,26 +964,10 @@ export class GrantAggregate {
 
       this.updatedSpentAmountsGrantIds.add(id);
 
-      const intervalSpentAmount = spentAmounts.interval;
       return new OutgoingPaymentGrantLimitValidatedEvent(
         {
           id,
-          spentAmounts: {
-            total: {
-              debit: String(spentAmounts.total.debit),
-              receive: String(spentAmounts.total.receive)
-            },
-            interval: intervalSpentAmount
-              ? {
-                  start: intervalSpentAmount.start,
-                  end: intervalSpentAmount.end,
-                  total: {
-                    debit: String(intervalSpentAmount.total.debit),
-                    receive: String(intervalSpentAmount.total.receive)
-                  }
-                }
-              : undefined
-          }
+          spentAmounts: serializeSpentAmounts(spentAmounts)
         },
         cmd.requestId
       );
@@ -954,8 +975,7 @@ export class GrantAggregate {
       return new OutgoingPaymentGrantLimitValidationFailedEvent(
         {
           grantId: id,
-          errorName: (err as Error).constructor.name,
-          message: (err as Error).message
+          ...getErrorDetails(err)
         },
         cmd.requestId
       );
@@ -981,7 +1001,7 @@ export class GrantAggregate {
       return new RevertedGrantSpentAmountEvent(
         {
           id,
-          spentAmounts
+          spentAmounts: serializeSpentAmounts(spentAmounts)
         },
         cmd.requestId
       );
@@ -1168,4 +1188,26 @@ export class GrantAggregate {
       this.requestIdToClientNameMap.clear();
     }
   }
+}
+
+function serializeSpentAmounts(
+  spentAmounts: ISpentAmounts
+): ISerializedSpentAmounts {
+  const { total, interval } = spentAmounts;
+  return {
+    total: {
+      debit: String(total.debit),
+      receive: String(total.receive)
+    },
+    interval: interval
+      ? {
+          start: interval.start,
+          end: interval.end,
+          total: {
+            debit: String(interval.total.debit),
+            receive: String(interval.total.receive)
+          }
+        }
+      : undefined
+  };
 }

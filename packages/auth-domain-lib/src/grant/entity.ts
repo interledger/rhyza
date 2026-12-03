@@ -37,7 +37,7 @@ import { getInterval } from './utils';
 
 export const DEFAULT_GRANT_CONTINUE_WAIT_SECONDS = 5;
 const INTERACTION_EXPIRY_MS = 600_000; // 10 minutes
-const ACCESS_TOKEN_EXPIRY_MS = 10_000; // 10 seconds
+export const DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS = 600; // 10 minutes
 
 interface IGrantInput {
   id: string;
@@ -96,7 +96,14 @@ function compareAccessItems(
       return false;
   }
 
-  if (inputAccessItem.identifier !== grantAccessItem.identifier) return false;
+  // Identifier is only enforced when both the request and the grant set one:
+  // an omitted identifier on either side means no constraint.
+  if (
+    inputAccessItem.identifier &&
+    grantAccessItem.identifier &&
+    inputAccessItem.identifier !== grantAccessItem.identifier
+  )
+    return false;
 
   if (
     inputAccessItem.limits &&
@@ -176,7 +183,8 @@ export class GrantEntity implements IGrant {
       | 'lastContinuedAt'
       | 'accessTokens'
       | 'createdAt'
-    >
+    >,
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS
   ): {
     entity: GrantEntity;
     accessToken?: IAccessToken;
@@ -226,7 +234,7 @@ export class GrantEntity implements IGrant {
       entity.stateTransition(GrantState.ISSUED);
       entity.issueContinueCredentials();
 
-      const accessToken = entity.createAccessToken();
+      const accessToken = entity.createAccessToken(accessTokenExpirySeconds);
       return { entity, accessToken };
     }
   }
@@ -422,7 +430,7 @@ export class GrantEntity implements IGrant {
       if (this._state === GrantState.APPROVED) {
         this.stateTransition(GrantState.ISSUED);
         this.issueContinueCredentials();
-        return this.createAccessToken();
+        return this.createAccessToken(waitSeconds);
       }
 
       throw new InvalidGrantError(
@@ -445,7 +453,7 @@ export class GrantEntity implements IGrant {
 
       this.stateTransition(GrantState.ISSUED);
       this.issueContinueCredentials();
-      return this.createAccessToken();
+      return this.createAccessToken(waitSeconds);
     }
   }
 
@@ -487,22 +495,23 @@ export class GrantEntity implements IGrant {
   }
 
   // Issues a new access token for this grant.
-  private createAccessToken(): IAccessToken {
+  private createAccessToken(expiresInSeconds: number): IAccessToken {
     const createdAt = new Date();
     const newAccessToken: IAccessToken = {
       value: generateAccessToken(),
       managementId: uuid(),
-      expiresInMs: ACCESS_TOKEN_EXPIRY_MS,
+      expiresInSeconds,
       createdAt,
-      expiresAt: new Date(createdAt.getTime() + ACCESS_TOKEN_EXPIRY_MS)
+      expiresAt: new Date(createdAt.getTime() + expiresInSeconds * 1000)
     };
     this._accessTokens.set(newAccessToken.value, newAccessToken);
     return newAccessToken;
   }
 
   // Introspect an access token.
-  // Returns an active boolean, and if true,
-  // then the union between the requested accesses and the grant's accesses.
+  // Returns an active boolean, and if true, the grant's access items that
+  // match the requested ones (possibly empty when nothing matches).
+  // Without requested accesses, all of the grant's access items are returned.
   introspectAccessToken(
     value: string,
     requestedAccesses?: IAccessItem[]
@@ -531,8 +540,6 @@ export class GrantEntity implements IGrant {
         }
       }
 
-      if (allowedAccessItems.length !== requestedAccesses.length)
-        return { active: false };
       return { active: true, access: allowedAccessItems };
     } else {
       return { active: true, access: this._accesses };
@@ -557,7 +564,11 @@ export class GrantEntity implements IGrant {
     return accessToken as IAccessToken;
   }
 
-  rotateAccessToken(value: string, managementId: string): IAccessToken {
+  rotateAccessToken(
+    value: string,
+    managementId: string,
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS
+  ): IAccessToken {
     const accessToken = this._accessTokens.get(value);
     if (!accessToken || accessToken.managementId !== managementId) {
       throw new UnknownAccessTokenError();
@@ -572,7 +583,7 @@ export class GrantEntity implements IGrant {
     }
 
     this.revokeAccessToken(value, managementId);
-    return this.createAccessToken();
+    return this.createAccessToken(accessTokenExpirySeconds);
   }
 
   private getOutgoingPaymentAccess(): OutgoingPaymentAccessItem | undefined {
@@ -596,34 +607,71 @@ export class GrantEntity implements IGrant {
     );
   }
 
-  // Ensures _spentAmounts.interval reflects the repetition that contains
-  // createdAt. Leaves it alone if it already does; otherwise rolls it over
-  // to the repetition of the grant's configured interval that contains
-  // createdAt, if any does.
-  getOrUpdateCurrentInterval(createdAt: Date): void {
-    if (!this._spentAmounts) return;
+  // Resolves the repetition of the grant's configured interval that contains
+  // asOfDate: the stored interval if it still applies, otherwise a fresh
+  // zeroed one. Returns undefined if the grant has no configured interval, or
+  // if no repetition of it contains asOfDate.
+  private resolveCurrentInterval(
+    asOfDate: Date
+  ): ISpentAmounts['interval'] | undefined {
+    const intervalString = this.getGrantIntervalString();
+    if (!intervalString) return undefined;
 
-    const createdAtDateTime = DateTime.fromJSDate(createdAt);
+    const asOfDateTime = DateTime.fromJSDate(asOfDate);
 
-    if (
-      this._spentAmounts.interval &&
-      this.getSpentAmountInterval()?.contains(createdAtDateTime)
-    ) {
-      return;
+    if (this.getSpentAmountInterval()?.contains(asOfDateTime)) {
+      return this._spentAmounts!.interval;
     }
 
-    const outgoingPaymentAccessItem = this.getOutgoingPaymentAccess();
-    const intervalString = outgoingPaymentAccessItem?.limits?.interval;
-    if (!intervalString) return;
+    const interval = getInterval(intervalString, asOfDate);
+    if (!interval?.start || !interval.end || !interval.contains(asOfDateTime)) {
+      return undefined;
+    }
 
-    const interval = getInterval(intervalString, createdAt);
-    if (!interval || !interval.contains(createdAtDateTime))
-      throw new InvalidGrantError();
+    return {
+      start: interval.start.toMillis(),
+      end: interval.end.toMillis(),
+      total: {
+        debit: 0n,
+        receive: 0n
+      }
+    };
+  }
 
-    this._spentAmounts.interval = {
-      start: (interval.start as DateTime).toMillis(),
-      end: (interval.end as DateTime).toMillis(),
-      total: { debit: 0n, receive: 0n }
+  getOrUpdateCurrentInterval(createdAt: Date): void {
+    if (!this._spentAmounts) return;
+    if (!this.getGrantIntervalString()) return;
+
+    const interval = this.resolveCurrentInterval(createdAt);
+    if (!interval) throw new InvalidGrantError();
+
+    this._spentAmounts.interval = interval;
+  }
+
+  getCurrentSpentAmounts(
+    asOfDate: Date = new Date()
+  ): ISpentAmounts | undefined {
+    if (!this._spentAmounts) return undefined;
+
+    const total = {
+      debit: this._spentAmounts.total.debit,
+      receive: this._spentAmounts.total.receive
+    };
+
+    const interval = this.resolveCurrentInterval(asOfDate);
+
+    if (!interval) return { total };
+
+    return {
+      total,
+      interval: {
+        start: interval.start,
+        end: interval.end,
+        total: {
+          debit: interval.total.debit,
+          receive: interval.total.receive
+        }
+      }
     };
   }
 

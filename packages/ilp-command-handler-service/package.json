@@ -14,6 +14,7 @@
     "common-types-lib": "workspace:*",
     "ilp-domain-lib": "workspace:*",
     "ilp-implementations-lib": "workspace:*",
+    "ilp-public-types-lib": "workspace:*",
     "implementations-lib": "workspace:*"
   },
   "devDependencies": {

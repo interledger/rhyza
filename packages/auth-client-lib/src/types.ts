@@ -141,6 +141,16 @@ export interface IntrospectTokenResult {
   active: boolean;
   grantId: string;
   access: AccessItem[];
+  // Only set when requested, and the token is active with the requested access.
+  spentAmounts?: GrantSpentAmountsResult;
+}
+
+export interface GrantSpentAmountsResult {
+  grantId: string;
+  totalSpentDebitAmount: bigint;
+  totalSpentReceiveAmount: bigint;
+  intervalSpentDebitAmount?: bigint;
+  intervalSpentReceiveAmount?: bigint;
 }
 
 export interface RotateTokenResult {

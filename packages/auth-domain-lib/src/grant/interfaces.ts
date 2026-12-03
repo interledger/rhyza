@@ -73,6 +73,21 @@ export interface ISpentAmounts {
   };
 }
 
+export interface ISerializedSpentAmounts {
+  total: {
+    debit: string;
+    receive: string;
+  };
+  interval?: {
+    start: number;
+    end: number;
+    total: {
+      debit: string;
+      receive: string;
+    };
+  };
+}
+
 export const InteractionState = {
   PENDING: 'PENDING',
   APPROVED: 'APPROVED',
@@ -163,7 +178,7 @@ export interface IGrant {
 export interface IAccessToken {
   value: string;
   managementId: string;
-  expiresInMs: number;
+  expiresInSeconds: number;
   expiresAt: Date;
   createdAt: Date;
   revokedAt?: Date;

@@ -10,7 +10,7 @@ describe('createAccessTokenResponse', () => {
       grantId: 'grant-1',
       accessTokenValue: 'token-1',
       accessTokenManagementId: 'mgmt-1',
-      accessTokenExpiresIn: 10000,
+      accessTokenExpiresIn: 600,
       openPaymentsAuthServerUrl: AUTH_SERVER_URL,
       access: [
         {

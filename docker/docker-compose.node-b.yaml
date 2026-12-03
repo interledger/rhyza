@@ -47,7 +47,9 @@ services:
     environment:
       PAL_GRPC_URL: pal-api-service-b:50051
       PAYMENTS_GRPC_URL: payments-api-service-b:50052
+      AUTH_GRPC_URL: auth-api-service-b:50054
       OPEN_PAYMENTS_RESOURCE_SERVICE_URL: http://open-payments-resource-service-b:3002
+      OPEN_PAYMENTS_AUTH_SERVICE_URL: http://localhost:4003
       STREAM_SERVER_SECRET: cmFmaWtpLXYyLWRldi1zdHJlYW0tc2VjcmV0LTAwMDE
       ILP_ADDRESS: private.rhyza.b
     ports:
@@ -56,6 +58,8 @@ services:
       pal-api-service-b:
         condition: service_started
       payments-api-service-b:
+        condition: service_started
+      auth-api-service-b:
         condition: service_started
     networks:
       # Reached across nodes by its Docker service name (open-payments-resource-service-b);
@@ -169,7 +173,10 @@ services:
     restart: always
     environment:
       KAFKA_URL: kafka-b:19092
+      MONGODB_URL: mongodb://root:mongoPass@mongodb-b:27017
     depends_on:
+      mongodb-b:
+        condition: service_healthy
       init-kafka-b:
         condition: service_completed_successfully
     networks:
@@ -456,6 +463,7 @@ services:
       ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 3 --topic ledger-snapshot-events
       ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 3 --topic ledger-state-events
       ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 3 --topic ledger-timer-events
+      ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 1 --topic payment-timer-events
       ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 3 --topic wallet-address-domain-events
       ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 3 --topic fxrate-domain-events
       ./kafka-topics.sh --bootstrap-server kafka-b:19092 --create --if-not-exists --partitions 3 --topic ilp-domain-events
