@@ -29,6 +29,9 @@ jobs:
       - name: Build
         run: |
           pnpm build
-      - name: Run domain lib unit tests
+      - name: Typecheck (src and tests)
         run: |
-          pnpm --filter "./packages/*-domain-lib" test
+          pnpm typecheck
+      - name: Unit tests
+        run: |
+          pnpm test:unit

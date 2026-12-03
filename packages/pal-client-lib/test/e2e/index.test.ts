@@ -15,7 +15,7 @@ import {
   PalClientWalletAddressKeyNotFoundError,
   PalClientWalletAddressNotFoundError,
   parseAddressToDomainAndPathName
-} from '../src';
+} from '../../src';
 import { IPalPeerDto } from 'pal-public-types-lib';
 
 let client: PalClient;

@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
 import { status } from '@grpc/grpc-js';
-import { PaymentsClient, isGrpcServiceError } from '../src';
+import { PaymentsClient, isGrpcServiceError } from '../../src';
 import { PalClient } from 'pal-client-lib';
 
 function assertGrpcServiceError(err: unknown, expectedCode: status): void {
