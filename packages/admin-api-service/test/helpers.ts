@@ -3,6 +3,7 @@ import { ILogger } from 'common-types-lib';
 import adminOpenApiJsonSchema from '../../../docs/json/admin-api.json';
 import { createErrorHandler } from '../src/errors.js';
 import { FastifyOpenApiValidator } from '../src/validator.js';
+import { allowEmptyJsonBody } from '../src/utils.js';
 
 export function createTestApp() {
   const app = Fastify();
@@ -24,6 +25,8 @@ export function createTestApp() {
       error: () => undefined
     } as unknown as ILogger)
   );
+
+  allowEmptyJsonBody(app);
 
   return app;
 }

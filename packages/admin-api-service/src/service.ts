@@ -25,6 +25,7 @@ import crypto from 'crypto';
 import { FastifyOpenApiValidator } from './validator.js';
 import adminOpenApiJsonSchema from '../../../docs/json/admin-api.json';
 import { createErrorHandler } from './errors.js';
+import { allowEmptyJsonBody } from './utils.js';
 
 const BC_NAME = 'ADMIN';
 const APP_NAME = `${BC_NAME}_API_SVC`;
@@ -108,6 +109,8 @@ export class AdminApiService {
     });
     this.server.setValidatorCompiler(({ schema }) => validator.compile(schema));
     this.server.setErrorHandler(createErrorHandler(this.logger));
+
+    allowEmptyJsonBody(this.server);
 
     this.server.register(assetRoutes, {
       palClient: this.palClient

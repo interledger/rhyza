@@ -81,3 +81,22 @@ test('POST /assets validates required fields', async () => {
   assert.equal(response.statusCode, 400);
   assert.match(response.json().error, /scale/);
 });
+
+test('POST /assets answers 400 for an empty JSON body', async () => {
+  const app = createTestApp();
+  app.register(assetRoutes, {
+    palClient: {
+      createAsset: async () => {
+        throw new Error('unexpected');
+      }
+    } as unknown as PalClient
+  });
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/assets',
+    headers: { 'content-type': 'application/json' }
+  });
+
+  assert.equal(response.statusCode, 400);
+});

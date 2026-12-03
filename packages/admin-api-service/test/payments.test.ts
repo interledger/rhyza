@@ -100,3 +100,23 @@ test('POST payment cancellation validates and forwards its body', async () => {
   assert.match(invalidResponse.json().error, /reason/);
   assert.equal(cancellations.length, 1);
 });
+
+test('POST payment approval accepts an empty JSON body', async () => {
+  const approvals: Array<{ intentId: string; id: string }> = [];
+  const app = paymentApp({
+    approvePayment: async (intentId: string, id: string) => {
+      approvals.push({ intentId, id });
+      return { id, state: 'APPROVED' };
+    }
+  } as unknown as PaymentsClient);
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/payment-intents/intent-1/payments/payment-1/approve',
+    headers: { 'content-type': 'application/json' }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { id: 'payment-1', state: 'APPROVED' });
+  assert.deepEqual(approvals, [{ intentId: 'intent-1', id: 'payment-1' }]);
+});
