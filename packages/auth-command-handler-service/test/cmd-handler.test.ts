@@ -13,7 +13,8 @@ import {
   IMessage,
   IMessageConsumer,
   IMessageProducer,
-  IMessageProducerAcks
+  IMessageProducerAcks,
+  IPage
 } from 'common-types-lib';
 import {
   CreateGrantCmd,
@@ -54,6 +55,7 @@ class MockConsumer implements IMessageConsumer {
     this._batchCb = cb;
   }
   setFilteringFn(): void {}
+  setOnRebalanceFn(): void {}
   setTopics(): void {}
   setBatchSize(): void {}
   async destroy(): Promise<void> {}
@@ -81,20 +83,50 @@ class InMemoryGrantRepo implements IGrantRepository {
       return grant ? [grant] : [];
     });
   }
-}
-
-class NullWalletAddressService implements IWalletAddressService {
-  async getWalletAddressKeys(): Promise<IJsonWebKey[]> {
-    return [];
+  async storeInteractions(grants: IGrant[]): Promise<void> {
+    await this.storeMany(grants);
+  }
+  // The update writes below are not read back by these tests.
+  async storeRotatedGrants(): Promise<void> {}
+  async storeContinuedGrants(): Promise<void> {}
+  async storeFinishedInteractiveGrants(): Promise<void> {}
+  async storeRevokedGrants(): Promise<void> {}
+  async storeRevokedTokens(): Promise<void> {}
+  async storeUpdatedSpentAmountGrants(): Promise<void> {}
+  async fetchGrantsPage(): Promise<IPage<IGrant>> {
+    return {
+      items: [...this._store.values()],
+      hasNextPage: false,
+      hasPreviousPage: false
+    };
   }
 }
 
-async function startedHandler() {
+// Resolves keys and public names for wallet-address clients registered with
+// addClient; unknown wallet addresses have no keys and no name.
+class StubWalletAddressService implements IWalletAddressService {
+  private _keys = new Map<string, IJsonWebKey[]>();
+  private _names = new Map<string, string>();
+  addClient(walletAddress: string, key: IJsonWebKey, publicName: string) {
+    this._keys.set(walletAddress, [key]);
+    this._names.set(walletAddress, publicName);
+  }
+  async getWalletAddressKeys(url: string): Promise<IJsonWebKey[]> {
+    return this._keys.get(url) ?? [];
+  }
+  async getWalletAddressPublicName(url: string): Promise<string | undefined> {
+    return this._names.get(url);
+  }
+}
+
+async function startedHandler(
+  walletAddressService: IWalletAddressService = new StubWalletAddressService()
+) {
   const producer = new MockProducer();
   const consumer = new MockConsumer();
   const aggregate = new GrantAggregate(
     new InMemoryGrantRepo(),
-    new NullWalletAddressService(),
+    walletAddressService,
     new PinoLogger()
   );
   const handler = new AuthCommandHandler(
@@ -173,18 +205,34 @@ describe('AuthCommandHandler — grant creation', () => {
 });
 
 describe('AuthCommandHandler — grant interaction', () => {
+  // Interactive grants need a wallet-address client with a public name;
+  // a bare JWK client is rejected (see #454).
+  const CLIENT_WALLET_ADDRESS = 'https://wallet.example/client';
+
+  async function startedInteractionHandler() {
+    const keys = generateTestKeys();
+    const walletAddressService = new StubWalletAddressService();
+    walletAddressService.addClient(
+      CLIENT_WALLET_ADDRESS,
+      keys.publicKey,
+      'Test Client'
+    );
+    const { producer, consumer } = await startedHandler(walletAddressService);
+    return { producer, consumer, keys };
+  }
+
   async function createInteractiveGrant(
     consumer: MockConsumer,
-    producer: MockProducer
-  ): Promise<{ id: string; interactionNonce: string }> {
-    const keys = generateTestKeys();
+    producer: MockProducer,
+    keys: ReturnType<typeof generateTestKeys>
+  ): Promise<string> {
     const id = randomUUID();
 
     await consumer.deliver([
       new CreateGrantCmd(
         {
           id,
-          client: JSON.stringify(keys.publicKey),
+          client: CLIENT_WALLET_ADDRESS,
           signatureData: await signedSignatureData(
             keys.privateKey,
             keys.publicKey.kid
@@ -200,47 +248,51 @@ describe('AuthCommandHandler — grant interaction', () => {
       (m) => m.msgName === GrantCreatedEvent.name
     ) as GrantCreatedEvent;
     assert.ok(createdEvent, 'expected a GrantCreatedEvent');
-
-    return {
-      id,
-      interactionNonce: createdEvent.payload.interactionNonce as string
-    };
+    assert.equal(createdEvent.payload.id, id);
+    return id;
   }
 
   test('StartInteractionCmd for a pending interactive grant yields GrantInteractionStartedEvent', async () => {
-    const { producer, consumer } = await startedHandler();
-    const { id, interactionNonce } = await createInteractiveGrant(
-      consumer,
-      producer
-    );
+    const { producer, consumer, keys } = await startedInteractionHandler();
+    const id = await createInteractiveGrant(consumer, producer, keys);
 
     const requestId = randomUUID();
-    await consumer.deliver([
-      new StartInteractionCmd(
-        { id, interactionNonce: interactionNonce },
-        requestId
-      )
-    ]);
+    await consumer.deliver([new StartInteractionCmd({ id }, requestId)]);
 
     const event = producer.sent.find(
       (m) => m.msgName === GrantInteractionStartedEvent.name
     ) as GrantInteractionStartedEvent;
     assert.ok(event, 'expected a GrantInteractionStartedEvent');
     assert.equal(event.payload.id, id);
+    assert.equal(event.payload.clientName, 'Test Client');
     assert.equal(event.requestId, requestId);
   });
 
-  test('StartInteractionCmd with an incorrect nonce yields GrantInteractionStartFailedEvent', async () => {
+  test('StartInteractionCmd for a non-interactive grant yields GrantInteractionStartFailedEvent', async () => {
     const { producer, consumer } = await startedHandler();
-    const { id } = await createInteractiveGrant(consumer, producer);
-
-    const requestId = randomUUID();
+    const keys = generateTestKeys();
+    const id = randomUUID();
     await consumer.deliver([
-      new StartInteractionCmd(
-        { id, interactionNonce: 'wrong-nonce' },
-        requestId
+      new CreateGrantCmd(
+        {
+          id,
+          client: JSON.stringify(keys.publicKey),
+          signatureData: await signedSignatureData(
+            keys.privateKey,
+            keys.publicKey.kid
+          ),
+          access: [{ type: 'INCOMING_PAYMENT', actions: ['READ'] }]
+        },
+        randomUUID()
       )
     ]);
+    assert.ok(
+      producer.sent.some((m) => m.msgName === GrantCreatedEvent.name),
+      'expected a GrantCreatedEvent'
+    );
+
+    const requestId = randomUUID();
+    await consumer.deliver([new StartInteractionCmd({ id }, requestId)]);
 
     const event = producer.sent.find(
       (m) => m.msgName === GrantInteractionStartFailedEvent.name
@@ -256,10 +308,7 @@ describe('AuthCommandHandler — grant interaction', () => {
 
     const requestId = randomUUID();
     await consumer.deliver([
-      new StartInteractionCmd(
-        { id: randomUUID(), interactionNonce: 'any-nonce' },
-        requestId
-      )
+      new StartInteractionCmd({ id: randomUUID() }, requestId)
     ]);
 
     const event = producer.sent.find(
