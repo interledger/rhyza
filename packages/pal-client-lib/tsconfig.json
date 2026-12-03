@@ -5,6 +5,5 @@
     "composite": false,
     "rootDir": "."
   },
-  // test/ is left out until its existing type errors are fixed.
-  "include": ["src/**/*"]
+  "include": ["src/**/*", "test/**/*"]
 }

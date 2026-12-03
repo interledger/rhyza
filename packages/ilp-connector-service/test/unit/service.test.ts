@@ -37,6 +37,7 @@ class MockConsumer implements IMessageConsumer {
   topics: string[] = [];
   private _batchCb?: (messages: IMessage[]) => Promise<void>;
   setCallbackFn(): void {}
+  setOnRebalanceFn(): void {}
   setBatchCallbackFn(cb: (messages: IMessage[]) => Promise<void>): void {
     this._batchCb = cb;
   }

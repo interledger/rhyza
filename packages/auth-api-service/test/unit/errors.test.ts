@@ -15,7 +15,7 @@ import {
 
 type DomainErrorClass = new (message?: string) => AppError;
 
-const domainErrorNames = Object.values(domainErrors)
+const domainErrorNames = Object.values<unknown>(domainErrors)
   .filter(
     (value): value is DomainErrorClass =>
       typeof value === 'function' && value.prototype instanceof AppError

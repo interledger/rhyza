@@ -75,6 +75,7 @@ class MockProducer implements IMessageProducer {
 class MockConsumer implements IMessageConsumer {
   private _batchCb?: (messages: IMessage[]) => Promise<void>;
   setCallbackFn(): void {}
+  setOnRebalanceFn(): void {}
   setBatchCallbackFn(cb: (messages: IMessage[]) => Promise<void>): void {
     this._batchCb = cb;
   }
@@ -106,8 +107,10 @@ const PEER: IPeer = {
 
 const TEST_QUOTE_SECRET = Buffer.alloc(32, 7).toString('base64url');
 
-function isIncomingMoney(reply: { accept?: unknown }): reply is IncomingMoney {
-  return typeof reply.accept === 'function';
+function isIncomingMoney(
+  reply: ReturnType<StreamServer['createReply']>
+): reply is IncomingMoney {
+  return 'accept' in reply && typeof reply.accept === 'function';
 }
 
 function createRemoteReceiver() {
@@ -628,10 +631,9 @@ describe('IlpCommandHandler — remote payment sending', () => {
     const { producer, consumer, repo } = await startedHandler();
     const { dispatch } = await startRemotePayment(consumer, producer);
     const stored = await repo.fetchPacketById(dispatch.payload.packetId);
-    assert.ok(stored);
-    assert.equal(stored!.kind, 'PAYMENT');
+    assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(
-      stored!.executionCondition,
+      stored.executionCondition,
       dispatch.payload.executionCondition
     );
   });

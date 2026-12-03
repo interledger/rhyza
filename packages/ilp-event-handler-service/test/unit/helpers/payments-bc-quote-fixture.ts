@@ -83,6 +83,7 @@ export class PaymentsBcQuoteFixture {
       packetId: payload.packetId,
       paymentIntentId: payload.paymentIntentId,
       errorName: 'QuoteCalculationFailed',
+      errorType: 'Internal',
       message: result.reason ?? 'unknown'
     });
   }

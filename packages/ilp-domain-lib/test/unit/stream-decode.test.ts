@@ -31,8 +31,10 @@ function toPrepare(
   };
 }
 
-function isIncomingMoney(reply: { accept?: unknown }): reply is IncomingMoney {
-  return typeof reply.accept === 'function';
+function isIncomingMoney(
+  reply: ReturnType<StreamServer['createReply']>
+): reply is IncomingMoney {
+  return 'accept' in reply && typeof reply.accept === 'function';
 }
 
 describe('STREAM encode vs StreamServer.createReply', () => {

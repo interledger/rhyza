@@ -43,8 +43,10 @@ function decryptPrepare(sharedSecret: Buffer, data: Buffer): Packet {
   );
 }
 
-function isIncomingMoney(reply: { accept?: unknown }): reply is IncomingMoney {
-  return typeof reply.accept === 'function';
+function isIncomingMoney(
+  reply: ReturnType<StreamServer['createReply']>
+): reply is IncomingMoney {
+  return 'accept' in reply && typeof reply.accept === 'function';
 }
 
 describe('STREAM outgoing encode', () => {

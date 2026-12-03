@@ -285,7 +285,9 @@ test('pal client - activating an unknown peer fails', async () => {
 test('pal client - created peer must have an new set of ledger accounts', async () => {
   // we have to wait for the ledger acount to be created in the read side of the ledger
   await new Promise((resolve) => setTimeout(resolve, 10000));
-  const accountIds: string[] = Object.values(peerOneDto.ledgerAccounts);
+  const ledgerAccounts = peerOneDto.ledgerAccounts;
+  assert.ok(ledgerAccounts);
+  const accountIds: string[] = Object.values(ledgerAccounts);
   const deadline = Date.now() + 20_000;
   let accounts = await client.getLedgerAccounts(accountIds);
   while (accounts.length < accountIds.length && Date.now() < deadline) {
@@ -297,50 +299,50 @@ test('pal client - created peer must have an new set of ledger accounts', async 
   assert.equal(accounts.length, 5);
 
   const peerLiqAcc = accounts.find(
-    (a) => a.id === peerOneDto.ledgerAccounts.peerLiquidityAccId
+    (a) => a.id === ledgerAccounts.peerLiquidityAccId
   );
   assert.ok(peerLiqAcc);
-  assert.equal(peerLiqAcc.id, peerOneDto.ledgerAccounts.peerLiquidityAccId);
+  assert.equal(peerLiqAcc.id, ledgerAccounts.peerLiquidityAccId);
   assert.equal(peerLiqAcc.assetCode, STORED_ASSET_CODE);
   assert.equal(peerLiqAcc.peerId, PEER_ONE_ID);
   assert.equal(peerLiqAcc.creditedAmount, '0');
   assert.equal(peerLiqAcc.debitedAmount, '0');
 
   const peerCleAcc = accounts.find(
-    (a) => a.id === peerOneDto.ledgerAccounts.peerClearingAccId
+    (a) => a.id === ledgerAccounts.peerClearingAccId
   );
   assert.ok(peerCleAcc);
-  assert.equal(peerCleAcc.id, peerOneDto.ledgerAccounts.peerClearingAccId);
+  assert.equal(peerCleAcc.id, ledgerAccounts.peerClearingAccId);
   assert.equal(peerCleAcc.assetCode, STORED_ASSET_CODE);
   assert.equal(peerCleAcc.peerId, PEER_ONE_ID);
   assert.equal(peerCleAcc.creditedAmount, '0');
   assert.equal(peerCleAcc.debitedAmount, '0');
 
   const aseLiqAcc = accounts.find(
-    (a) => a.id === peerOneDto.ledgerAccounts.aseLiquidityAccId
+    (a) => a.id === ledgerAccounts.aseLiquidityAccId
   );
   assert.ok(aseLiqAcc);
-  assert.equal(aseLiqAcc.id, peerOneDto.ledgerAccounts.aseLiquidityAccId);
+  assert.equal(aseLiqAcc.id, ledgerAccounts.aseLiquidityAccId);
   assert.equal(aseLiqAcc.assetCode, STORED_ASSET_CODE);
   assert.equal(aseLiqAcc.peerId, PEER_ONE_ID);
   assert.equal(aseLiqAcc.creditedAmount, '0');
   assert.equal(aseLiqAcc.debitedAmount, '0');
 
   const aseCleAcc = accounts.find(
-    (a) => a.id === peerOneDto.ledgerAccounts.aseClearingAccId
+    (a) => a.id === ledgerAccounts.aseClearingAccId
   );
   assert.ok(aseCleAcc);
-  assert.equal(aseCleAcc.id, peerOneDto.ledgerAccounts.aseClearingAccId);
+  assert.equal(aseCleAcc.id, ledgerAccounts.aseClearingAccId);
   assert.equal(aseCleAcc.assetCode, STORED_ASSET_CODE);
   assert.equal(aseCleAcc.peerId, PEER_ONE_ID);
   assert.equal(aseCleAcc.creditedAmount, '0');
   assert.equal(aseCleAcc.debitedAmount, '0');
 
   const suspenseAcc = accounts.find(
-    (a) => a.id === peerOneDto.ledgerAccounts.suspenseAccId
+    (a) => a.id === ledgerAccounts.suspenseAccId
   );
   assert.ok(suspenseAcc);
-  assert.equal(suspenseAcc.id, peerOneDto.ledgerAccounts.suspenseAccId);
+  assert.equal(suspenseAcc.id, ledgerAccounts.suspenseAccId);
   assert.equal(suspenseAcc.assetCode, STORED_ASSET_CODE);
   assert.equal(suspenseAcc.peerId, PEER_ONE_ID);
   assert.equal(suspenseAcc.creditedAmount, '0');

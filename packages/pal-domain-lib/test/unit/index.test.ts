@@ -275,7 +275,7 @@ test('PAL Peer Domain - update comms method address', async () => {
   });
 
   const peer = await peerAggregate.getPeer(PEER_ONE_ID);
-  assert.ok(peer);
+  assert.ok(peer?.communicationMethod);
   assert.equal(peer.communicationMethod.type, 'ILP');
   assert.equal(peer.communicationMethod.staticAddress, newAddress);
 });
@@ -289,7 +289,7 @@ test('PAL Peer Domain - update comms method address', async () => {
 test('PAL Forex Domain - get peer rate without exising rate should fetch it from ase', async () => {
   // use mock to ensure that the fx is fetched from ASE
   mock.reset();
-  mock.method(mockAseFxSvc, 'getPeerFxFromAse');
+  const getPeerFxFromAse = mock.method(mockAseFxSvc, 'getPeerFxFromAse');
 
   const fx = await fxAggregate.getPeerFxRate(
     PEER_ONE_ID,
@@ -298,13 +298,13 @@ test('PAL Forex Domain - get peer rate without exising rate should fetch it from
   );
 
   assert.equal(fx, mockAseFxSvc.defaultRate);
-  assert.equal(mockAseFxSvc.getPeerFxFromAse.mock.calls.length, 1);
+  assert.equal(getPeerFxFromAse.mock.calls.length, 1);
 });
 
 test('PAL Forex Domain - get peer rate a second time should use locally cached fx', async () => {
   // use mock to ensure that the fx is NOT fetched from ASE
   mock.reset();
-  mock.method(mockAseFxSvc, 'getPeerFxFromAse');
+  const getPeerFxFromAse = mock.method(mockAseFxSvc, 'getPeerFxFromAse');
 
   const fx = await fxAggregate.getPeerFxRate(
     PEER_ONE_ID,
@@ -313,13 +313,13 @@ test('PAL Forex Domain - get peer rate a second time should use locally cached f
   );
 
   assert.equal(fx, mockAseFxSvc.defaultRate);
-  assert.equal(mockAseFxSvc.getPeerFxFromAse.mock.calls.length, 0);
+  assert.equal(getPeerFxFromAse.mock.calls.length, 0);
 });
 
 test('PAL Forex Domain - get intra ase rate without exising rate should fetch it from ase', async () => {
   // use mock to ensure that the fx is fetched from ASE
   mock.reset();
-  mock.method(mockAseFxSvc, 'getIntraAseFxRate');
+  const getIntraAseFxRate = mock.method(mockAseFxSvc, 'getIntraAseFxRate');
 
   const fx = await fxAggregate.getIntraAseFxRate(
     FX_SOURCE_ASSET_CODE,
@@ -327,13 +327,13 @@ test('PAL Forex Domain - get intra ase rate without exising rate should fetch it
   );
 
   assert.equal(fx, mockAseFxSvc.defaultRate);
-  assert.equal(mockAseFxSvc.getIntraAseFxRate.mock.calls.length, 1);
+  assert.equal(getIntraAseFxRate.mock.calls.length, 1);
 });
 
 test('PAL Forex Domain - get intra ase rate a second time should use locally cached fx', async () => {
   // use mock to ensure that the fx is NOT fetched from ASE
   mock.reset();
-  mock.method(mockAseFxSvc, 'getIntraAseFxRate');
+  const getIntraAseFxRate = mock.method(mockAseFxSvc, 'getIntraAseFxRate');
 
   const fx = await fxAggregate.getIntraAseFxRate(
     FX_SOURCE_ASSET_CODE,
@@ -341,7 +341,7 @@ test('PAL Forex Domain - get intra ase rate a second time should use locally cac
   );
 
   assert.equal(fx, mockAseFxSvc.defaultRate);
-  assert.equal(mockAseFxSvc.getIntraAseFxRate.mock.calls.length, 0);
+  assert.equal(getIntraAseFxRate.mock.calls.length, 0);
 });
 
 test('PAL Forex Domain - set peer fx rates from ASE', async () => {

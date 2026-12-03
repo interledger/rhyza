@@ -23,10 +23,10 @@ export class MockPeerRepo implements IPalPeerRepository {
   ): Promise<IPalPeerDto | null> {
     const ret = Array.from(this._data.values()).find(
       (item) =>
-        item.communicationMethodDefinition.type === commType &&
+        item.communicationMethodDefinition?.type === commType &&
         item.communicationMethodDefinition.staticAddress === staticAddress
     );
 
-    return Promise.resolve(ret);
+    return Promise.resolve(ret ?? null);
   }
 }

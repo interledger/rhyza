@@ -4,9 +4,9 @@ import { IPalAssetRepository } from '../../../src';
 export class MockAssetRepo implements IPalAssetRepository {
   private _data: Map<string, IPalAssetDto> = new Map<string, IPalAssetDto>();
 
-  store(asset: IPalAssetDto): Promise<IPalAssetDto> {
+  store(asset: IPalAssetDto): Promise<void> {
     this._data.set(asset.code, asset);
-    return Promise.resolve(asset);
+    return Promise.resolve();
   }
 
   fetch(codes?: string[]): Promise<IPalAssetDto[]> {

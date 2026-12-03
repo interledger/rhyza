@@ -79,6 +79,7 @@ class InMemoryBus {
       },
       setCallbackFn: () => {},
       setFilteringFn: () => {},
+      setOnRebalanceFn: () => {},
       setBatchSize: () => {},
       connect: async () => {},
       disconnect: async () => {},

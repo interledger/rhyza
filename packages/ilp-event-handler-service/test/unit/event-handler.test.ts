@@ -48,6 +48,7 @@ class MockProducer implements IMessageProducer {
 class MockConsumer implements IMessageConsumer {
   private _batchCb?: (messages: IMessage[]) => Promise<void>;
   setCallbackFn(): void {}
+  setOnRebalanceFn(): void {}
   setBatchCallbackFn(cb: (messages: IMessage[]) => Promise<void>): void {
     this._batchCb = cb;
   }
@@ -162,6 +163,7 @@ describe('IlpEventHandler', () => {
         packetId: 'packet-in-1',
         paymentIntentId: 'intent-1',
         errorName: 'QuoteCalculationFailed',
+        errorType: 'Internal',
         message: 'no rate'
       })
     ]);
@@ -266,6 +268,7 @@ describe('IlpEventHandler', () => {
           packetId: 'packet-in-1',
           peerId: 'peer-1',
           errorName: 'InboundPaymentFailed',
+          errorType: 'Internal',
           message: 'Ledger transfer failed'
         },
         'req-fail-1'
@@ -297,6 +300,7 @@ describe('IlpEventHandler', () => {
         paymentIntentId: 'intent-1',
         inboundPaymentId: 'rp-1',
         errorName: 'PaymentIntentNotFoundError',
+        errorType: 'NotFound',
         message: 'not found'
       })
     ]);

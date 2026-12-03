@@ -63,6 +63,7 @@ class MockProducer implements IMessageProducer {
 class MockConsumer implements IMessageConsumer {
   private _batchCb?: (messages: IMessage[]) => Promise<void>;
   setCallbackFn(): void {}
+  setOnRebalanceFn(): void {}
   setBatchCallbackFn(cb: (messages: IMessage[]) => Promise<void>): void {
     this._batchCb = cb;
   }
@@ -144,13 +145,19 @@ function unfulfillableStreamPrepare(
 
 async function startedHandler(
   seedPeers: IPeer[] = [PEER],
-  fake = createFakeResolveStreamCredentials(),
-  paymentIntentId: string | null = PAYMENT_INTENT_ID
+  fake = createFakeResolveStreamCredentials()
 ) {
-  const credentials =
-    paymentIntentId !== null
-      ? fake.issueCredentials(paymentIntentId)
-      : undefined;
+  const credentials = fake.issueCredentials(PAYMENT_INTENT_ID);
+  return {
+    ...(await startedHandlerWithoutCredentials(seedPeers, fake)),
+    credentials
+  };
+}
+
+async function startedHandlerWithoutCredentials(
+  seedPeers: IPeer[],
+  fake: ReturnType<typeof createFakeResolveStreamCredentials>
+) {
   const producer = new MockProducer();
   const consumer = new MockConsumer();
   const repo = new InMemoryPeerRepository(seedPeers);
@@ -169,7 +176,7 @@ async function startedHandler(
     new ConsoleLogger()
   );
   await handler.start();
-  return { producer, consumer, repo, credentials, fake };
+  return { producer, consumer, repo, fake };
 }
 
 const inboundProbe = (
@@ -357,10 +364,9 @@ describe('IlpCommandHandler — remote quote receiving', () => {
   });
 
   test('an unresolved destination yields F06', async () => {
-    const { producer, consumer } = await startedHandler(
+    const { producer, consumer } = await startedHandlerWithoutCredentials(
       [PEER],
-      createFakeResolveStreamCredentials(),
-      null
+      createFakeResolveStreamCredentials()
     );
     await consumer.deliver([inboundProbe('test.rhyza.unknown-token')]);
 
@@ -498,10 +504,9 @@ describe('IlpCommandHandler — remote quote receiving', () => {
     assert.equal(received.payload.expiresAt, prepare.payload.expiresAt);
 
     const stored = await repo.fetchPacketById('packet-pay-1');
-    assert.ok(stored);
-    assert.equal(stored!.kind, 'PAYMENT');
-    assert.equal(stored!.paymentIntentId, PAYMENT_INTENT_ID);
-    assert.equal(stored!.paymentId, received.payload.paymentId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.paymentIntentId, PAYMENT_INTENT_ID);
+    assert.equal(stored.paymentId, received.payload.paymentId);
     assert.ok(stored!.inboundPrepare);
     assert.equal(stored!.inboundPrepare!.amount, '100');
     assert.equal(stored!.inboundPrepare!.data, data);
@@ -997,7 +1002,7 @@ describe('IlpCommandHandler — reused packet id', () => {
     assert.equal(received.length, 1);
     assert.equal(sentOf(producer, DispatchRejectPacketCmd.name).length, 0);
     const stored = await repo.fetchPacketById('packet-repeat');
-    assert.ok(stored);
+    assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(stored!.paymentId, received[0].payload.paymentId);
   });
 
@@ -1058,7 +1063,7 @@ describe('IlpCommandHandler — reused packet id', () => {
     assert.equal(reject.payload.packetId, 'packet-shared');
     assert.equal(reject.payload.rejectCode, 'F00');
     const stored = await repo.fetchPacketById('packet-shared');
-    assert.ok(stored);
+    assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(stored!.peerId, 'peer-1');
     assert.equal(stored!.paymentId, received[0].payload.paymentId);
   });
