@@ -78,10 +78,13 @@ function isFinalRejectCode(rejectCode: string | undefined): boolean {
   return rejectCode?.startsWith('F') === true;
 }
 
-function packetHasExpired(expiresAt: Date | string): boolean {
+function packetHasExpired(
+  expiresAt: Date | string,
+  at: number = Date.now()
+): boolean {
   const deadline =
     expiresAt instanceof Date ? expiresAt.getTime() : Date.parse(expiresAt);
-  return !Number.isFinite(deadline) || deadline <= Date.now();
+  return !Number.isFinite(deadline) || deadline <= at;
 }
 
 function parseSharedSecret(
@@ -806,6 +809,9 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
+    if (stored.state === 'EXPIRED') {
+      return [];
+    }
 
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.
@@ -813,7 +819,10 @@ export class IlpPeerAggregate {
       stored.kind === 'PAYMENT' ? stored.sharedSecret : undefined;
 
     if (stored.kind === 'PAYMENT') {
-      if (packetHasExpired(stored.expiresAt)) {
+      // RFC 27: a fulfill only counts if it arrived before expiresAt. The
+      // connector stamps fulfilledAt on arrival, so a fulfill that arrived in
+      // time counts however late this command is processed.
+      if (packetHasExpired(stored.expiresAt, Date.parse(payload.fulfilledAt))) {
         const expired = PacketCorrelation.fromObject(stored)
           .expire()
           .toObject();
@@ -911,6 +920,9 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
+    if (stored.state === 'EXPIRED') {
+      return [];
+    }
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.
     const quoteSecret =
@@ -989,9 +1001,13 @@ export class IlpPeerAggregate {
 
   private async handleExpirePacket(cmd: ExpirePacketCmd): Promise<IMessage[]> {
     const payload = cmd.payload;
-    const stored = await this.peerRepo.fetchPacketById(payload.packetId);
-    if (!stored) {
-      throw new PacketNotFound(`Packet ${payload.packetId} not found`);
+    const stored = payload.packetId
+      ? await this.peerRepo.fetchPacketById(payload.packetId)
+      : payload.paymentId
+        ? await this.peerRepo.fetchPendingPaymentPacket(payload.paymentId)
+        : undefined;
+    if (!stored || stored.state !== 'PENDING') {
+      return [];
     }
     const transitioned = PacketCorrelation.fromObject(stored)
       .expire()
