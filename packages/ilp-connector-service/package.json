@@ -17,6 +17,7 @@
     "common-types-lib": "workspace:*",
     "ilp-domain-lib": "workspace:*",
     "ilp-packet": "3.1.4-alpha.2",
+    "ilp-public-types-lib": "workspace:*",
     "implementations-lib": "workspace:*",
     "ioredis": "~5.10.1"
   },

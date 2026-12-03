@@ -148,11 +148,11 @@ export interface GrantCreatedPayload {
   id: string;
   continueId?: string;
   continueToken?: string;
-  continueWaitMs?: number;
+  continueWaitSeconds?: number;
   interactionNonce?: string;
   accessTokenValue?: string;
   accessTokenManagementId?: string;
-  accessTokenExpiresIn?: number;
+  accessTokenExpiresInSeconds?: number;
   access?: IAccessItem[];
   subjectIds?: ISubjectId[];
 }
@@ -184,11 +184,11 @@ export interface GrantContinuedPayload {
   state: GrantState;
   accessTokenValue?: string;
   accessTokenManagementId?: string;
-  accessTokenExpiresIn?: number;
+  accessTokenExpiresInSeconds?: number;
   access?: IAccessItem[];
   continueId?: string;
   continueToken?: string;
-  continueWaitMs?: number;
+  continueWaitSeconds?: number;
 }
 
 export class GrantContinuedEvent extends AuthDomainEvent {
@@ -273,7 +273,7 @@ export interface TokenRotatedPayload {
   id: string;
   newAccessTokenValue: string;
   newAccessTokenManagementId: string;
-  newAccessTokenExpiresIn: number;
+  newAccessTokenExpiresInSeconds: number;
   access?: IAccessItem[];
 }
 

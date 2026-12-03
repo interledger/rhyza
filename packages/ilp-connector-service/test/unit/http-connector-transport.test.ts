@@ -770,6 +770,32 @@ describe('HttpConnectorTransport — OER ILP-over-HTTP bodies', () => {
     }
   });
 
+  test('a prepare with an invalid destination address is a bad request', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const body = serializeIlpPrepare({
+        amount: '100',
+        executionCondition: Buffer.alloc(32),
+        expiresAt: new Date(Date.now() + 30_000),
+        destination: '.*.token',
+        data: Buffer.alloc(0)
+      });
+
+      const res = await fetch(`http://127.0.0.1:${transport.boundPort}/ilp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/octet-stream',
+          authorization: 'Bearer shared-token',
+          'request-id': randomUUID()
+        },
+        body: new Uint8Array(body)
+      });
+      assert.equal(res.status, 400);
+    } finally {
+      await transport.stop();
+    }
+  });
+
   test('a JSON callback body is a bad request', async () => {
     const { transport } = await startSelfLoopTransport();
     try {

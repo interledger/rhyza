@@ -25,6 +25,7 @@
     "common-types-lib": "workspace:*",
     "fastify": "~5.3.3",
     "ilp-client-lib": "workspace:*",
+    "ilp-public-types-lib": "workspace:*",
     "pal-client-lib": "workspace:*",
     "payments-client-lib": "workspace:*",
     "implementations-lib": "workspace:*"

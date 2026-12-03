@@ -67,7 +67,11 @@ import {
   ISpentAmounts,
   ISerializedSpentAmounts
 } from './interfaces';
-import { GRANT_POLL_MS, GrantEntity } from './entity';
+import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
+  DEFAULT_GRANT_CONTINUE_WAIT_SECONDS,
+  GrantEntity
+} from './entity';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
 
 export interface IGrantService {
@@ -101,7 +105,10 @@ export class GrantAggregate {
   constructor(
     private _repo: IGrantRepository,
     private _walletAddressService: IWalletAddressService,
-    private _logger: ILogger
+    private _logger: ILogger,
+    private _accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
+    // Seconds a client must wait between grant continuations (GNAP `continue.wait`).
+    private _continueWaitSeconds = DEFAULT_GRANT_CONTINUE_WAIT_SECONDS
   ) {}
 
   async handleBatch(cmds: IMessage[]): Promise<{ events: IMessage[] }> {
@@ -407,16 +414,21 @@ export class GrantAggregate {
         }
       );
 
-      const { entity, accessToken } = GrantEntity.create({
-        ...cmd.payload,
-        clientName: this.requestIdToClientNameMap.get(cmd.requestId),
-        startMethods: cmd.payload.interact?.start as IStartMethod[] | undefined,
-        finishMethod: cmd.payload.interact?.finish?.method as IFinishMethod,
-        finishNonce: cmd.payload.interact?.finish?.nonce,
-        finishUri: cmd.payload.interact?.finish?.uri,
-        subjectIds: cmd.payload.subjectIds as ISubjectId[],
-        accesses: accessItems
-      });
+      const { entity, accessToken } = GrantEntity.create(
+        {
+          ...cmd.payload,
+          clientName: this.requestIdToClientNameMap.get(cmd.requestId),
+          startMethods: cmd.payload.interact?.start as
+            | IStartMethod[]
+            | undefined,
+          finishMethod: cmd.payload.interact?.finish?.method as IFinishMethod,
+          finishNonce: cmd.payload.interact?.finish?.nonce,
+          finishUri: cmd.payload.interact?.finish?.uri,
+          subjectIds: cmd.payload.subjectIds as ISubjectId[],
+          accesses: accessItems
+        },
+        this._accessTokenExpirySeconds
+      );
 
       this.grantMap.set(id, entity);
       this.newGrantIds.push(id);
@@ -428,11 +440,13 @@ export class GrantAggregate {
           id,
           continueId: entity.continueId,
           continueToken: entity.continueToken,
-          continueWaitMs: entity.continueToken ? GRANT_POLL_MS : undefined,
+          continueWaitSeconds: entity.continueToken
+            ? this._continueWaitSeconds
+            : undefined,
           interactionNonce: entity.interactionNonce,
           accessTokenValue: accessToken?.value,
           accessTokenManagementId: accessToken?.managementId,
-          accessTokenExpiresIn: accessToken?.expiresInMs,
+          accessTokenExpiresInSeconds: accessToken?.expiresInSeconds,
           access: entity.accesses,
           subjectIds: entity.subjectIds
         },
@@ -483,7 +497,9 @@ export class GrantAggregate {
       const accessToken = grant.continue(
         continueToken,
         continueId,
-        interactRef
+        interactRef,
+        this._accessTokenExpirySeconds,
+        this._continueWaitSeconds
       );
 
       this.grantMap.set(id, grant);
@@ -497,11 +513,13 @@ export class GrantAggregate {
           state: grant.state,
           accessTokenValue: accessToken?.value,
           accessTokenManagementId: accessToken?.managementId,
-          accessTokenExpiresIn: accessToken?.expiresInMs,
+          accessTokenExpiresInSeconds: accessToken?.expiresInSeconds,
           access: grant.accesses,
           continueId: grant.continueId,
           continueToken: grant.continueToken,
-          continueWaitMs: grant.continueToken ? GRANT_POLL_MS : undefined
+          continueWaitSeconds: grant.continueToken
+            ? this._continueWaitSeconds
+            : undefined
         },
         cmd.requestId
       );
@@ -721,7 +739,11 @@ export class GrantAggregate {
         throw new UnauthorizedRequestError();
       }
 
-      const accessToken = grant.rotateAccessToken(value, managementId);
+      const accessToken = grant.rotateAccessToken(
+        value,
+        managementId,
+        this._accessTokenExpirySeconds
+      );
       const revokedToken = grant.accessTokens.find(
         (t) => t.value === value
       ) as IAccessToken;
@@ -738,7 +760,7 @@ export class GrantAggregate {
           id,
           newAccessTokenValue: accessToken.value,
           newAccessTokenManagementId: accessToken.managementId,
-          newAccessTokenExpiresIn: accessToken.expiresInMs,
+          newAccessTokenExpiresInSeconds: accessToken.expiresInSeconds,
           access: grant.accesses
         },
         cmd.requestId

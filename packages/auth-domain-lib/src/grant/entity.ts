@@ -35,9 +35,9 @@ import {
 import { DateTime, Interval } from 'luxon';
 import { getInterval } from './utils';
 
-export const GRANT_POLL_MS = 5_000; // 5 seconds
+export const DEFAULT_GRANT_CONTINUE_WAIT_SECONDS = 5;
 const INTERACTION_EXPIRY_MS = 600_000; // 10 minutes
-const ACCESS_TOKEN_EXPIRY_MS = 10_000; // 10 seconds
+export const DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS = 600; // 10 minutes
 
 interface IGrantInput {
   id: string;
@@ -183,7 +183,8 @@ export class GrantEntity implements IGrant {
       | 'lastContinuedAt'
       | 'accessTokens'
       | 'createdAt'
-    >
+    >,
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS
   ): {
     entity: GrantEntity;
     accessToken?: IAccessToken;
@@ -233,7 +234,7 @@ export class GrantEntity implements IGrant {
       entity.stateTransition(GrantState.ISSUED);
       entity.issueContinueCredentials();
 
-      const accessToken = entity.createAccessToken();
+      const accessToken = entity.createAccessToken(accessTokenExpirySeconds);
       return { entity, accessToken };
     }
   }
@@ -390,18 +391,25 @@ export class GrantEntity implements IGrant {
     }
   }
 
+  // Whether the client must still wait before continuing (GNAP `continue.wait`).
+  private isStillWaiting(waitSeconds: number): boolean {
+    return (
+      !!this._lastContinuedAt &&
+      Date.now() < this._lastContinuedAt.getTime() + waitSeconds * 1000
+    );
+  }
+
   // Continues the grant, if an interaction was required.
   continue(
     continueToken: string,
     continueId: string,
-    interactRef?: string
+    interactRef?: string,
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
+    waitSeconds = DEFAULT_GRANT_CONTINUE_WAIT_SECONDS
   ): IAccessToken | undefined {
     this.assertContinueCredentials(continueToken, continueId);
 
-    if (
-      this._lastContinuedAt &&
-      Date.now() < this._lastContinuedAt.getTime() + GRANT_POLL_MS
-    ) {
+    if (this.isStillWaiting(waitSeconds)) {
       throw new ContinuationTooFastError('Cannot continue grant too soon');
     }
 
@@ -423,7 +431,7 @@ export class GrantEntity implements IGrant {
       if (this._state === GrantState.APPROVED) {
         this.stateTransition(GrantState.ISSUED);
         this.issueContinueCredentials();
-        return this.createAccessToken();
+        return this.createAccessToken(accessTokenExpirySeconds);
       }
 
       throw new InvalidGrantError(
@@ -446,7 +454,7 @@ export class GrantEntity implements IGrant {
 
       this.stateTransition(GrantState.ISSUED);
       this.issueContinueCredentials();
-      return this.createAccessToken();
+      return this.createAccessToken(accessTokenExpirySeconds);
     }
   }
 
@@ -488,14 +496,14 @@ export class GrantEntity implements IGrant {
   }
 
   // Issues a new access token for this grant.
-  private createAccessToken(): IAccessToken {
+  private createAccessToken(expiresInSeconds: number): IAccessToken {
     const createdAt = new Date();
     const newAccessToken: IAccessToken = {
       value: generateAccessToken(),
       managementId: uuid(),
-      expiresInMs: ACCESS_TOKEN_EXPIRY_MS,
+      expiresInSeconds,
       createdAt,
-      expiresAt: new Date(createdAt.getTime() + ACCESS_TOKEN_EXPIRY_MS)
+      expiresAt: new Date(createdAt.getTime() + expiresInSeconds * 1000)
     };
     this._accessTokens.set(newAccessToken.value, newAccessToken);
     return newAccessToken;
@@ -557,7 +565,11 @@ export class GrantEntity implements IGrant {
     return accessToken as IAccessToken;
   }
 
-  rotateAccessToken(value: string, managementId: string): IAccessToken {
+  rotateAccessToken(
+    value: string,
+    managementId: string,
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS
+  ): IAccessToken {
     const accessToken = this._accessTokens.get(value);
     if (!accessToken || accessToken.managementId !== managementId) {
       throw new UnknownAccessTokenError();
@@ -572,7 +584,7 @@ export class GrantEntity implements IGrant {
     }
 
     this.revokeAccessToken(value, managementId);
-    return this.createAccessToken();
+    return this.createAccessToken(accessTokenExpirySeconds);
   }
 
   private getOutgoingPaymentAccess(): OutgoingPaymentAccessItem | undefined {
