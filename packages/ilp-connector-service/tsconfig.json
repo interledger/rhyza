@@ -4,6 +4,6 @@
     "rootDir": ".",
     "outDir": "./dist"
   },
-  "include": ["src/**/*", "test/loopback-transport.ts"],
+  "include": ["src/**/*", "test/unit/loopback-transport.ts"],
   "references": []
 }

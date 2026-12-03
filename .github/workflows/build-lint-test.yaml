@@ -29,6 +29,9 @@ jobs:
       - name: Build
         run: |
           pnpm build
+      - name: Check test file layout
+        run: |
+          pnpm check:test-layout
       - name: Typecheck (src and tests)
         run: |
           pnpm typecheck

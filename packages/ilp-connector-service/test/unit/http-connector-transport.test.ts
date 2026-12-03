@@ -1,0 +1,796 @@
+'use strict';
+
+import assert from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import * as http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { describe, test } from 'node:test';
+import { ConsoleLogger, IMessage } from 'common-types-lib';
+import {
+  deserializeIlpPrepare,
+  deserializeIlpReply,
+  isFulfill,
+  serializeIlpFulfill,
+  serializeIlpPrepare,
+  serializeIlpReject
+} from 'ilp-packet';
+import {
+  DispatchPreparePacketCmd,
+  ILPPeerCreatedEvent,
+  ProcessRejectPacketCmd
+} from 'ilp-domain-lib';
+import { InMemoryTransportCorrelationStore } from '../../src/correlation/in-memory-store';
+import { IlpConnector } from '../../src/connector';
+import { HttpConnectorTransport } from '../../src/http-connector-transport';
+import { OutboundExpiryWorker } from '../../src/outbound-expiry-worker';
+import { PeerDirectory } from '../../src/peer-directory';
+import {
+  IConnectorTransport,
+  WireFulfill,
+  WirePrepare,
+  WireReject,
+  WireResponse
+} from '../../src/transport';
+
+const waitFor = async (
+  predicate: () => boolean,
+  timeoutMs = 2_000
+): Promise<void> => {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error('timed out waiting for condition');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+const prepare = (overrides: Partial<WirePrepare> = {}): WirePrepare => ({
+  peerId: 'self',
+  packetId: randomUUID(),
+  destinationIlpAddress: 'g.us.alice',
+  amount: '100',
+  expiresAt: new Date(Date.now() + 30_000).toISOString(),
+  executionCondition: Buffer.alloc(32).toString('base64'),
+  ...overrides
+});
+
+const fulfillPacket = (
+  p: WirePrepare,
+  overrides: Partial<Omit<WireFulfill, 'kind' | 'packetId'>> = {}
+): WireFulfill => ({
+  kind: 'FULFILL',
+  packetId: p.packetId,
+  fulfillment: Buffer.alloc(32).toString('base64'),
+  ...overrides
+});
+
+const rejectPacket = (
+  p: WirePrepare,
+  overrides: Partial<Omit<WireReject, 'kind' | 'packetId'>> = {}
+): WireReject => ({
+  kind: 'REJECT',
+  packetId: p.packetId,
+  rejectCode: 'F99',
+  rejectMessage: 'quote response',
+  ...overrides
+});
+
+async function startSelfLoopTransport(options?: {
+  isActive?: boolean;
+  outgoingToken?: string;
+  incomingToken?: string;
+}): Promise<{
+  transport: HttpConnectorTransport;
+  directory: PeerDirectory;
+}> {
+  const directory = new PeerDirectory();
+  const transport = new HttpConnectorTransport({
+    directory,
+    port: 0,
+    logger: new ConsoleLogger()
+  });
+  await transport.start();
+
+  const port = transport.boundPort;
+  assert.ok(port, 'expected the transport to bind a port');
+
+  directory.upsertFromEvent(
+    new ILPPeerCreatedEvent({
+      peerId: 'self',
+      http: {
+        outgoing: {
+          endpoint: `http://127.0.0.1:${port}/ilp`,
+          callbackEndpoint: `http://127.0.0.1:${port}/ilp/callback`,
+          authToken: options?.outgoingToken ?? 'shared-token'
+        },
+        incoming: { authToken: options?.incomingToken ?? 'shared-token' }
+      },
+      isActive: options?.isActive ?? true
+    })
+  );
+
+  return { transport, directory };
+}
+
+async function startCapturePeer(): Promise<{
+  endpoint: string;
+  callbackEndpoint: string;
+  captured: Promise<{
+    url: string | undefined;
+    contentType: string | undefined;
+    body: Buffer;
+  }>;
+  close: () => Promise<void>;
+}> {
+  let resolveCapture: (value: {
+    url: string | undefined;
+    contentType: string | undefined;
+    body: Buffer;
+  }) => void;
+  const captured = new Promise<{
+    url: string | undefined;
+    contentType: string | undefined;
+    body: Buffer;
+  }>((resolve) => {
+    resolveCapture = resolve;
+  });
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      res.writeHead(req.url === '/ilp' ? 202 : 200).end();
+      resolveCapture({
+        url: req.url,
+        contentType: req.headers['content-type'],
+        body: Buffer.concat(chunks)
+      });
+    });
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, resolve);
+  });
+  const port = (server.address() as AddressInfo).port;
+
+  return {
+    endpoint: `http://127.0.0.1:${port}/ilp`,
+    callbackEndpoint: `http://127.0.0.1:${port}/ilp/callback`,
+    captured,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      })
+  };
+}
+
+function directoryWithOutgoing(
+  peerId: string,
+  endpoint: string,
+  callbackEndpoint: string
+): PeerDirectory {
+  const directory = new PeerDirectory();
+  directory.upsertFromEvent(
+    new ILPPeerCreatedEvent({
+      peerId,
+      http: {
+        outgoing: {
+          endpoint,
+          callbackEndpoint,
+          authToken: 'token'
+        },
+        incoming: { authToken: 'token' }
+      },
+      isActive: true
+    })
+  );
+  return directory;
+}
+
+describe('HttpConnectorTransport — no outgoing config', () => {
+  test('rejects locally with T00 without making any network call', async () => {
+    const directory = new PeerDirectory();
+    const transport = new HttpConnectorTransport({
+      directory,
+      port: 0
+    });
+    const responses: WireResponse[] = [];
+    transport.onResponse((r) => {
+      responses.push(r);
+    });
+
+    await transport.sendPrepare(prepare({ peerId: 'peer-unknown' }));
+    await waitFor(() => responses.length > 0);
+
+    assert.equal(responses[0].kind, 'REJECT');
+    assert.equal((responses[0] as WireReject).rejectCode, 'T00');
+  });
+});
+
+describe('HttpConnectorTransport — self-loop over real HTTP (async/callback)', () => {
+  test('fulfills a round trip when the inbound handler calls sendFulfill', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+      transport.onInboundPrepare(async (p) => {
+        await transport.sendFulfill(fulfillPacket(p), p.peerId, p.expiresAt);
+      });
+
+      const sent = prepare();
+      await transport.sendPrepare(sent);
+      await waitFor(() => responses.length > 0);
+
+      assert.equal(responses[0].kind, 'FULFILL');
+      assert.equal(responses[0].packetId, sent.packetId);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('rejects a round trip when the inbound handler calls sendReject', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+      transport.onInboundPrepare(async (p) => {
+        await transport.sendReject(
+          rejectPacket(p, {
+            data: Buffer.from('opaque-reject-data').toString('base64')
+          }),
+          p.peerId,
+          p.expiresAt
+        );
+      });
+
+      await transport.sendPrepare(prepare());
+      await waitFor(() => responses.length > 0);
+
+      assert.equal(responses[0].kind, 'REJECT');
+      assert.equal((responses[0] as WireReject).rejectCode, 'F99');
+      assert.ok((responses[0] as WireReject).data);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('the initial POST returns 202 immediately - sendPrepare does not block on the callback', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      let respondedAt = 0;
+      transport.onInboundPrepare(async (p) => {
+        await new Promise((r) => setTimeout(r, 200));
+        respondedAt = Date.now();
+        await transport.sendFulfill(fulfillPacket(p), p.peerId, p.expiresAt);
+      });
+
+      const before = Date.now();
+      await transport.sendPrepare(prepare());
+      const sendPrepareDuration = Date.now() - before;
+
+      assert.ok(
+        sendPrepareDuration < 200,
+        `expected sendPrepare to resolve on the 202, not wait for the callback (took ${sendPrepareDuration}ms)`
+      );
+      await waitFor(() => respondedAt > 0);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('a mismatched bearer token (401) yields a final F00 reject on the sender side', async () => {
+    const { transport } = await startSelfLoopTransport({
+      outgoingToken: 'sender-token',
+      incomingToken: 'expected-token'
+    });
+    try {
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+
+      await transport.sendPrepare(prepare());
+      await waitFor(() => responses.length > 0);
+
+      // 4xx per RFC 0035 -> a final error, not a retryable/temporary one.
+      assert.equal(responses[0].kind, 'REJECT');
+      assert.equal((responses[0] as WireReject).rejectCode, 'F00');
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('an inactive peer rejects a new prepare with a final F00 (403 on the wire)', async () => {
+    const { transport } = await startSelfLoopTransport({ isActive: false });
+    try {
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+
+      await transport.sendPrepare(prepare());
+      await waitFor(() => responses.length > 0);
+
+      assert.equal(responses[0].kind, 'REJECT');
+      assert.equal((responses[0] as WireReject).rejectCode, 'F00');
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('a late callback still succeeds after the peer is deactivated in between', async () => {
+    const { transport, directory } = await startSelfLoopTransport();
+    try {
+      let deliverFulfill: (() => Promise<void>) | undefined;
+      transport.onInboundPrepare(async (p) => {
+        deliverFulfill = () =>
+          transport.sendFulfill(fulfillPacket(p), p.peerId, p.expiresAt);
+      });
+
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+
+      await transport.sendPrepare(prepare());
+      await waitFor(() => deliverFulfill !== undefined);
+
+      directory.upsertFromEvent(
+        new ILPPeerCreatedEvent({
+          peerId: 'self',
+          http: {
+            outgoing: {
+              endpoint: `http://127.0.0.1:${transport.boundPort}/ilp`,
+              callbackEndpoint: `http://127.0.0.1:${transport.boundPort}/ilp/callback`,
+              authToken: 'shared-token'
+            },
+            incoming: { authToken: 'shared-token' }
+          },
+          isActive: false
+        })
+      );
+
+      await deliverFulfill!();
+      await waitFor(() => responses.length > 0);
+      assert.equal(responses[0].kind, 'FULFILL');
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('any replica can deliver an inbound reply using the peer callback endpoint', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      let capturedPrepare: WirePrepare | undefined;
+      transport.onInboundPrepare(async (p) => {
+        capturedPrepare = p;
+      });
+
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+
+      const sent = prepare();
+      await transport.sendPrepare(sent);
+      await waitFor(() => capturedPrepare !== undefined);
+
+      await transport.sendFulfill(
+        fulfillPacket(capturedPrepare!),
+        capturedPrepare!.peerId,
+        capturedPrepare!.expiresAt
+      );
+      await waitFor(() => responses.length > 0);
+
+      assert.equal(responses[0].kind, 'FULFILL');
+      assert.equal(responses[0].packetId, sent.packetId);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('an outbound prepare that never gets a callback times out with R00 at its own expiry', async () => {
+    const store = new InMemoryTransportCorrelationStore();
+    // Outbound-only stub: simulates 202 without looping back as inbound.
+    class OutboundOnlyTransport implements IConnectorTransport {
+      private _onOutboundAccepted?: (prepare: WirePrepare) => void;
+      async sendPrepare(prepare: WirePrepare): Promise<void> {
+        await this._onOutboundAccepted?.(prepare);
+      }
+      async sendFulfill(): Promise<void> {}
+      async sendReject(): Promise<void> {}
+      onResponse(): void {}
+      onInboundPrepare(): void {}
+      onOutboundPrepareAccepted(handler: (prepare: WirePrepare) => void): void {
+        this._onOutboundAccepted = handler;
+      }
+    }
+    const transport = new OutboundOnlyTransport();
+
+    const sent: IMessage[] = [];
+    const connector = new IlpConnector(
+      {
+        async send(message) {
+          sent.push(...(Array.isArray(message) ? message : [message]));
+          return [];
+        },
+        async sendWithoutAcks(message) {
+          await this.send(message);
+        },
+        async connect() {},
+        async disconnect() {},
+        async destroy() {}
+      },
+      transport,
+      store
+    );
+    connector.init();
+
+    const worker = new OutboundExpiryWorker(connector, 10);
+    worker.start();
+
+    try {
+      await connector.handleConnectorCommands([
+        new DispatchPreparePacketCmd({
+          peerId: 'peer-1',
+          packetId: 'packet-expiring',
+          paymentIntentId: 'intent-expiring',
+          destinationIlpAddress: 'g.us.alice',
+          amount: '100',
+          expiresAt: new Date(Date.now() + 50).toISOString(),
+          executionCondition: Buffer.alloc(32).toString('base64')
+        })
+      ]);
+
+      await waitFor(
+        () => sent.some((m) => m.msgName === ProcessRejectPacketCmd.name),
+        3_000
+      );
+
+      const cmd = sent.find(
+        (m) => m.msgName === ProcessRejectPacketCmd.name
+      ) as ProcessRejectPacketCmd;
+      assert.equal(cmd.payload.rejectCode, 'R00');
+      assert.equal(cmd.payload.packetId, 'packet-expiring');
+      assert.equal(cmd.payload.paymentIntentId, 'intent-expiring');
+    } finally {
+      worker.stop();
+    }
+  });
+});
+
+describe('HttpConnectorTransport — OER ILP-over-HTTP bodies', () => {
+  test('outbound prepare POST body is an OER ILP Prepare', async () => {
+    const peer = await startCapturePeer();
+    const directory = directoryWithOutgoing(
+      'peer-1',
+      peer.endpoint,
+      peer.callbackEndpoint
+    );
+    const transport = new HttpConnectorTransport({
+      directory,
+      port: 0,
+      publicBaseUrl: 'http://127.0.0.1:1'
+    });
+
+    try {
+      const streamData = Buffer.from('stream-payload');
+      const sent = prepare({
+        peerId: 'peer-1',
+        data: streamData.toString('base64')
+      });
+      await transport.sendPrepare(sent);
+
+      const captured = await peer.captured;
+      assert.equal(captured.contentType, 'application/octet-stream');
+      const decoded = deserializeIlpPrepare(captured.body);
+      assert.equal(decoded.destination, sent.destinationIlpAddress);
+      assert.equal(decoded.amount, sent.amount);
+      assert.equal(decoded.expiresAt.toISOString(), sent.expiresAt);
+      assert.equal(
+        decoded.executionCondition.toString('base64'),
+        sent.executionCondition
+      );
+      assert.deepEqual(decoded.data, streamData);
+    } finally {
+      await peer.close();
+    }
+  });
+
+  test('inbound /ilp parses OER and maps onto WirePrepare', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const received: WirePrepare[] = [];
+      transport.onInboundPrepare((p) => {
+        received.push(p);
+      });
+
+      const expiresAt = new Date(Date.now() + 30_000);
+      const executionCondition = Buffer.alloc(32, 7);
+      const streamData = Buffer.from('inbound-stream');
+      const body = serializeIlpPrepare({
+        amount: '250',
+        executionCondition,
+        expiresAt,
+        destination: 'g.us.bob',
+        data: streamData
+      });
+
+      const requestId = randomUUID();
+      const res = await fetch(`http://127.0.0.1:${transport.boundPort}/ilp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/octet-stream',
+          authorization: 'Bearer shared-token',
+          'request-id': requestId
+        },
+        body: new Uint8Array(body)
+      });
+
+      assert.equal(res.status, 202);
+      await waitFor(() => received.length > 0);
+      assert.equal(received[0].packetId, requestId);
+      assert.equal(received[0].peerId, 'self');
+      assert.equal(received[0].destinationIlpAddress, 'g.us.bob');
+      assert.equal(received[0].amount, '250');
+      assert.equal(received[0].expiresAt, expiresAt.toISOString());
+      assert.equal(
+        received[0].executionCondition,
+        executionCondition.toString('base64')
+      );
+      assert.equal(received[0].data, streamData.toString('base64'));
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('an inbound prepare whose Request-Id is not a UUID is a bad request', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const received: WirePrepare[] = [];
+      transport.onInboundPrepare((p) => {
+        received.push(p);
+      });
+
+      const body = serializeIlpPrepare({
+        amount: '100',
+        executionCondition: Buffer.alloc(32),
+        expiresAt: new Date(Date.now() + 30_000),
+        destination: 'g.us.bob',
+        data: Buffer.alloc(0)
+      });
+
+      const res = await fetch(`http://127.0.0.1:${transport.boundPort}/ilp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/octet-stream',
+          authorization: 'Bearer shared-token',
+          'request-id': 'packet-1'
+        },
+        body: new Uint8Array(body)
+      });
+
+      assert.equal(res.status, 400);
+      assert.equal(received.length, 0);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('outbound fulfill callback body is an OER ILP Fulfill', async () => {
+    const peer = await startCapturePeer();
+    const directory = directoryWithOutgoing(
+      'peer-1',
+      peer.endpoint,
+      peer.callbackEndpoint
+    );
+    const transport = new HttpConnectorTransport({
+      directory,
+      port: 0
+    });
+
+    try {
+      const streamData = Buffer.from('fulfill-stream');
+      const p = prepare({ peerId: 'peer-1' });
+      await transport.sendFulfill(
+        fulfillPacket(p, { data: streamData.toString('base64') }),
+        p.peerId,
+        p.expiresAt
+      );
+
+      const captured = await peer.captured;
+      assert.equal(captured.contentType, 'application/octet-stream');
+      const decoded = deserializeIlpReply(captured.body);
+      assert.ok(isFulfill(decoded));
+      assert.equal(
+        decoded.fulfillment.toString('base64'),
+        Buffer.alloc(32).toString('base64')
+      );
+      assert.deepEqual(decoded.data, streamData);
+    } finally {
+      await peer.close();
+    }
+  });
+
+  test('inbound /ilp/callback parses OER fulfill onto WireResponse', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+
+      const fulfillment = Buffer.alloc(32, 9);
+      const streamData = Buffer.from('callback-stream');
+      const body = serializeIlpFulfill({
+        fulfillment,
+        data: streamData
+      });
+
+      const res = await fetch(
+        `http://127.0.0.1:${transport.boundPort}/ilp/callback`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/octet-stream',
+            authorization: 'Bearer shared-token',
+            'request-id': 'callback-packet-1'
+          },
+          body: new Uint8Array(body)
+        }
+      );
+
+      assert.equal(res.status, 200);
+      await waitFor(() => responses.length > 0);
+      assert.equal(responses[0].kind, 'FULFILL');
+      assert.equal(responses[0].packetId, 'callback-packet-1');
+      assert.equal(
+        (responses[0] as WireFulfill).fulfillment,
+        fulfillment.toString('base64')
+      );
+      assert.equal(
+        (responses[0] as WireFulfill).data,
+        streamData.toString('base64')
+      );
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('outbound reject callback body is an OER ILP Reject', async () => {
+    const peer = await startCapturePeer();
+    const directory = directoryWithOutgoing(
+      'peer-1',
+      peer.endpoint,
+      peer.callbackEndpoint
+    );
+    const transport = new HttpConnectorTransport({
+      directory,
+      port: 0
+    });
+
+    try {
+      const streamData = Buffer.from('reject-stream');
+      const p = prepare({ peerId: 'peer-1' });
+      await transport.sendReject(
+        rejectPacket(p, {
+          data: streamData.toString('base64'),
+          triggeredBy: 'private.rafiki.a'
+        }),
+        p.peerId,
+        p.expiresAt
+      );
+
+      const captured = await peer.captured;
+      assert.equal(captured.contentType, 'application/octet-stream');
+      const decoded = deserializeIlpReply(captured.body);
+      assert.equal(isFulfill(decoded), false);
+      if (isFulfill(decoded)) {
+        throw new Error('expected reject');
+      }
+      assert.equal(decoded.code, 'F99');
+      assert.equal(decoded.message, 'quote response');
+      assert.equal(decoded.triggeredBy, 'private.rafiki.a');
+      assert.deepEqual(decoded.data, streamData);
+    } finally {
+      await peer.close();
+    }
+  });
+
+  test('inbound /ilp/callback parses OER reject onto WireResponse', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const responses: WireResponse[] = [];
+      transport.onResponse((r) => {
+        responses.push(r);
+      });
+
+      const streamData = Buffer.from('inbound-reject-stream');
+      const body = serializeIlpReject({
+        code: 'F08',
+        triggeredBy: 'g.us.bob',
+        message: 'amount too large',
+        data: streamData
+      });
+
+      const res = await fetch(
+        `http://127.0.0.1:${transport.boundPort}/ilp/callback`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/octet-stream',
+            authorization: 'Bearer shared-token',
+            'request-id': 'callback-reject-1'
+          },
+          body: new Uint8Array(body)
+        }
+      );
+
+      assert.equal(res.status, 200);
+      await waitFor(() => responses.length > 0);
+      const response = responses[0] as WireReject;
+      assert.equal(response.kind, 'REJECT');
+      assert.equal(response.packetId, 'callback-reject-1');
+      assert.equal(response.rejectCode, 'F08');
+      assert.equal(response.rejectMessage, 'amount too large');
+      assert.equal(response.triggeredBy, 'g.us.bob');
+      assert.equal(response.data, streamData.toString('base64'));
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('a JSON prepare body is a bad request', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const res = await fetch(`http://127.0.0.1:${transport.boundPort}/ilp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer shared-token',
+          'request-id': randomUUID()
+        },
+        body: JSON.stringify({
+          destinationIlpAddress: 'g.us.alice',
+          amount: '100',
+          expiresAt: new Date().toISOString(),
+          executionCondition: Buffer.alloc(32).toString('base64')
+        })
+      });
+      assert.equal(res.status, 400);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('a JSON callback body is a bad request', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      const res = await fetch(
+        `http://127.0.0.1:${transport.boundPort}/ilp/callback`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: 'Bearer shared-token',
+            'request-id': 'json-callback'
+          },
+          body: JSON.stringify({
+            kind: 'FULFILL',
+            fulfillment: Buffer.alloc(32).toString('base64')
+          })
+        }
+      );
+      assert.equal(res.status, 400);
+    } finally {
+      await transport.stop();
+    }
+  });
+});
