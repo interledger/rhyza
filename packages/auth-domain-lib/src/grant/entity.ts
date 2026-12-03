@@ -367,7 +367,7 @@ export class GrantEntity implements IGrant {
     ) {
       throw new CardAuthorizationFinalizedError();
     }
-    if (!tlvData) throw new InvalidGrantInputError();
+    if (!tlvData) throw new InvalidGrantInputError('tlvData is required');
 
     cardAccess.cardAuthorization = {
       ...cardAccess.cardAuthorization,
@@ -384,36 +384,70 @@ export class GrantEntity implements IGrant {
   ): void {
     const accesses = input.accesses ?? [];
     const cardAccesses = accesses.filter((access) => access.cardAuthorization);
-    if (cardAccesses.length !== 1) throw new InvalidGrantInputError();
+    if (cardAccesses.length !== 1) {
+      throw new InvalidGrantInputError(
+        'exactly one access must carry cardAuthorization'
+      );
+    }
 
     const [cardAccess] = cardAccesses;
     const { cardAuthorization, limits } = cardAccess;
-    if (
-      cardAccess.type !== AccessType.OUTGOING_PAYMENT ||
-      !cardAuthorization?.tlvData ||
-      !cardAuthorization.requestId ||
-      (cardAuthorization.pinBlock && !cardAuthorization.pwk) ||
-      !limits?.receiver ||
-      !limits.receiveAmount
-    ) {
-      throw new InvalidGrantInputError();
+    if (cardAccess.type !== AccessType.OUTGOING_PAYMENT) {
+      throw new InvalidGrantInputError(
+        'cardAuthorization is only allowed on an outgoing-payment access'
+      );
+    }
+    if (!cardAuthorization?.tlvData) {
+      throw new InvalidGrantInputError('cardAuthorization.tlvData is required');
+    }
+    if (!cardAuthorization.requestId) {
+      throw new InvalidGrantInputError(
+        'cardAuthorization.requestId is required'
+      );
+    }
+    if (cardAuthorization.pinBlock && !cardAuthorization.pwk) {
+      throw new InvalidGrantInputError(
+        'cardAuthorization.pwk is required with pinBlock'
+      );
+    }
+    if (!limits?.receiver) {
+      throw new InvalidGrantInputError(
+        'limits.receiver is required with cardAuthorization'
+      );
+    }
+    if (!limits.receiveAmount) {
+      throw new InvalidGrantInputError(
+        'limits.receiveAmount is required with cardAuthorization'
+      );
     }
 
     const otherAccesses = accesses.filter((access) => access !== cardAccess);
-    if (otherAccesses.length > 1) throw new InvalidGrantInputError();
+    if (otherAccesses.length > 1) {
+      throw new InvalidGrantInputError(
+        'a card grant request allows at most one access besides the card access'
+      );
+    }
     for (const access of otherAccesses) {
       if (
         access.type !== AccessType.QUOTE ||
         access.actions.length !== 1 ||
-        access.actions[0] !== AccessAction.CREATE ||
-        (access.identifier && access.identifier !== cardAccess.identifier)
+        access.actions[0] !== AccessAction.CREATE
       ) {
-        throw new InvalidGrantInputError();
+        throw new InvalidGrantInputError(
+          'the only other access allowed is a quote access with just the create action'
+        );
+      }
+      if (access.identifier && access.identifier !== cardAccess.identifier) {
+        throw new InvalidGrantInputError(
+          'the quote access must be for the same wallet address as the card access'
+        );
       }
     }
 
     if (input.startMethods?.length || input.finishMethod) {
-      throw new InvalidGrantInputError();
+      throw new InvalidGrantInputError(
+        'a card grant request must not include interact'
+      );
     }
   }
 

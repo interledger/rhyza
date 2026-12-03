@@ -599,7 +599,10 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'limits.receiver is required with cardAuthorization'
+        }
       );
     });
 
@@ -618,7 +621,10 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'limits.receiveAmount is required with cardAuthorization'
+        }
       );
     });
 
@@ -632,7 +638,11 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'cardAuthorization is only allowed on an outgoing-payment access'
+        }
       );
     });
 
@@ -644,7 +654,10 @@ describe('GrantEntity', () => {
               accesses: [makeCardAccess(), makeCardAccess()]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'exactly one access must carry cardAuthorization'
+        }
       );
     });
 
@@ -662,7 +675,11 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'the only other access allowed is a quote access with just the create action'
+        }
       );
     });
 
@@ -681,7 +698,11 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'the only other access allowed is a quote access with just the create action'
+        }
       );
     });
 
@@ -696,7 +717,11 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'the only other access allowed is a quote access with just the create action'
+        }
       );
     });
 
@@ -714,7 +739,11 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'the only other access allowed is a quote access with just the create action'
+        }
       );
     });
 
@@ -729,7 +758,11 @@ describe('GrantEntity', () => {
               ]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'the quote access must be for the same wallet address as the card access'
+        }
       );
     });
 
@@ -741,7 +774,11 @@ describe('GrantEntity', () => {
               accesses: [makeCardAccess(), quoteAccess, quoteAccess]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message:
+            'a card grant request allows at most one access besides the card access'
+        }
       );
     });
 
@@ -753,7 +790,10 @@ describe('GrantEntity', () => {
               accesses: [makeCardAccess({ pinBlock: 'pin-block' })]
             })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'cardAuthorization.pwk is required with pinBlock'
+        }
       );
     });
 
@@ -763,7 +803,10 @@ describe('GrantEntity', () => {
           GrantEntity.validateCardGrantRequest(
             makeCardRequest({ accesses: [makeCardAccess({ tlvData: '' })] })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'cardAuthorization.tlvData is required'
+        }
       );
     });
 
@@ -773,7 +816,10 @@ describe('GrantEntity', () => {
           GrantEntity.validateCardGrantRequest(
             makeCardRequest({ accesses: [makeCardAccess({ requestId: '' })] })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'cardAuthorization.requestId is required'
+        }
       );
     });
 
@@ -783,7 +829,10 @@ describe('GrantEntity', () => {
           GrantEntity.validateCardGrantRequest(
             makeCardRequest({ startMethods: ['REDIRECT'] })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'a card grant request must not include interact'
+        }
       );
     });
 
@@ -793,7 +842,10 @@ describe('GrantEntity', () => {
           GrantEntity.validateCardGrantRequest(
             makeCardRequest({ finishMethod: 'REDIRECT' })
           ),
-        InvalidGrantInputError
+        {
+          name: 'InvalidGrantInputError',
+          message: 'a card grant request must not include interact'
+        }
       );
     });
   });
