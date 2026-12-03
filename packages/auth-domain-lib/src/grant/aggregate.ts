@@ -494,7 +494,7 @@ export class GrantAggregate {
         throw new UnauthorizedRequestError();
       }
 
-      const accessToken = grant.continue(
+      const { accessToken, subjectIds } = grant.continue(
         continueToken,
         continueId,
         interactRef,
@@ -520,7 +520,7 @@ export class GrantAggregate {
           continueWaitSeconds: grant.continueToken
             ? this._continueWaitSeconds
             : undefined,
-          subjectIds: grant.subjectIds
+          subjectIds
         },
         cmd.requestId
       );

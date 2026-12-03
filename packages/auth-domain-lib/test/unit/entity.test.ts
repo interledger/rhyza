@@ -517,9 +517,10 @@ describe('GrantEntity', () => {
       const prevToken = entity.continueToken!;
       const prevId = entity.continueId!;
 
-      const accessToken = entity.continue(prevToken, prevId);
+      const { accessToken, subjectIds } = entity.continue(prevToken, prevId);
 
       assert.equal(accessToken, undefined);
+      assert.equal(subjectIds, undefined);
       assert.equal(entity.state, GrantState.PENDING);
       assert.ok(entity.continueToken);
       assert.notEqual(entity.continueToken, prevToken);
@@ -537,9 +538,10 @@ describe('GrantEntity', () => {
       const prevToken = entity.continueToken!;
       const prevId = entity.continueId!;
 
-      const accessToken = entity.continue(prevToken, prevId);
+      const { accessToken, subjectIds } = entity.continue(prevToken, prevId);
 
       assert.equal(accessToken, undefined);
+      assert.equal(subjectIds, undefined);
       assert.equal(entity.state, GrantState.ISSUED);
       assert.ok(entity.continueToken);
       assert.notEqual(entity.continueToken, prevToken);
@@ -548,11 +550,16 @@ describe('GrantEntity', () => {
     });
 
     it('issues an access token and marks the grant issued when approved without an interact ref', () => {
-      const entity = makeContinuableGrant({ state: GrantState.APPROVED });
+      const subjectIds = [{ format: 'email', id: 'alice@example.com' }];
+      const entity = makeContinuableGrant({
+        state: GrantState.APPROVED,
+        subjectIds
+      });
       const token = entity.continueToken!;
       const id = entity.continueId!;
 
-      const accessToken = entity.continue(token, id);
+      const result = entity.continue(token, id);
+      const accessToken = result.accessToken!;
 
       assert.equal(entity.state, GrantState.ISSUED);
       assert.ok(entity.continueToken);
@@ -574,21 +581,28 @@ describe('GrantEntity', () => {
         ),
         accessToken
       );
+      assert.deepEqual(result.subjectIds, subjectIds);
     });
 
     it('does not issue an access token when approved without an interact ref if there are no accesses', () => {
+      const subjectIds = [{ format: 'email', id: 'alice@example.com' }];
       const entity = makeContinuableGrant({
         state: GrantState.APPROVED,
-        accesses: []
+        accesses: [],
+        subjectIds
       });
       const token = entity.continueToken!;
       const id = entity.continueId!;
 
-      const accessToken = entity.continue(token, id);
+      const { accessToken, subjectIds: resultSubjectIds } = entity.continue(
+        token,
+        id
+      );
 
       assert.equal(entity.state, GrantState.ISSUED);
       assert.equal(accessToken, undefined);
       assert.equal(entity.accessTokens.length, 0);
+      assert.deepEqual(resultSubjectIds, subjectIds);
     });
 
     it('rejects continuation without an interact ref when the grant is not pending, issued, or approved', () => {
@@ -623,18 +637,20 @@ describe('GrantEntity', () => {
     });
 
     it('issues an access token when continued with an approved interact ref', () => {
-      const entity = makeContinuableGrant();
+      const subjectIds = [{ format: 'email', id: 'alice@example.com' }];
+      const entity = makeContinuableGrant({ subjectIds });
       const interaction = entity.startInteraction();
       entity.handleInteraction(InteractionState.APPROVED);
       entity.finishInteraction(entity.interactionNonce!);
       const prevToken = entity.continueToken!;
       const prevId = entity.continueId!;
 
-      const accessToken = entity.continue(
+      const result = entity.continue(
         prevToken,
         prevId,
         interaction.interactRef
       );
+      const accessToken = result.accessToken!;
 
       assert.equal(entity.state, GrantState.ISSUED);
       assert.ok(entity.continueToken);
@@ -654,17 +670,19 @@ describe('GrantEntity', () => {
         ),
         accessToken
       );
+      assert.deepEqual(result.subjectIds, subjectIds);
     });
 
     it('does not issue an access token when continued with an approved interact ref if there are no accesses', () => {
-      const entity = makeContinuableGrant({ accesses: [] });
+      const subjectIds = [{ format: 'email', id: 'alice@example.com' }];
+      const entity = makeContinuableGrant({ accesses: [], subjectIds });
       const interaction = entity.startInteraction();
       entity.handleInteraction(InteractionState.APPROVED);
       entity.finishInteraction(entity.interactionNonce!);
       const prevToken = entity.continueToken!;
       const prevId = entity.continueId!;
 
-      const accessToken = entity.continue(
+      const { accessToken, subjectIds: resultSubjectIds } = entity.continue(
         prevToken,
         prevId,
         interaction.interactRef
@@ -673,6 +691,7 @@ describe('GrantEntity', () => {
       assert.equal(entity.state, GrantState.ISSUED);
       assert.equal(accessToken, undefined);
       assert.equal(entity.accessTokens.length, 0);
+      assert.deepEqual(resultSubjectIds, subjectIds);
     });
 
     it('rejects continuation when a grant interaction was rejected', () => {
@@ -1244,9 +1263,9 @@ describe('GrantEntity', () => {
         assert.equal(result.continueToken, continueToken);
         assert.equal(result.continueId, continueId);
 
-        const accessToken = entity.continue(continueToken, continueId);
+        const continueResult = entity.continue(continueToken, continueId);
 
-        assert.ok(accessToken);
+        assert.ok(continueResult.accessToken);
         assert.equal(entity.state, GrantState.ISSUED);
         assert.ok(entity.continueToken);
         assert.notEqual(entity.continueToken, continueToken);
