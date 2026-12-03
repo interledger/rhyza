@@ -621,8 +621,9 @@ function fromPbCreateGrantResponse(
     accessTokenExpiresIn: response.getAccessTokenExpiresIn() || undefined,
     access: response.getAccessList().map(fromPbAccessItem),
     subjectIds: response.getSubIdsList().map(fromPbSubjectId),
-    continueWaitSeconds: response.getContinueWaitSeconds()
-  };
+    continueWaitSeconds: response.hasContinueWaitSeconds()
+    ? response.getContinueWaitSeconds()
+    : undefined
 }
 
 function fromPbContinueGrantResponse(
