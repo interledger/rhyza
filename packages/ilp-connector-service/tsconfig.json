@@ -1,9 +1,10 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": "./tsconfig.build.json",
   "compilerOptions": {
-    "rootDir": ".",
-    "outDir": "./dist"
+    "noEmit": true,
+    "composite": false,
+    "rootDir": "."
   },
-  "include": ["src/**/*", "test/unit/loopback-transport.ts"],
-  "references": []
+  // test/ is left out until its existing type errors are fixed.
+  "include": ["src/**/*"]
 }

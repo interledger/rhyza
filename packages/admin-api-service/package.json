@@ -6,11 +6,11 @@
   "scripts": {
     "start": "node dist/index.js",
     "dev": "node --import tsx src/index.ts",
-    "build": "tsc --build",
+    "build": "tsc --build tsconfig.build.json",
     "test": "pnpm test:unit && pnpm test:integration",
     "test:unit": "node --import tsx --test 'test/unit/**/*.test.ts'",
     "test:integration": "node --import tsx --test --test-concurrency=1 'test/integration/**/*.test.ts'",
-    "typecheck": "tsc -p tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.json",
     "lint:openapi": "redocly lint ../../docs/openapi/admin/admin-api.yaml --lint-config error --format=stylish",
     "generate:types": "openapi-typescript ../../docs/openapi/admin/admin-api.yaml --output src/types/generated/admin-api-types.ts",
     "prebuild": "pnpm generate:types"

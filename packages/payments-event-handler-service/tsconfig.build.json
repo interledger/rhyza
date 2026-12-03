@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "rootDir": "./src",
+    "outDir": "./dist"
+  },
+  "include": ["src/**/*"],
+  "references": [
+    { "path": "../common-types-lib/tsconfig.build.json" },
+    { "path": "../ilp-domain-lib/tsconfig.build.json" },
+    { "path": "../implementations-lib/tsconfig.build.json" },
+    { "path": "../payments-domain-lib/tsconfig.build.json" }
+  ]
+}

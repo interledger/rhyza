@@ -4,12 +4,12 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "tsc --build",
+    "build": "tsc --build tsconfig.build.json",
     "generate": "node scripts/generate-client.js",
     "test": "pnpm test:unit && pnpm test:integration",
     "test:unit": "node --import tsx --test 'test/unit/**/*.test.ts'",
     "test:integration": "node --import tsx --test --test-concurrency=1 'test/integration/**/*.test.ts'",
-    "typecheck": "tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.json"
   },
   "keywords": [],
   "author": "",
