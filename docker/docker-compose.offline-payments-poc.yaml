@@ -337,13 +337,31 @@ services:
     working_dir: /opt/kafka/bin/
     command: |
       "
-      for topic in audits logs; do
-        ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic $$topic
-      done
-      for topic in payment-commands payment-domain-events asset-domain-events peer-domain-events ledger-commands ledger-domain-events ledger-snapshot-events ledger-state-events ledger-timer-events wallet-address-domain-events fxrate-domain-events ilp-domain-events ilp-commands ilp-connector-commands notification-commands auth-commands auth-domain-events; do
-        ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic $$topic
-      done
+      # blocks until kafka is reachable
+      echo -e 'Existing kafka topics:'
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --list
+      echo -e '\nCreating kafka topics:'
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic audits
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic logs
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic payment-commands
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic payment-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic asset-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic peer-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ledger-commands
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ledger-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ledger-snapshot-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ledger-state-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ledger-timer-events
       ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 1 --topic payment-timer-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic wallet-address-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic fxrate-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ilp-domain-events
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ilp-commands
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic ilp-connector-commands
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic notification-commands
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic auth-commands
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic auth-domain-events
+      echo -e '\nSuccessfully created the following topics:'
       ./kafka-topics.sh --bootstrap-server kafka:19092 --list
       "
     networks:
