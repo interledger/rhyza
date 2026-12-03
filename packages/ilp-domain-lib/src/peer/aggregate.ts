@@ -923,18 +923,6 @@ export class IlpPeerAggregate {
     if (stored.state === 'EXPIRED') {
       return [];
     }
-    // A quote reply that arrived after expiresAt is stale. rejectedAt is when
-    // the connector received it, not when this command is processed.
-    if (
-      stored.kind === 'QUOTE' &&
-      stored.state === 'PENDING' &&
-      packetHasExpired(stored.expiresAt, Date.parse(payload.rejectedAt))
-    ) {
-      await this.peerRepo.updatePacket(
-        PacketCorrelation.fromObject(stored).expire().toObject()
-      );
-      return [];
-    }
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.
     const quoteSecret =
