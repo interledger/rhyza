@@ -71,11 +71,23 @@ More phone numbers: https://tel.meet/sms-fwny-ezc?pin=5321780226087
 
 ### Running Tests
 
-To run the full test suite:
+Tests in each package live under `test/` and are split into tiers by folder:
 
-```shell
-pnpm test
-```
+- **Unit:** everything under `test/` except `test/integration/` and `test/e2e/`. No external services needed. CI runs these on every PR.
+- **Integration:** `test/integration/`. Uses Docker via testcontainers; runs one file at a time.
+- **E2E:** `test/e2e/` in a package needs the local stack running (`pnpm docker:up`). The full end-to-end suite lives in `packages/tests-e2e` (`pnpm e2e`).
+
+| Use case                                      | Command                                                                                |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| All unit tests                                | `pnpm test:unit`                                                                       |
+| All integration tests                         | `pnpm test:integration`                                                                |
+| Unit and integration                          | `pnpm test`                                                                            |
+| Package e2e tests (needs `pnpm docker:up`)    | `pnpm test:e2e`                                                                        |
+| Type-check source and tests                   | `pnpm typecheck`                                                                       |
+| One package, all tiers                        | `pnpm --filter payments-api-service test`                                              |
+| One package, one tier                         | `pnpm --filter payments-api-service test:unit`                                         |
+| One package and everything that depends on it | `pnpm --filter ...payments-domain-lib test:unit`                                       |
+| One file                                      | `pnpm --filter payments-api-service exec node --import tsx --test test/cursor.test.ts` |
 
 ## Running with Docker Compose
 
