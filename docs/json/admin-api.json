@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Rhyza Admin API",
-    "version": "0.0.23",
+    "version": "0.0.24",
     "license": {
       "name": "ISC",
       "identifier": "ISC"
@@ -70,6 +70,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PeerCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ilpStaticAddress (must be a valid ILP address).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1688,7 +1698,9 @@
           },
           "ilpStaticAddress": {
             "type": "string",
-            "description": "The static ILP address used to resolve this peer for routing."
+            "maxLength": 1023,
+            "pattern": "^(g|private|example|peer|self|test[1-3]?|local)([.][a-zA-Z0-9_~-]+)+$",
+            "description": "The static ILP address used to resolve this peer for routing. Must be a valid ILP address (RFC 15), such as `g.example.peer`. It is matched exactly and is case-sensitive."
           },
           "http": {
             "$ref": "#/components/schemas/PeerHttp"

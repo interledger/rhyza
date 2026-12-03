@@ -1,3 +1,20 @@
+# API Changelog 0.0.23 vs. 0.0.24
+
+
+## API Changes
+
+### POST /peers
+- :warning: the `ilpStaticAddress` request property's maxLength was set to `1023`
+- :warning: added the pattern `^(g|private|example|peer|self|test[1-3]?|local)([.][a-zA-Z0-9_~-]+)+$` to the request property `ilpStaticAddress`
+-  added the non-success response with the status `400`
+
+
+
+
+## Info
+-  the API version changed from `0.0.23` to `0.0.24`
+
+
 # API Changelog 0.0.22 vs. 0.0.23
 
 
