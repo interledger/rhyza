@@ -180,7 +180,10 @@ services:
     image: ghcr.io/interledger/rhyza-payments-event-handler-service:${RHYZA_IMAGE_TAG:-offline-payments-poc}
     environment:
       KAFKA_URL: kafka:19092
+      MONGODB_URL: mongodb://root:mongoPass@mongodb:27017
     depends_on:
+      mongodb:
+        condition: service_healthy
       init-kafka:
         condition: service_completed_successfully
 
@@ -340,6 +343,7 @@ services:
       for topic in payment-commands payment-domain-events asset-domain-events peer-domain-events ledger-commands ledger-domain-events ledger-snapshot-events ledger-state-events ledger-timer-events wallet-address-domain-events fxrate-domain-events ilp-domain-events ilp-commands ilp-connector-commands notification-commands auth-commands auth-domain-events; do
         ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 3 --topic $$topic
       done
+      ./kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --partitions 1 --topic payment-timer-events
       ./kafka-topics.sh --bootstrap-server kafka:19092 --list
       "
     networks:
