@@ -67,16 +67,15 @@ import {
   ISpentAmounts,
   ISerializedSpentAmounts
 } from './interfaces';
-import { DEFAULT_GRANT_CONTINUE_WAIT_SECONDS, GrantEntity } from './entity';
+import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
+  DEFAULT_GRANT_CONTINUE_WAIT_SECONDS,
+  GrantEntity
+} from './entity';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
 
 export interface IGrantService {
   fetchByIds(grantIds: string[]): Promise<IGrant[]>;
-}
-
-export interface GrantAggregateOptions {
-  // Seconds a client must wait between grant continuations (GNAP `continue.wait`).
-  continueWaitSeconds?: number;
 }
 
 export class GrantAggregate {
@@ -103,17 +102,14 @@ export class GrantAggregate {
   private requestIdToClientKeyMap = new Map<string, IJsonWebKey>();
   private requestIdToClientNameMap = new Map<string, string>();
 
-  private readonly _continueWaitSeconds: number;
-
   constructor(
     private _repo: IGrantRepository,
     private _walletAddressService: IWalletAddressService,
     private _logger: ILogger,
-    options: GrantAggregateOptions = {}
-  ) {
-    this._continueWaitSeconds =
-      options.continueWaitSeconds ?? DEFAULT_GRANT_CONTINUE_WAIT_SECONDS;
-  }
+    private _accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
+    // Seconds a client must wait between grant continuations (GNAP `continue.wait`).
+    private _continueWaitSeconds = DEFAULT_GRANT_CONTINUE_WAIT_SECONDS
+  ) {}
 
   async handleBatch(cmds: IMessage[]): Promise<{ events: IMessage[] }> {
     this._logger.debug(`handleBatch — ${cmds.length} cmd(s)`);
@@ -431,7 +427,7 @@ export class GrantAggregate {
           subjectIds: cmd.payload.subjectIds as ISubjectId[],
           accesses: accessItems
         },
-        this._continueWaitSeconds
+        this._accessTokenExpirySeconds
       );
 
       this.grantMap.set(id, entity);
@@ -502,6 +498,7 @@ export class GrantAggregate {
         continueToken,
         continueId,
         interactRef,
+        this._accessTokenExpirySeconds,
         this._continueWaitSeconds
       );
 
@@ -745,7 +742,7 @@ export class GrantAggregate {
       const accessToken = grant.rotateAccessToken(
         value,
         managementId,
-        this._continueWaitSeconds
+        this._accessTokenExpirySeconds
       );
       const revokedToken = grant.accessTokens.find(
         (t) => t.value === value

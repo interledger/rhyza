@@ -470,12 +470,14 @@ describe('GrantEntity', () => {
 
       context.mock.timers.tick(2_000);
       assert.throws(
-        () => entity.continue(token, id, undefined, 3),
+        () => entity.continue(token, id, undefined, undefined, 3),
         ContinuationTooFastError
       );
 
       context.mock.timers.tick(1_001);
-      assert.doesNotThrow(() => entity.continue(token, id, undefined, 3));
+      assert.doesNotThrow(() =>
+        entity.continue(token, id, undefined, undefined, 3)
+      );
     });
 
     it('rotates the continue token when the grant is pending and no interact ref is provided', () => {

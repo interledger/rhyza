@@ -10,6 +10,7 @@ import {
 
 import { GrantAggregate } from '../src/grant/aggregate';
 import {
+  DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
   DEFAULT_GRANT_CONTINUE_WAIT_SECONDS,
   GrantEntity
 } from '../src/grant/entity';
@@ -626,7 +627,9 @@ describe('GrantAggregate.handleBatch', () => {
           await createContinuableInteractiveGrant();
         const interactRef = await approveInteraction(grantId);
 
-        context.mock.timers.tick(GRANT_POLL_MS + 1);
+        context.mock.timers.tick(
+          DEFAULT_GRANT_CONTINUE_WAIT_SECONDS * 1000 + 1
+        );
 
         const { events } = await aggregate.handleBatch([
           new ContinueGrantCmd(
@@ -693,9 +696,13 @@ describe('GrantAggregate.handleBatch', () => {
       it('uses the configured continue wait for the poll check and the event', async (context) => {
         context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
         const continueWaitSeconds = 30;
-        aggregate = new GrantAggregate(repo, walletAddressService, logger, {
+        aggregate = new GrantAggregate(
+          repo,
+          walletAddressService,
+          logger,
+          DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
           continueWaitSeconds
-        });
+        );
 
         const { keys, grantId, continueToken, continueId } =
           await createContinuableInteractiveGrant();

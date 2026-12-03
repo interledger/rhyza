@@ -404,7 +404,8 @@ export class GrantEntity implements IGrant {
     continueToken: string,
     continueId: string,
     interactRef?: string,
-    waitSeconds: number = DEFAULT_GRANT_CONTINUE_WAIT_SECONDS
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
+    waitSeconds = DEFAULT_GRANT_CONTINUE_WAIT_SECONDS
   ): IAccessToken | undefined {
     this.assertContinueCredentials(continueToken, continueId);
 
@@ -430,7 +431,7 @@ export class GrantEntity implements IGrant {
       if (this._state === GrantState.APPROVED) {
         this.stateTransition(GrantState.ISSUED);
         this.issueContinueCredentials();
-        return this.createAccessToken(waitSeconds);
+        return this.createAccessToken(accessTokenExpirySeconds);
       }
 
       throw new InvalidGrantError(
@@ -453,7 +454,7 @@ export class GrantEntity implements IGrant {
 
       this.stateTransition(GrantState.ISSUED);
       this.issueContinueCredentials();
-      return this.createAccessToken(waitSeconds);
+      return this.createAccessToken(accessTokenExpirySeconds);
     }
   }
 
