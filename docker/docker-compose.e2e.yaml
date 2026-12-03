@@ -6,7 +6,7 @@
 #
 # Local images, built as rhyza-<service>:
 #   pnpm docker:build
-#   pnpm e2e
+#   pnpm test:e2e
 
 name: rhyza
 
