@@ -3,7 +3,7 @@
   "packageManager": "pnpm@10.28.2",
   "scripts": {
     "clean": "find . -name 'node_modules' -type d -prune -exec rm -rf '{}' +",
-    "checks": "pnpm check:lint && pnpm check:format",
+    "checks": "pnpm check:lint && pnpm check:format && pnpm check:test-layout",
     "check:lint": "eslint .",
     "check:format": "prettier --check .",
     "docker": "docker compose --profile with-observability -f ./docker/docker-compose.yaml",

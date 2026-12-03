@@ -77,7 +77,7 @@ Tests in each package live under `test/`, split into tiers by folder:
 - **Integration:** `test/integration/`. Needs Docker. Runs one file at a time. Some tests start their own containers via testcontainers; the client-lib tests currently need the local stack running (`pnpm docker:up`).
 - **E2E:** the full end-to-end suite in `packages/tests-e2e`.
 
-A `*.test.ts` anywhere else under `test/` is not run; `pnpm check:test-layout` (also in CI) fails on one.
+A `*.test.ts` anywhere else under `test/` is not run; `pnpm check:test-layout` (part of `pnpm checks`, which CI runs) fails on one.
 
 | Use case                                      | Command                                                                                     |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------- |
