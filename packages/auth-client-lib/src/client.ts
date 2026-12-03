@@ -658,7 +658,10 @@ function fromPbCreateGrantResponse(
       ? response.getAccessTokenExpiresInSeconds()
       : undefined,
     access: response.getAccessList().map(fromPbAccessItem),
-    subjectIds: response.getSubIdsList().map(fromPbSubjectId)
+    subjectIds: response.getSubIdsList().map(fromPbSubjectId),
+    continueWaitSeconds: response.hasContinueWaitSeconds()
+      ? response.getContinueWaitSeconds()
+      : undefined
   };
 }
 
@@ -674,7 +677,10 @@ function fromPbContinueGrantResponse(
       : undefined,
     access: response.getAccessList().map(fromPbAccessItem),
     continueId: response.getContinueId(),
-    continueToken: response.getContinueToken()
+    continueToken: response.getContinueToken(),
+    continueWaitSeconds: response.hasContinueWaitSeconds()
+      ? response.getContinueWaitSeconds()
+      : undefined
   };
 }
 
