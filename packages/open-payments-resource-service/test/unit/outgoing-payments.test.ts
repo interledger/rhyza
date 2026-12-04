@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import {
   AccessItem,
+  AccessLimits,
   AuthClient,
   AuthClientGrantNotFoundError,
   AuthClientInsufficientGrantError,
@@ -576,6 +577,166 @@ describe('POST /outgoing-payments grant spend limit', () => {
     assert.equal(response.json().error.code, 'invalid_request');
     assert.equal(validateCalls.length, 0);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe('POST /outgoing-payments grant limits', () => {
+  const USD = { assetCode: 'USD', assetScale: 2 };
+  const EUR = { assetCode: 'EUR', assetScale: 2 };
+  const REMOTE_RECEIVER = `https://peer.example/incoming-payments/${PAYMENT_INTENT_ID}`;
+  const LOCAL_RECEIVER = `${OPEN_PAYMENTS_URL}/incoming-payments/${PAYMENT_INTENT_ID}`;
+  const OTHER_RECEIVER = 'https://peer.example/incoming-payments/someone-else';
+
+  const tokenWithLimits = (limits: AccessLimits) =>
+    activeTokenIntrospectionResult([
+      {
+        type: 'OUTGOING_PAYMENT',
+        actions: ['CREATE'],
+        identifier: WALLET_ADDRESS_URL,
+        limits
+      }
+    ]);
+
+  /** Quote stubs with the receiver and receive asset the limits are checked against. */
+  const quotesTo = (
+    remoteReceiver: string | undefined,
+    receiveAsset = USD
+  ): Partial<PaymentsClient> => {
+    const quote = {
+      id: QUOTE_ID,
+      paymentIntentId: PAYMENT_INTENT_ID,
+      debitAmount: 500n,
+      receiveAmount: 500n,
+      receiveAssetCode: receiveAsset.assetCode,
+      receiveAssetScale: receiveAsset.assetScale,
+      ...(remoteReceiver ? { paymentIntentRemoteUrl: remoteReceiver } : {})
+    };
+    return {
+      getQuote: async () => quote,
+      createQuote: async () => quote
+    } as unknown as Partial<PaymentsClient>;
+  };
+
+  async function postPayment(
+    limits: AccessLimits,
+    quotes: Partial<PaymentsClient>,
+    payload: object
+  ) {
+    const validateCalls: ValidateGrantLimitCall[] = [];
+    const calls: CreatePaymentArgs[] = [];
+    const app = await createTestApp(
+      stubAuthClient(tokenWithLimits(limits), [], { calls: validateCalls }),
+      { createPaymentCalls: calls, paymentsClient: quotes }
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/outgoing-payments',
+      headers: signedAuthHeaders(),
+      payload
+    });
+    return { response, validateCalls, calls };
+  }
+
+  function assertRefused({
+    response,
+    validateCalls,
+    calls
+  }: Awaited<ReturnType<typeof postPayment>>) {
+    assert.equal(response.statusCode, 403);
+    assert.deepEqual(response.json(), {
+      error: { code: 'insufficient_grant', description: 'Insufficient Grant' }
+    });
+    assert.equal(validateCalls.length, 0);
+    assert.equal(calls.length, 0);
+  }
+
+  test('creates the payment to the remote receiver in limits.receiver', async () => {
+    const { response, validateCalls, calls } = await postPayment(
+      { receiver: REMOTE_RECEIVER, debitAmount: { value: '1000', ...USD } },
+      quotesTo(REMOTE_RECEIVER),
+      fromIncomingPayment()
+    );
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(validateCalls.length, 1);
+    assert.equal(calls.length, 1);
+  });
+
+  test('creates the payment from a quote to the local receiver in limits.receiver', async () => {
+    const { response, calls } = await postPayment(
+      { receiver: LOCAL_RECEIVER },
+      quotesTo(undefined),
+      fromQuote()
+    );
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(calls.length, 1);
+  });
+
+  test('returns 403 for a receiver other than limits.receiver', async () => {
+    assertRefused(
+      await postPayment(
+        { receiver: OTHER_RECEIVER, debitAmount: { value: '1000', ...USD } },
+        quotesTo(REMOTE_RECEIVER),
+        fromIncomingPayment()
+      )
+    );
+    assertRefused(
+      await postPayment(
+        { receiver: OTHER_RECEIVER },
+        quotesTo(undefined),
+        fromQuote()
+      )
+    );
+  });
+
+  const assetMismatches: { name: string; limits: AccessLimits }[] = [
+    {
+      name: 'a debitAmount limit at another asset scale',
+      limits: {
+        debitAmount: {
+          value: '100000000000',
+          assetCode: 'USD',
+          assetScale: 9
+        }
+      }
+    },
+    {
+      name: 'a debitAmount limit in another asset',
+      limits: {
+        debitAmount: { value: '1000000', assetCode: 'IDR', assetScale: 0 }
+      }
+    },
+    {
+      name: 'a receiveAmount limit in another asset than the quote',
+      limits: { receiveAmount: { value: '1000', ...EUR } }
+    }
+  ];
+
+  for (const { name, limits } of assetMismatches) {
+    test(`returns 403 for ${name}`, async () => {
+      for (const payload of [fromQuote(), fromIncomingPayment()]) {
+        assertRefused(
+          await postPayment(limits, quotesTo(REMOTE_RECEIVER), payload)
+        );
+      }
+    });
+  }
+
+  test('creates the payment when the limit assets match the wallet address and the quote', async () => {
+    for (const limits of [
+      { debitAmount: { value: '1000', ...USD } },
+      { receiveAmount: { value: '1000', ...EUR } }
+    ]) {
+      const { response, validateCalls } = await postPayment(
+        limits,
+        quotesTo(REMOTE_RECEIVER, EUR),
+        fromIncomingPayment()
+      );
+
+      assert.equal(response.statusCode, 201);
+      assert.equal(validateCalls.length, 1);
+    }
   });
 });
 

@@ -85,6 +85,20 @@ export async function grantRoutes(
         );
       }
 
+      // A grant's limits keep one amount and one asset, so a request that
+      // limits both would lose one of the limits the user is shown.
+      if (
+        access?.some(
+          (item) => item.limits?.debitAmount && item.limits?.receiveAmount
+        )
+      ) {
+        throw new OpenPaymentsAuthServerRouteError(
+          400,
+          'Only one of debitAmount or receiveAmount can be limited',
+          'invalid_request'
+        );
+      }
+
       const finish = interact?.finish
         ? {
             method: interact.finish.method,
