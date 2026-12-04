@@ -142,7 +142,7 @@ export interface RevokeGrantResult {
 export interface IntrospectTokenResult {
   active: boolean;
   grantId: string;
-  client: string | IJsonWebKey;
+  client?: string | IJsonWebKey;
   access: AccessItem[];
   // Only set when requested, and the token is active with the requested access.
   spentAmounts?: GrantSpentAmountsResult;
