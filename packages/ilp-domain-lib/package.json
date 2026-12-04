@@ -3,8 +3,11 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "test": "node --import tsx --test test/**/*.test.ts",
-    "build": "tsc --build"
+    "test": "pnpm test:unit && pnpm test:integration",
+    "test:unit": "node --import tsx --test 'test/unit/**/*.test.ts'",
+    "test:integration": "node --import tsx --test --test-concurrency=1 'test/integration/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc --build tsconfig.build.json"
   },
   "keywords": [],
   "author": "",

@@ -22,6 +22,8 @@ jobs:
       - name: Build
         run: |
           pnpm build
+      # Only the packages whose tests start their own containers. The
+      # client-lib integration tests need a running stack (pnpm docker:up).
       - name: Integration tests
         run: |
-          pnpm test:integration
+          pnpm --filter "./packages/*implementations-lib" --workspace-concurrency=1 test:integration
