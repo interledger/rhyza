@@ -1,6 +1,7 @@
 import { ServiceError, status } from '@grpc/grpc-js';
 import {
   AUTH_ERROR_NAME_METADATA_KEY,
+  CLIENT_FINISH_URI_METADATA_KEY,
   AuthErrorName,
   isAuthErrorName
 } from 'auth-public-types-lib';
@@ -31,7 +32,9 @@ export class AuthClientContinuationTooFastError extends AuthClientError {}
 export class AuthClientInvalidContinuationError extends AuthClientError {}
 export class AuthClientInvalidRotationError extends AuthClientError {}
 export class AuthClientInsufficientGrantError extends AuthClientError {}
-export class AuthClientInvalidInteractionError extends AuthClientError {}
+export class AuthClientInvalidInteractionError extends AuthClientError {
+  clientFinishUri?: string;
+}
 export class AuthClientDuplicateGrantError extends AuthClientError {}
 
 // Fallbacks, used when the auth BC did not send a domain error name (or sent
@@ -96,12 +99,19 @@ export function clientErrorFromGrpcError(err: unknown): AuthClientError {
 
   const message = err.details || err.message;
   const name = domainErrorName(err);
+  const clientError = name
+    ? clientErrorFromDomainName(name, message)
+    : clientErrorFromStatus(err.code, message);
 
-  if (name) {
-    return clientErrorFromDomainName(name, message);
+  if (clientError instanceof AuthClientInvalidInteractionError) {
+    const [value] = err.metadata?.get(CLIENT_FINISH_URI_METADATA_KEY) ?? [];
+    if (typeof value === 'string') clientError.clientFinishUri = value;
   }
+  return clientError;
+}
 
-  switch (err.code) {
+function clientErrorFromStatus(code: status, message: string): AuthClientError {
+  switch (code) {
     case status.PERMISSION_DENIED:
       return new AuthClientPermissionDeniedError(message);
     case status.INVALID_ARGUMENT:

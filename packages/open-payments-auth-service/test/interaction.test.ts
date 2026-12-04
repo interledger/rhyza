@@ -211,4 +211,35 @@ describe('finishInteraction', () => {
       assert.equal(response.json().error.code, code);
     });
   }
+
+  test('redirects to the client finish URI when an invalid interaction has one', async () => {
+    const error = new AuthClientInvalidInteractionError(
+      'interaction is not active'
+    );
+    error.clientFinishUri = 'https://client.example/finish';
+    const app = await interactionApp({ finishInteraction: error });
+    const start = await app.inject({
+      method: 'GET',
+      url: `/interaction/${GRANT_ID}/start`
+    });
+    const cookie = start.headers['set-cookie'];
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/interaction/${GRANT_ID}/finish`,
+      headers: { cookie: Array.isArray(cookie) ? cookie[0] : cookie }
+    });
+
+    assert.equal(response.statusCode, 302);
+    const location = new URL(response.headers.location as string);
+    assert.equal(
+      `${location.origin}${location.pathname}`,
+      'https://client.example/finish'
+    );
+    assert.equal(location.searchParams.get('result'), 'invalid_interaction');
+    assert.equal(
+      location.searchParams.get('message'),
+      'interaction is not active'
+    );
+  });
 });

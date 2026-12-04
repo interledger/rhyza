@@ -6,6 +6,12 @@
 export const AUTH_ERROR_NAME_METADATA_KEY = 'x-auth-error-name';
 
 /**
+ * gRPC trailing metadata key carrying the client's interaction finish URI
+ * when finishing an interaction fails.
+ */
+export const CLIENT_FINISH_URI_METADATA_KEY = 'client-finish-uri';
+
+/**
  * Domain error names the auth BC sends in `AUTH_ERROR_NAME_METADATA_KEY`.
  */
 export const AuthErrorName = {

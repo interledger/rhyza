@@ -384,7 +384,9 @@ export class GrantInteractionFinishedEvent extends AuthDomainEvent {
   }
 }
 
-export type GrantInteractionFinishFailedPayload = GrantDomainErrorPayload;
+export type GrantInteractionFinishFailedPayload = GrantDomainErrorPayload & {
+  clientFinishUri?: string;
+};
 
 export class GrantInteractionFinishFailedEvent extends AuthDomainEvent {
   payload: GrantInteractionFinishFailedPayload;
