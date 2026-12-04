@@ -11,7 +11,8 @@ export class WebhookSenderAdapter implements INotificationSenderService {
   async send(notification: INotification): Promise<void> {
     const requestHeaders = {
       'Content-Type': 'application/json',
-      'X-Rhyza-Event-Type': notification.type
+      'X-Rhyza-Event-Type': notification.type,
+      'X-Rhyza-Event-Id': notification.id
     };
     const body = notificationToWebhookBody(notification);
 

@@ -9,6 +9,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Payment intent created
       description: >-
         Sent when a payment intent is created for a recipient. At this point, the payment
@@ -26,6 +27,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Payment intent completed
       description: >-
         Sent when a payment intent has received its full incoming amount or if it was completed manually.
@@ -42,6 +44,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Payment created
       description: |
         Sent when a payment is created and awaiting approval. The FSP should verify the sender's account balance and perform any other necessary checks before approving the payment via the Admin API's Approve Payment endpoint.
@@ -60,6 +63,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Payment completed
       description: |
         Sent when a payment has completed successfully or when as much as possible was sent to the recipient against the payment intent.
@@ -76,6 +80,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Payment failed
       description: >-
         Sent when a payment failed to send and any retries were unsuccessful. The FSP should remove any holds on the sender's account.
@@ -92,6 +97,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Grant revoked
       description: Sent when an Open Payments client revokes a grant. Not sent for grants revoked through the Admin API.
       requestBody:
@@ -107,6 +113,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Card authorization requested
       description: |
         Sent when a card (EMV) grant request needs the issuer's decision. The grant waits as `PENDING` until the FSP calls the Admin API's approve or decline card authorization endpoint, or until the card authorization timeout passes.
@@ -125,6 +132,7 @@ webhooks:
     post:
       parameters:
         - $ref: '#/components/parameters/eventTypeHeader'
+        - $ref: '#/components/parameters/eventIdHeader'
       summary: Card authorization failed
       description: |
         Sent when a card (EMV) grant request fails before the issuer is asked for a decision: the HTTP message signature is invalid, or the request is not a valid card grant request. No grant is stored. Sent so the FSP can see failed attempts, for example for fraud monitoring. The client may not be verified.
@@ -150,6 +158,16 @@ components:
       schema:
         type: string
         example: payment_intent.completed
+    eventIdHeader:
+      name: X-Rhyza-Event-Id
+      in: header
+      required: true
+      description: >-
+        The event's `id`, the same value as in the body. Stays the same across retries, so it can be used
+        to find a webhook in proxy or gateway logs, or to deduplicate, without parsing the body.
+      schema:
+        type: string
+        format: uuid
 
   schemas:
     webhookEvent:

@@ -56,7 +56,8 @@ test('sends notification to webhook', async () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Rhyza-Event-Type': 'payment.created'
+        'X-Rhyza-Event-Type': 'payment.created',
+        'X-Rhyza-Event-Id': notification.id
       },
       body: JSON.stringify(notificationToWebhookBody(notification))
     });
