@@ -10,7 +10,8 @@ const WEBHOOK_URL = process.env.WEBHOOK_URL || 'http://localhost:3000/webhooks';
 export class WebhookSenderAdapter implements INotificationSenderService {
   async send(notification: INotification): Promise<void> {
     const requestHeaders = {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json',
+      'X-Rhyza-Event-Type': notification.type
     };
     const body = notificationToWebhookBody(notification);
 

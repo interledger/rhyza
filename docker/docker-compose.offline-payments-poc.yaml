@@ -6,8 +6,9 @@
 #
 # Webhooks go to the ASE you run on the host (override with env vars):
 #   WEBHOOK_URL  all webhooks: card_authorization.*, payment.*,
-#                payment_intent.*, grant.revoked. The ASE passes
-#                payment_intent.completed on to the Merchant API.
+#                payment_intent.*, grant.revoked. The type is in the
+#                X-Rhyza-Event-Type header, so the ASE (or a proxy) can route
+#                payment_intent.completed to the Merchant API.
 #                (default http://host.docker.internal:3000/webhooks)
 #
 # Other settings:

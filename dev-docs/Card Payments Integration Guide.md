@@ -94,7 +94,7 @@ To cancel after an approval, for example when the POS aborts, revoke the grant t
 
 The merchant's ASE runs Rhyza, which sends a `payment_intent.completed` webhook when the incoming payment completes. That's when the Merchant API can complete the transaction at the POS.
 
-- Every webhook goes to the merchant's `WEBHOOK_URL`. The merchant passes `payment_intent.completed` on to its Merchant API itself.
+- Every webhook goes to the merchant's `WEBHOOK_URL`, with its type in the `X-Rhyza-Event-Type` header. The merchant routes `payment_intent.completed` on to its Merchant API itself, for example in its ASE or with a proxy that routes on the header.
 - Match the webhook to the transaction by the incoming payment: `data.id` is the payment intent id at the end of the incoming payment URL used as `limits.receiver`.
 
 ## Issuer ASE: deciding a card authorization
@@ -188,7 +188,7 @@ All webhooks go to one `WEBHOOK_URL`, so your ASE plays the issuer and the merch
 
 - Decide each `card_authorization.requested` with the approve or decline call.
 - Approve each payment on `payment.created` with `POST /payment-intents/{intentId}/payments/{id}/approve`, or it won't go through.
-- Pass `payment_intent.completed` on to your Merchant API.
+- Pass `payment_intent.completed` on to your Merchant API (the `X-Rhyza-Event-Type` header has the type).
 - Answer `200` to every other webhook.
 
 Good to know:

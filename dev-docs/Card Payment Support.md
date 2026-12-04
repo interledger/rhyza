@@ -159,7 +159,7 @@ How long the card grant is valid before the payment must be created (`expires_in
 
 On the merchant side, the Merchant API has to know when the payment for a card transaction has arrived, so it can complete the transaction at the POS.
 
-Rhyza doesn't send webhooks to the Merchant API itself. Every webhook goes only to `WEBHOOK_URL`, and the merchant passes `payment_intent.completed` on to its Merchant API on its own side.
+Rhyza doesn't send webhooks to the Merchant API itself. Every webhook goes only to `WEBHOOK_URL`, and every webhook request carries an `X-Rhyza-Event-Type` header with the event type. The merchant routes `payment_intent.completed` on to its Merchant API on its own side, for example in its ASE or with a proxy that routes on the header, without parsing the body.
 
 If something more flexible is needed later, this can be replaced by a mapping from webhook types to URLs, configured over the Admin API or the admin dashboard.
 

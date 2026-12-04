@@ -55,7 +55,8 @@ test('sends notification to webhook', async () => {
     assert.deepEqual(capturedOptions, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'X-Rhyza-Event-Type': 'payment.created'
       },
       body: JSON.stringify(notificationToWebhookBody(notification))
     });
