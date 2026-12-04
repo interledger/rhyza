@@ -12,11 +12,14 @@ import {
 } from 'common-types-lib';
 import {
   CreatePaymentIntentRequest,
-  CreatePaymentRequest
+  CreatePaymentRequest,
+  CreateQuoteRequest,
+  JsonWebKey
 } from 'payments-public-types-lib';
 import {
   CreatePaymentCmd,
   CreatePaymentIntentCmd,
+  CreateQuoteCmd,
   IPaymentIntentRepository
 } from 'payments-domain-lib';
 import { PaymentsServiceServer } from '../src/grpc/grpc-service.js';
@@ -99,6 +102,40 @@ describe('CreatePaymentIntentRequest handler', () => {
 
     assert.equal(sent[0].payload.incomingAmount, 500);
   });
+
+  test('passes a wallet-address client through', async () => {
+    const { server, sent } = createServer();
+    const req = buildRequest();
+    req.setClientWalletAddress('https://client.example');
+
+    await callUnary(server, req);
+
+    assert.ok(sent[0] instanceof CreatePaymentIntentCmd);
+    assert.equal(sent[0].payload.client, 'https://client.example');
+  });
+
+  test('passes a jwk client through', async () => {
+    const { server, sent } = createServer();
+    const req = buildRequest();
+    const jwk = new JsonWebKey();
+    jwk.setKty('OKP');
+    jwk.setKid('key-1');
+    jwk.setAlg('EdDSA');
+    jwk.setCrv('Ed25519');
+    jwk.setX('abc');
+    req.setClientJwk(jwk);
+
+    await callUnary(server, req);
+
+    assert.ok(sent[0] instanceof CreatePaymentIntentCmd);
+    assert.deepEqual(sent[0].payload.client, {
+      kty: 'OKP',
+      kid: 'key-1',
+      alg: 'EdDSA',
+      crv: 'Ed25519',
+      x: 'abc'
+    });
+  });
 });
 
 const buildPaymentRequest = () => {
@@ -132,5 +169,47 @@ describe('CreatePaymentRequest handler', () => {
 
     assert.ok(sent[0] instanceof CreatePaymentCmd);
     assert.equal(sent[0].payload.metadata, undefined);
+  });
+
+  test('passes a wallet-address client through', async () => {
+    const { server, sent } = createServer();
+    const req = buildPaymentRequest();
+    req.setClientWalletAddress('https://client.example');
+
+    await callUnary(server, req);
+
+    assert.ok(sent[0] instanceof CreatePaymentCmd);
+    assert.equal(sent[0].payload.client, 'https://client.example');
+  });
+});
+
+describe('CreateQuoteRequest handler', () => {
+  test('passes a jwk client through', async () => {
+    const { server, sent } = createServer();
+    const req = new CreateQuoteRequest();
+    req.setId(randomUUID());
+    req.setWalletAddressId('wallet-1');
+    req.setWalletAddress('https://example.com/alice');
+    req.setPaymentIntentId(randomUUID());
+    const jwk = new JsonWebKey();
+    jwk.setKty('OKP');
+    jwk.setKid('key-1');
+    jwk.setUse('sig');
+    jwk.setAlg('EdDSA');
+    jwk.setCrv('Ed25519');
+    jwk.setX('abc');
+    req.setClientJwk(jwk);
+
+    await callUnary(server, req);
+
+    assert.ok(sent[0] instanceof CreateQuoteCmd);
+    assert.deepEqual(sent[0].payload.client, {
+      kty: 'OKP',
+      kid: 'key-1',
+      use: 'sig',
+      alg: 'EdDSA',
+      crv: 'Ed25519',
+      x: 'abc'
+    });
   });
 });

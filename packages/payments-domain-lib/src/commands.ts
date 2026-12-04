@@ -1,4 +1,9 @@
-import { AppErrorType, CommandMsg, CommandTopics } from 'common-types-lib';
+import {
+  AppErrorType,
+  CommandMsg,
+  CommandTopics,
+  IJsonWebKey
+} from 'common-types-lib';
 
 export abstract class PaymentIntentCommand extends CommandMsg {
   msgTopic: string = CommandTopics.PaymentCommands;
@@ -108,6 +113,7 @@ export type CreatePaymentIntentCmdPayload = {
   expiresAt?: string;
   incomingAmount?: number;
   metadata?: string;
+  client?: string | IJsonWebKey;
 };
 
 export class CreatePaymentIntentCmd extends PaymentIntentCommand {
@@ -144,6 +150,7 @@ export type CreateQuoteCmdPayload = {
   remotePaymentIntentUrl?: string;
   /** ISO timestamp. */
   createdAt?: string;
+  client?: string | IJsonWebKey;
 };
 
 export class CreateQuoteCmd extends PaymentIntentCommand {
@@ -168,6 +175,7 @@ export type CreatePaymentCmdPayload = {
   createdAt?: string;
   grantId?: string;
   metadata?: string;
+  client?: string | IJsonWebKey;
 };
 
 export class CreatePaymentCmd extends PaymentIntentCommand {

@@ -409,7 +409,8 @@ export class PaymentIntentAggregate {
         receiverWalletAddress,
         expiresAt,
         incomingAmount,
-        metadata
+        metadata,
+        client
       } = cmd.payload;
 
       if (this.paymentIntentMap.has(id)) {
@@ -450,7 +451,9 @@ export class PaymentIntentAggregate {
         undefined,
         undefined,
         undefined,
-        metadata ? JSON.parse(metadata) : undefined
+        metadata ? JSON.parse(metadata) : undefined,
+        PaymentIntentState.CREATED,
+        client
       );
 
       const paymentIntent = entity.toObject() as ILocalPaymentIntent;
@@ -543,7 +546,8 @@ export class PaymentIntentAggregate {
         debitAmount,
         paymentIntentId,
         remotePaymentIntentUrl: remoteUrl,
-        createdAt
+        createdAt,
+        client
       } = cmd.payload;
 
       const walletAddress = this.walletAddressMap.get(senderWalletAddressId);
@@ -600,7 +604,8 @@ export class PaymentIntentAggregate {
           debitAmount: debitAmount ? BigInt(debitAmount) : undefined,
           receiveAmount: receiveAmount ? BigInt(receiveAmount) : undefined,
           exchangeRate,
-          createdAt: createdAt ? new Date(createdAt) : undefined
+          createdAt: createdAt ? new Date(createdAt) : undefined,
+          client
         });
 
         this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
@@ -662,7 +667,8 @@ export class PaymentIntentAggregate {
         sourceAmount,
         debitAmount: debitAmount ? BigInt(debitAmount) : undefined,
         receiveAmount: receiveAmount ? BigInt(receiveAmount) : undefined,
-        createdAt: createdAt ? new Date(createdAt) : undefined
+        createdAt: createdAt ? new Date(createdAt) : undefined,
+        client
       });
 
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
@@ -740,7 +746,8 @@ export class PaymentIntentAggregate {
       createdAt,
       remotePaymentIntentUrl: remoteUrl,
       grantId,
-      metadata
+      metadata,
+      client
     } = cmd.payload;
 
     try {
@@ -791,7 +798,8 @@ export class PaymentIntentAggregate {
           debitAmount: debitAmount ? BigInt(debitAmount) : undefined,
           createdAt: createdAt ? new Date(createdAt) : undefined,
           grantId,
-          metadata: metadata ? JSON.parse(metadata) : undefined
+          metadata: metadata ? JSON.parse(metadata) : undefined,
+          client
         });
       } else if (quoteId) {
         payment = paymentIntent.addRemotePaymentFromQuote({
@@ -805,7 +813,8 @@ export class PaymentIntentAggregate {
           },
           createdAt: createdAt ? new Date(createdAt) : undefined,
           grantId,
-          metadata: metadata ? JSON.parse(metadata) : undefined
+          metadata: metadata ? JSON.parse(metadata) : undefined,
+          client
         });
       } else {
         // Quoteless remote payment is fixed-send only. The intent was imported
@@ -846,7 +855,8 @@ export class PaymentIntentAggregate {
           peerId: peer.peerId,
           createdAt: createdAt ? new Date(createdAt) : undefined,
           grantId,
-          metadata: metadata ? JSON.parse(metadata) : undefined
+          metadata: metadata ? JSON.parse(metadata) : undefined,
+          client
         });
       }
 

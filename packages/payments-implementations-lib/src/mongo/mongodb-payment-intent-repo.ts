@@ -232,6 +232,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
             };
           if (p.metadata != null) doc.metadata = p.metadata;
           if (p.remoteUrl != null) doc.remoteUrl = p.remoteUrl;
+          if (p.client != null) doc.client = p.client;
           return doc;
         })
       );
@@ -302,7 +303,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         destinationIlpAddress: doc.destinationIlpAddress,
         remoteUrl: doc.remoteUrl,
         quotes: doc.quotes.map((quote) => ({ ...quote })),
-        metadata: doc.metadata
+        metadata: doc.metadata,
+        client: doc.client
       }));
     } catch (err) {
       this._logger.error(err);
@@ -356,6 +358,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         // pending remote quote's peer/source/sender fields).
         quotes: doc.quotes.map((quote) => ({ ...quote })),
         metadata: doc.metadata,
+        client: doc.client,
         sentPayments: paymentDocs
           .filter((p) => p.paymentIntentId === doc.id)
           .map((payment) => toSentPayment(payment, doc.destination)),
@@ -448,7 +451,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
           destinationIlpAddress: doc.destinationIlpAddress,
           remoteUrl: doc.remoteUrl,
           quotes: doc.quotes.map((quote) => ({ ...quote })),
-          metadata: doc.metadata
+          metadata: doc.metadata,
+          client: doc.client
         }))
       };
     } catch (err) {
@@ -501,7 +505,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
           cancelledAt: payment.cancelledAt,
           cancelReason: payment.cancelReason,
           metadata: payment.metadata,
-          peerId: payment.peerId
+          peerId: payment.peerId,
+          client: payment.client
         }))
       };
     } catch (err) {
@@ -580,7 +585,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
           receiveAmount: payment.receiveAmount,
           sentAmount: payment.sentAmount,
           metadata: payment.metadata,
-          peerId: isRemoteSentPayment(payment) ? payment.peerId : undefined
+          peerId: isRemoteSentPayment(payment) ? payment.peerId : undefined,
+          ...(payment.client != null ? { client: payment.client } : {})
         });
       }
     }

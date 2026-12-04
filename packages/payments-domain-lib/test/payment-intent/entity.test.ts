@@ -24,6 +24,7 @@ import {
 import {
   IPaymentIntent,
   PaymentIntentDestination,
+  PaymentIntentState,
   SentPaymentState
 } from '../../src/payment-intent/interfaces';
 
@@ -49,6 +50,68 @@ describe('PaymentIntent Entity', () => {
         paymentIntent.expiresAt.getTime(),
         new Date(now + 1000 * 60 * 60 * 24 * 30).getTime() // Default expiry is 30 days
       );
+    });
+
+    it('keeps the creating client on the intent, quote, and payment', () => {
+      const walletClient = 'https://client.example';
+      const keyClient = {
+        kty: 'OKP',
+        kid: 'key-1',
+        alg: 'EdDSA',
+        crv: 'Ed25519',
+        x: 'abc'
+      };
+      const paymentIntent = PaymentIntent.create(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        'receiver',
+        PaymentIntentDestination.LOCAL,
+        'USD',
+        2,
+        null,
+        null,
+        0n,
+        undefined,
+        undefined,
+        undefined,
+        PaymentIntentState.CREATED,
+        walletClient
+      );
+
+      const quote = paymentIntent.addLocalQuote({
+        id: crypto.randomUUID(),
+        debitAmount: 200n,
+        exchangeRate: 1,
+        senderWalletAddress: {
+          id: crypto.randomUUID(),
+          address: 'sender',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        client: keyClient
+      });
+
+      const payment = paymentIntent.addLocalPayment({
+        id: crypto.randomUUID(),
+        senderWalletAddress: {
+          id: crypto.randomUUID(),
+          address: 'sender',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        exchangeRate: 1,
+        debitAmount: 100n,
+        client: walletClient
+      });
+
+      assert.equal(paymentIntent.client, walletClient);
+      assert.deepEqual(quote.client, keyClient);
+      assert.equal(payment.client, walletClient);
+
+      const restored = PaymentIntent.fromObject(paymentIntent.toObject());
+      assert.equal(restored.client, walletClient);
+      assert.deepEqual(restored.quotes[0].client, keyClient);
+      assert.equal(restored.sentPayments[0].client, walletClient);
     });
 
     it('throws InvalidPaymentIntentExpiryError if expiry is in the past', () => {

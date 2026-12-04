@@ -1179,6 +1179,9 @@ importers:
       '@grpc/grpc-js':
         specifier: ~1.14.3
         version: 1.14.3
+      common-types-lib:
+        specifier: workspace:*
+        version: link:../common-types-lib
       payments-public-types-lib:
         specifier: workspace:*
         version: link:../payments-public-types-lib

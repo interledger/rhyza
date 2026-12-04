@@ -32,6 +32,7 @@ import {
   GetPaymentsPageRequest,
   GetPaymentsPageResponse,
   Amount,
+  JsonWebKey,
   PaymentIntent,
   Payment,
   HealthCheckRequest,
@@ -53,6 +54,7 @@ import {
 } from 'payments-domain-lib';
 import {
   AppErrorType,
+  IJsonWebKey,
   ILogger,
   IMessage,
   InvalidArgument,
@@ -244,7 +246,8 @@ export class PaymentsServiceServer {
             ? call.request.getIncomingAmount()
             : undefined,
           expiresAt: call.request.getExpiresAt(),
-          metadata: call.request.getMetadata()
+          metadata: call.request.getMetadata(),
+          client: this._clientFromRequest(call.request)
         },
         commandId
       );
@@ -288,7 +291,8 @@ export class PaymentsServiceServer {
           receiveAmount: receiveAmount ? receiveAmount : undefined,
           debitAmount: debitAmount ? debitAmount : undefined,
           remotePaymentIntentUrl: remotePaymentIntentUrl || undefined,
-          createdAt: call.request.getCreatedAt() || undefined
+          createdAt: call.request.getCreatedAt() || undefined,
+          client: this._clientFromRequest(call.request)
         },
         commandId
       );
@@ -315,7 +319,8 @@ export class PaymentsServiceServer {
             call.request.getRemotePaymentIntentUrl() || undefined,
           createdAt: call.request.getCreatedAt() || undefined,
           grantId: call.request.getGrantId() || undefined,
-          metadata: call.request.getMetadata() || undefined
+          metadata: call.request.getMetadata() || undefined,
+          client: this._clientFromRequest(call.request)
         },
         commandId
       );
@@ -901,6 +906,30 @@ export class PaymentsServiceServer {
         `Unknown response event — msgName: ${message.msgName}, requestId: ${requestId}`
       );
     }
+  }
+
+  private _clientFromRequest(request: {
+    getClientJwk(): JsonWebKey | undefined;
+    hasClientWalletAddress(): boolean;
+    getClientWalletAddress(): string;
+  }): string | IJsonWebKey | undefined {
+    const jwk = request.getClientJwk();
+    if (jwk) {
+      const use = jwk.getUse();
+      return {
+        kty: jwk.getKty(),
+        kid: jwk.getKid(),
+        ...(use ? { use } : {}),
+        alg: jwk.getAlg(),
+        crv: jwk.getCrv(),
+        x: jwk.getX()
+      };
+    }
+    if (request.hasClientWalletAddress()) {
+      const walletAddress = request.getClientWalletAddress();
+      return walletAddress || undefined;
+    }
+    return undefined;
   }
 
   private _toServiceError(payload: {

@@ -87,6 +87,15 @@ message Payment {
  * Payment Intent messages
  */
 
+message JsonWebKey {
+  string kty = 1;
+  string kid = 2;
+  optional string use = 3;
+  string alg = 4;
+  string crv = 5;
+  string x = 6;
+}
+
 // Request to create a new payment intent.
 message CreatePaymentIntentRequest {
   string id = 1;
@@ -95,6 +104,10 @@ message CreatePaymentIntentRequest {
   optional uint64 incoming_amount = 4;
   optional string expires_at = 5;
   optional string metadata = 6;
+  oneof client {
+    string client_wallet_address = 7;
+    JsonWebKey client_jwk = 8;
+  }
 }
 
 // Response containing the ID of the created payment intent.
@@ -144,6 +157,10 @@ message CreateQuoteRequest {
   optional uint64 receive_amount = 6;
   optional string remote_payment_intent_url = 7;
   optional string created_at = 8;
+  oneof client {
+    string client_wallet_address = 9;
+    JsonWebKey client_jwk = 10;
+  }
 }
 
 // Response containing the created quote details.
@@ -178,6 +195,10 @@ message CreatePaymentRequest {
   optional string grant_id = 8;
   optional string metadata = 9;
   optional string created_at = 10;
+  oneof client {
+    string client_wallet_address = 11;
+    JsonWebKey client_jwk = 12;
+  }
 }
 
 // Response containing the ID of the created payment.

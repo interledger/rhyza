@@ -1,5 +1,6 @@
 import * as grpc from '@grpc/grpc-js';
 import { ServiceError, status } from '@grpc/grpc-js';
+import { IJsonWebKey } from 'common-types-lib';
 import { randomUUID } from 'node:crypto';
 import { createServiceError } from './errors';
 import {
@@ -23,6 +24,7 @@ import {
   GetPaymentIntentsPageRequest as PbGetPaymentIntentsPageRequest,
   GetPaymentsPageRequest as PbGetPaymentsPageRequest,
   Amount as PbAmount,
+  JsonWebKey as PbJsonWebKey,
   PaymentIntent as PbPaymentIntent,
   Payment as PbPayment,
   CancelPaymentRequest as PbCancelPaymentRequest,
@@ -98,7 +100,8 @@ export class PaymentsClient {
     receiverWalletAddress: string,
     incomingAmount?: number,
     expiresAt?: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    client?: string | IJsonWebKey
   ): Promise<CreatePaymentIntentResult> {
     const request = new PbCreatePaymentIntentRequest();
     request.setId(id);
@@ -114,6 +117,7 @@ export class PaymentsClient {
     if (metadata !== undefined) {
       request.setMetadata(JSON.stringify(metadata));
     }
+    setRequestClient(request, client);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.createPaymentIntent(
@@ -192,7 +196,8 @@ export class PaymentsClient {
     senderWalletAddress: string,
     debitAmount?: number,
     receiveAmount?: number,
-    createdAt?: string
+    createdAt?: string,
+    client?: string | IJsonWebKey
   ): Promise<CreateQuoteResult> {
     let paymentIntentId: string;
     let remotePaymentIntentUrl: string | undefined;
@@ -236,6 +241,7 @@ export class PaymentsClient {
     if (createdAt) {
       request.setCreatedAt(createdAt);
     }
+    setRequestClient(request, client);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.createQuote(
@@ -284,7 +290,8 @@ export class PaymentsClient {
     debitAmount?: number,
     createdAt?: string,
     grantId?: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    client?: string | IJsonWebKey
   ): Promise<CreatePaymentResult> {
     let paymentIntentId: string;
     let remotePaymentIntentUrl: string | undefined;
@@ -340,6 +347,7 @@ export class PaymentsClient {
     if (metadata) {
       request.setMetadata(JSON.stringify(metadata));
     }
+    setRequestClient(request, client);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.createPayment(
@@ -749,4 +757,28 @@ export class PaymentsClient {
       assetScale: pbAmount.getAssetScale()
     };
   }
+}
+
+type ClientRequest = {
+  setClientWalletAddress(value: string): unknown;
+  setClientJwk(value?: PbJsonWebKey): unknown;
+};
+
+function setRequestClient(
+  request: ClientRequest,
+  client?: string | IJsonWebKey
+): void {
+  if (client === undefined) return;
+  if (typeof client === 'string') {
+    request.setClientWalletAddress(client);
+    return;
+  }
+  const jwk = new PbJsonWebKey();
+  jwk.setKty(client.kty);
+  jwk.setKid(client.kid);
+  if (client.use) jwk.setUse(client.use);
+  jwk.setAlg(client.alg);
+  jwk.setCrv(client.crv);
+  jwk.setX(client.x);
+  request.setClientJwk(jwk);
 }

@@ -1,3 +1,4 @@
+import { IJsonWebKey } from 'common-types-lib';
 import {
   DuplicatePaymentIdError,
   InvalidPaymentAmountError,
@@ -65,6 +66,7 @@ class Quote implements IBaseQuote {
   private _route: IQuoteRoute | undefined;
   private _request: QuoteRequest;
   private _outcome: QuoteOutcome;
+  private _client?: string | IJsonWebKey;
 
   private constructor(args: {
     id: string;
@@ -74,6 +76,7 @@ class Quote implements IBaseQuote {
     route: IQuoteRoute | undefined;
     request: QuoteRequest;
     outcome: QuoteOutcome;
+    client?: string | IJsonWebKey;
   }) {
     this._id = args.id;
     this._senderWalletAddress = args.senderWalletAddress;
@@ -82,6 +85,7 @@ class Quote implements IBaseQuote {
     this._route = args.route;
     this._request = args.request;
     this._outcome = args.outcome;
+    this._client = args.client;
   }
 
   static createPending(args: {
@@ -91,6 +95,7 @@ class Quote implements IBaseQuote {
     createdAt: Date;
     route?: IQuoteRoute;
     request?: QuoteRequest;
+    client?: string | IJsonWebKey;
   }): Quote {
     return new Quote({
       ...args,
@@ -107,6 +112,7 @@ class Quote implements IBaseQuote {
       senderWalletAddressId: obj.senderWalletAddressId,
       createdAt: obj.createdAt ?? new Date(),
       route: obj.route,
+      client: obj.client,
       request:
         obj.state === 'PENDING'
           ? { debitAmount: obj.debitAmount, receiveAmount: obj.receiveAmount }
@@ -144,7 +150,8 @@ class Quote implements IBaseQuote {
       senderWalletAddress: this._senderWalletAddress,
       senderWalletAddressId: this._senderWalletAddressId,
       createdAt: this._createdAt,
-      route: this._route
+      route: this._route,
+      ...(this._client !== undefined ? { client: this._client } : {})
     };
   }
 
@@ -339,6 +346,7 @@ type BaseSentPaymentArgs = {
   cancelReason?: string;
   grantId?: string;
   metadata?: Record<string, unknown>;
+  client?: string | IJsonWebKey;
 };
 
 /** Fields and transitions shared by every payment, whatever it routes over. */
@@ -358,6 +366,7 @@ abstract class BaseSentPayment {
   protected _cancelReason?: string;
   protected _grantId?: string;
   protected _metadata?: Record<string, unknown>;
+  protected _client?: string | IJsonWebKey;
 
   protected constructor(args: BaseSentPaymentArgs) {
     this._id = args.id;
@@ -375,6 +384,7 @@ abstract class BaseSentPayment {
     this._cancelReason = args.cancelReason;
     this._grantId = args.grantId;
     this._metadata = args.metadata;
+    this._client = args.client;
   }
 
   abstract get destination(): PaymentIntentDestination;
@@ -416,7 +426,8 @@ abstract class BaseSentPayment {
       cancelledAt: this._cancelledAt,
       cancelReason: this._cancelReason,
       grantId: this._grantId,
-      metadata: this._metadata
+      metadata: this._metadata,
+      ...(this._client !== undefined ? { client: this._client } : {})
     };
   }
 
@@ -494,6 +505,7 @@ class LocalSentPayment extends BaseSentPayment {
     createdAt?: Date;
     grantId?: string;
     metadata?: Record<string, unknown>;
+    client?: string | IJsonWebKey;
   }): LocalSentPayment {
     return new LocalSentPayment({
       ...args,
@@ -585,6 +597,7 @@ class RemoteSentPayment extends BaseSentPayment {
     createdAt?: Date;
     grantId?: string;
     metadata?: Record<string, unknown>;
+    client?: string | IJsonWebKey;
   }): RemoteSentPayment {
     return new RemoteSentPayment({
       ...args,
@@ -865,6 +878,7 @@ export class PaymentIntent implements IPaymentIntent {
   private _destinationIlpAddress: string | undefined;
   private _remoteUrl: string | undefined;
   private _metadata: Record<string, unknown> | undefined;
+  private _client?: string | IJsonWebKey;
 
   private constructor(
     id: string,
@@ -883,7 +897,8 @@ export class PaymentIntent implements IPaymentIntent {
     inboundPayments: InboundPayment[] = [],
     destinationIlpAddress?: string,
     remoteUrl?: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    client?: string | IJsonWebKey
   ) {
     this._id = id;
     this._receiverWalletAddressId = receiverWalletAddressId;
@@ -904,6 +919,7 @@ export class PaymentIntent implements IPaymentIntent {
     this._destinationIlpAddress = destinationIlpAddress;
     this._remoteUrl = remoteUrl;
     this._metadata = metadata;
+    this._client = client;
   }
 
   static create(
@@ -919,7 +935,8 @@ export class PaymentIntent implements IPaymentIntent {
     destinationIlpAddress?: string,
     remoteUrl?: string,
     metadata?: Record<string, unknown>,
-    state: PaymentIntentState = PaymentIntentState.CREATED
+    state: PaymentIntentState = PaymentIntentState.CREATED,
+    client?: string | IJsonWebKey
   ): PaymentIntent {
     if (destination === 'LOCAL' && !receiverWalletAddressId) {
       throw new InvalidPaymentIntentError(
@@ -970,7 +987,8 @@ export class PaymentIntent implements IPaymentIntent {
       undefined,
       destinationIlpAddress,
       remoteUrl,
-      metadata
+      metadata,
+      client
     );
   }
 
@@ -996,7 +1014,8 @@ export class PaymentIntent implements IPaymentIntent {
       obj.inboundPayments.map((rp) => InboundPayment.fromObject(rp)),
       obj.destinationIlpAddress,
       obj.remoteUrl,
-      obj.metadata
+      obj.metadata,
+      obj.client
     );
   }
 
@@ -1018,7 +1037,8 @@ export class PaymentIntent implements IPaymentIntent {
       inboundPayments: this._inboundPayments.map((rp) => rp.toObject()),
       destinationIlpAddress: this._destinationIlpAddress,
       remoteUrl: this._remoteUrl,
-      metadata: this._metadata
+      metadata: this._metadata,
+      ...(this._client !== undefined ? { client: this._client } : {})
     };
   }
 
@@ -1034,6 +1054,7 @@ export class PaymentIntent implements IPaymentIntent {
       assetScale: number;
     };
     createdAt?: Date;
+    client?: string | IJsonWebKey;
   }): ICompletedQuote {
     const {
       id,
@@ -1041,7 +1062,8 @@ export class PaymentIntent implements IPaymentIntent {
       receiveAmount,
       senderWalletAddress,
       exchangeRate: unscaledExchangeRate,
-      createdAt
+      createdAt,
+      client
     } = args;
 
     if (this.state !== 'CREATED') {
@@ -1093,7 +1115,8 @@ export class PaymentIntent implements IPaymentIntent {
       id,
       senderWalletAddress: senderWalletAddress.address,
       senderWalletAddressId: senderWalletAddress.id,
-      createdAt: createdAt ?? new Date()
+      createdAt: createdAt ?? new Date(),
+      client
     });
     const completed = quote.complete({
       debitAmount: quoteDebitAmount,
@@ -1120,6 +1143,7 @@ export class PaymentIntent implements IPaymentIntent {
     debitAmount?: bigint;
     receiveAmount?: bigint;
     createdAt?: Date;
+    client?: string | IJsonWebKey;
   }): IPendingQuote {
     const {
       id,
@@ -1129,7 +1153,8 @@ export class PaymentIntent implements IPaymentIntent {
       peerAssetScale,
       sourceAmount,
       debitAmount,
-      createdAt
+      createdAt,
+      client
     } = args;
     const senderAssetCode = senderWalletAddress.assetCode;
     const receiveAmount =
@@ -1171,7 +1196,8 @@ export class PaymentIntent implements IPaymentIntent {
         sourceAmount,
         senderAssetCode
       },
-      request: { debitAmount, receiveAmount }
+      request: { debitAmount, receiveAmount },
+      client
     });
     this._quotes.push(quote);
     return quote.toObject() as IPendingQuote;
@@ -1263,6 +1289,7 @@ export class PaymentIntent implements IPaymentIntent {
     debitAmount?: bigint;
     createdAt?: Date;
     metadata?: Record<string, unknown>;
+    client?: string | IJsonWebKey;
   }): ILocalSentPayment {
     if (this._destination !== 'LOCAL') {
       throw new PaymentIntentInvalidState(
@@ -1278,7 +1305,8 @@ export class PaymentIntent implements IPaymentIntent {
       debitAmount,
       exchangeRate: unscaledExchangeRate,
       createdAt,
-      metadata
+      metadata,
+      client
     } = args;
 
     if (this.state !== 'CREATED') {
@@ -1374,7 +1402,8 @@ export class PaymentIntent implements IPaymentIntent {
       quoteId,
       createdAt,
       grantId,
-      metadata
+      metadata,
+      client
     });
 
     this._sentPayments.push(payment);
@@ -1469,6 +1498,7 @@ export class PaymentIntent implements IPaymentIntent {
     createdAt?: Date;
     grantId?: string;
     metadata?: Record<string, unknown>;
+    client?: string | IJsonWebKey;
   }): IRemoteSentPayment {
     const {
       id,
@@ -1477,7 +1507,8 @@ export class PaymentIntent implements IPaymentIntent {
       peerId,
       createdAt,
       grantId,
-      metadata
+      metadata,
+      client
     } = args;
 
     this._assertCanAddRemotePayment(id);
@@ -1494,6 +1525,7 @@ export class PaymentIntent implements IPaymentIntent {
       createdAt,
       grantId,
       metadata,
+      client,
       peerId
     });
 
@@ -1514,9 +1546,17 @@ export class PaymentIntent implements IPaymentIntent {
     createdAt?: Date;
     grantId?: string;
     metadata?: Record<string, unknown>;
+    client?: string | IJsonWebKey;
   }): IRemoteSentPayment {
-    const { id, quoteId, senderWalletAddress, createdAt, grantId, metadata } =
-      args;
+    const {
+      id,
+      quoteId,
+      senderWalletAddress,
+      createdAt,
+      grantId,
+      metadata,
+      client
+    } = args;
 
     this._assertCanAddRemotePayment(id);
 
@@ -1569,6 +1609,7 @@ export class PaymentIntent implements IPaymentIntent {
       createdAt,
       grantId,
       metadata,
+      client,
       // remote quote should always have peerId
       peerId: this._assertQuoteRoute(quote).peerId
     });
@@ -1975,5 +2016,9 @@ export class PaymentIntent implements IPaymentIntent {
 
   get metadata(): Record<string, unknown> | undefined {
     return this._metadata;
+  }
+
+  get client(): string | IJsonWebKey | undefined {
+    return this._client;
   }
 }

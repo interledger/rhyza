@@ -1,4 +1,4 @@
-import { IPage, IPageOpts } from 'common-types-lib';
+import { IJsonWebKey, IPage, IPageOpts } from 'common-types-lib';
 
 import {
   PaymentIntentState,
@@ -41,6 +41,8 @@ export interface IBaseQuote {
    * quote.
    */
   route?: IQuoteRoute;
+  /** Grant client that created the quote. A wallet address or a directed-identity key. */
+  client?: string | IJsonWebKey;
 }
 
 export interface IPendingQuote extends IBaseQuote {
@@ -82,6 +84,8 @@ interface IBaseSentPayment {
   cancelledAt?: Date;
   cancelReason?: string;
   metadata?: Record<string, unknown>;
+  /** Grant client that created the payment. A wallet address or a directed-identity key. */
+  client?: string | IJsonWebKey;
 }
 
 export interface ILocalSentPayment extends IBaseSentPayment {
@@ -164,6 +168,8 @@ export interface IPaymentIntent {
   destinationIlpAddress?: string;
   remoteUrl?: string;
   metadata?: Record<string, unknown>;
+  /** Grant client that created the payment intent. A wallet address or a directed-identity key. */
+  client?: string | IJsonWebKey;
 }
 
 export interface ILocalPaymentIntent extends IPaymentIntent {
