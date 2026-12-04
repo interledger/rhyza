@@ -1501,6 +1501,9 @@ describe('E2E tests', () => {
             tlvData: CARD_TLV_DATA,
             requestId
           });
+          assert.ok(
+            Date.parse(requested.cardAuthorizationDeadline) > Date.now()
+          );
         }
       );
 
@@ -2047,6 +2050,7 @@ interface CardAuthorizationRequestedData {
   client: string;
   limits: { receiver: string; receiveAmount: Amount };
   cardAuthorization: CardAuthorization;
+  cardAuthorizationDeadline: string;
 }
 
 interface CardAuthorizationFailedData {

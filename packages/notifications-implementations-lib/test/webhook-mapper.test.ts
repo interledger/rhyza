@@ -100,7 +100,8 @@ describe('notificationToWebhookBody', () => {
             assetCode: 'USD',
             assetScale: 2
           },
-          cardAuthorization
+          cardAuthorization,
+          cardAuthorizationDeadline: '2026-01-01T00:00:10.000Z'
         }
       }
     );
@@ -116,7 +117,8 @@ describe('notificationToWebhookBody', () => {
           receiver: 'https://merchant.example/incoming-payments/1',
           receiveAmount: { value: '100', assetCode: 'USD', assetScale: 2 }
         },
-        cardAuthorization
+        cardAuthorization,
+        cardAuthorizationDeadline: '2026-01-01T00:00:10.000Z'
       }
     });
   });

@@ -464,11 +464,12 @@ export class GrantAggregate {
 
       const { id } = cmd.payload;
       const input = this.toCreateGrantInput(cmd);
+      const cardAuthorizationDeadline = new Date(
+        cmd.payload.cardAuthorizationDeadline
+      );
       const entity = GrantEntity.createCardAuthorization({
         ...input,
-        cardAuthorizationDeadline: new Date(
-          cmd.payload.cardAuthorizationDeadline
-        )
+        cardAuthorizationDeadline
       });
 
       this.grantMap.set(id, entity);
@@ -489,7 +490,8 @@ export class GrantAggregate {
           identifier: cardAccess.identifier,
           client: entity.client,
           limits: cardAccess.limits as IAccessLimit,
-          cardAuthorization: cardAccess.cardAuthorization
+          cardAuthorization: cardAccess.cardAuthorization,
+          cardAuthorizationDeadline: cardAuthorizationDeadline.toISOString()
         },
         cmd.requestId
       );

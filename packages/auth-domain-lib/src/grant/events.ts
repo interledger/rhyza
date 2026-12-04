@@ -541,6 +541,7 @@ export interface CardAuthorizationRequestedPayload {
   client?: string | IJsonWebKey;
   limits: IAccessLimit;
   cardAuthorization: ICardAuthorization;
+  cardAuthorizationDeadline: string;
 }
 
 export class CardAuthorizationRequestedEvent extends AuthDomainEvent {

@@ -643,7 +643,10 @@ describe('GrantAggregate.handleBatch', () => {
               identifier: cardAccess.identifier,
               client: cmd.payload.client,
               limits: cardAccess.limits,
-              cardAuthorization: cardAccess.cardAuthorization
+              cardAuthorization: cardAccess.cardAuthorization,
+              cardAuthorizationDeadline: new Date(
+                cmd.payload.cardAuthorizationDeadline
+              ).toISOString()
             }
           );
         });

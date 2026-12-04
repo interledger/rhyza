@@ -32,6 +32,7 @@ interface CardAuthorizationRequestedPayload {
     pinBlock?: string;
     pwk?: { key: string; kvc: string; iv: string };
   };
+  cardAuthorizationDeadline: string;
 }
 
 // The auth BC's CardAuthorizationFailedEvent payload.
@@ -145,7 +146,8 @@ function getWebhookData(type: NotificationType, data: Record<string, unknown>) {
             assetScale: cardData.limits.assetScale
           }
         },
-        cardAuthorization: cardData.cardAuthorization
+        cardAuthorization: cardData.cardAuthorization,
+        cardAuthorizationDeadline: cardData.cardAuthorizationDeadline
       };
     }
 

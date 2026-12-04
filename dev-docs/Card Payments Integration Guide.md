@@ -99,7 +99,7 @@ The merchant's ASE runs Rhyza, which sends a `payment_intent.completed` webhook 
 
 ## Issuer ASE: deciding a card authorization
 
-The issuer ASE gets a `card_authorization.requested` webhook at its `WEBHOOK_URL`. It must answer with one Admin API call before the timeout, 10 seconds by default from when the grant was requested. Rhyza never decides on its own.
+The issuer ASE gets a `card_authorization.requested` webhook at its `WEBHOOK_URL`. It must answer with one Admin API call before `data.cardAuthorizationDeadline`, 10 seconds by default from when the grant was requested. Rhyza never decides on its own.
 
 ```json
 {
@@ -118,7 +118,8 @@ The issuer ASE gets a `card_authorization.requested` webhook at its `WEBHOOK_URL
       "requestId": "018f8d31-...",
       "pinBlock": "...",
       "pwk": { "key": "...", "kvc": "...", "iv": "..." }
-    }
+    },
+    "cardAuthorizationDeadline": "2026-12-04T12:00:10.000Z"
   }
 }
 ```
@@ -126,6 +127,7 @@ The issuer ASE gets a `card_authorization.requested` webhook at its `WEBHOOK_URL
 - The webhook is sent once, with no retries, since the POS is waiting. If delivery fails, the request ends as a timeout.
 - `data.id` is the grant id. Keep it: the decision call, `grant.revoked` and the payment webhooks all refer to it.
 - `pinBlock` and `pwk` are only present when a PIN was captured.
+- `cardAuthorizationDeadline` is when the decision is due. A decision after it is rejected, so a webhook that arrives late can be skipped.
 
 Then, with the grant id from the webhook:
 

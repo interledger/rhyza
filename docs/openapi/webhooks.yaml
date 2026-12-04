@@ -532,6 +532,7 @@ components:
                 - id
                 - limits
                 - cardAuthorization
+                - cardAuthorizationDeadline
               properties:
                 id:
                   type: string
@@ -586,6 +587,12 @@ components:
                           type: string
                         iv:
                           type: string
+                cardAuthorizationDeadline:
+                  type: string
+                  format: date-time
+                  description: >-
+                    When the issuer's decision is due. An approve or decline call after it is rejected, and the
+                    card grant request has already failed with a timeout.
     cardAuthorizationFailedEvent:
       allOf:
         - $ref: '#/components/schemas/webhookEvent'

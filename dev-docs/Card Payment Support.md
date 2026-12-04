@@ -109,7 +109,7 @@ These validations are prechecks, handled like a failed HTTP message signature (s
 ## Issuer authorization
 
 - Rhyza asks the issuer ASE through a new webhook, `card_authorization.requested`, sent through the existing notifications pipeline.  
-- The webhook payload contains the grant id, the wallet address `identifier`, `limits` (`receiver`, `receiveAmount`), `client`, and `cardAuthorization` (`tlvData`, `pinBlock`, `pwk`, `requestId`).  
+- The webhook payload contains the grant id, the wallet address `identifier`, `limits` (`receiver`, `receiveAmount`), `client`, `cardAuthorization` (`tlvData`, `pinBlock`, `pwk`, `requestId`), and `cardAuthorizationDeadline`, the grant's decision deadline.  
 - The issuer ASE responds with a callback to one of two new admin API endpoints: `POST /grants/:id/approve-card-authorization` or `POST /grants/:id/decline-card-authorization`. Both carry the result `tlvData` (response code, authorization code, response cryptogram).  
 - `open-payments-auth-service` calls a new `createGrantWithCardAuthorization` RPC on `auth-api-service`, separate from `createGrant`. The RPC waits for a `CardAuthorizationGrantApprovedEvent` or `CardAuthorizationGrantDeclinedEvent` on the grant, or until a configurable timeout passes (default 10 seconds). Because it waits on events, it doesn't matter which `admin-api-service` instance receives the callback.  
 - The grant stays `PENDING` until the callback arrives.  
