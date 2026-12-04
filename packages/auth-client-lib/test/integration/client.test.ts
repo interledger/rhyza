@@ -11,6 +11,7 @@ import {
 import {
   AuthClient,
   AccessItem,
+  CreateGrantOptions,
   GrantFinish,
   SubjectId,
   AccessLimits,
@@ -97,23 +98,24 @@ describe('Auth Client', () => {
 
   async function createInteractiveGrant(
     keys: ReturnType<typeof generateTestKeys> = generateTestKeys(),
-    options: { withFinish?: boolean } = {}
+    options: { withFinish?: boolean; withSubjectIdsOnly?: boolean } = {}
   ) {
     const signatureData = await signedSignatureData(
       keys.privateKey,
       keys.publicKey.kid
     );
 
-    const createOptions: {
-      access: AccessItem[];
-      start: string[];
-      finish?: GrantFinish;
-    } = {
-      access: [
-        makeAccessItem({ type: 'OUTGOING_PAYMENT', actions: ['CREATE'] })
-      ],
-      start: ['redirect']
-    };
+    const createOptions: CreateGrantOptions = options.withSubjectIdsOnly
+      ? {
+          subjectIds: [{ format: 'email', id: 'alice@example.com' }],
+          start: ['redirect']
+        }
+      : {
+          access: [
+            makeAccessItem({ type: 'OUTGOING_PAYMENT', actions: ['CREATE'] })
+          ],
+          start: ['redirect']
+        };
 
     if (options.withFinish) {
       createOptions.finish = {
@@ -176,11 +178,6 @@ describe('Auth Client', () => {
         keys.publicKey.kid
       );
 
-      const subjectId: SubjectId = {
-        format: 'uri',
-        id: 'https://wallet.com/alice'
-      };
-
       const access = makeAccessItem({
         type: 'INCOMING_PAYMENT',
         actions: ['CREATE']
@@ -190,7 +187,6 @@ describe('Auth Client', () => {
         signatureData,
         {
           access: [access],
-          subjectIds: [subjectId],
           start: ['redirect']
         }
       );
@@ -203,7 +199,6 @@ describe('Auth Client', () => {
       assert.ok(result.continueId);
       assert.ok(result.continueToken);
       assert.deepStrictEqual(result.access, [access]);
-      assert.deepStrictEqual(result.subjectIds, [subjectId]);
     });
 
     test('create interactive grant', async () => {
@@ -234,11 +229,17 @@ describe('Auth Client', () => {
         })
       ];
 
+      const subjectId: SubjectId = {
+        format: 'uri',
+        id: 'https://wallet.com/alice'
+      };
+
       const result = await authClient.createGrant(
         registerWalletAddress(keys.publicKey, `Test Client ${randomUUID()}`),
         signatureData,
         {
           access,
+          subjectIds: [subjectId],
           finish,
           start: ['redirect']
         }
@@ -253,6 +254,7 @@ describe('Auth Client', () => {
       assert.equal(result.accessTokenManagementId, undefined);
       assert.equal(result.accessTokenExpiresIn, undefined);
       assert.deepStrictEqual(result.access, access);
+      assert.deepStrictEqual(result.subjectIds, [subjectId]);
     });
 
     test('invalid signature is rejected', async () => {
@@ -640,6 +642,46 @@ describe('Auth Client', () => {
       assert.notEqual(result.continueToken, created.continueToken);
       assert.notEqual(result.continueId, created.continueId);
       assert.equal(result.continueWaitSeconds, 5);
+      assert.equal(result.accessTokenValue, undefined);
+      assert.equal(result.accessTokenManagementId, undefined);
+      assert.equal(result.accessTokenExpiresIn, undefined);
+    });
+
+    test('continues a grant with subjectIds and no access without issuing an access token', async () => {
+      const keys = generateTestKeys();
+      const created = await createInteractiveGrant(keys, {
+        withSubjectIdsOnly: true
+      });
+
+      const { nonce } = await authClient.startInteraction(created.id);
+      await authClient.acceptInteraction(created.id);
+      const { interactRef } = await authClient.finishInteraction(
+        created.id,
+        nonce
+      );
+
+      // We must wait at least 5 seconds before continuing grant
+      await new Promise((resolve) => setTimeout(resolve, 5_100));
+
+      const signatureData = await signedSignatureData(
+        keys.privateKey,
+        keys.publicKey.kid
+      );
+
+      const result = await authClient.continueGrant(
+        created.id,
+        signatureData,
+        created.continueId,
+        created.continueToken,
+        interactRef
+      );
+
+      assert.ok(result);
+      assert.equal(result.id, created.id);
+      assert.deepStrictEqual(result.access, []);
+      assert.deepStrictEqual(result.subjectIds, [
+        { format: 'email', id: 'alice@example.com' }
+      ]);
       assert.equal(result.accessTokenValue, undefined);
       assert.equal(result.accessTokenManagementId, undefined);
       assert.equal(result.accessTokenExpiresIn, undefined);
