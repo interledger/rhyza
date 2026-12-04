@@ -30,7 +30,6 @@ test('sends notification to webhook', async () => {
     const notification = new Notification(
       randomUUID(),
       NotificationType.PaymentCreated,
-      WEBHOOK_URL,
       {
         data: {
           id: randomUUID(),

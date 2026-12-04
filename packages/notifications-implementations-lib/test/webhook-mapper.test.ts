@@ -89,7 +89,6 @@ describe('notificationToWebhookBody', () => {
     const notification = new Notification(
       id,
       NotificationType.CardAuthorizationRequested,
-      'https://fsp.example/webhooks',
       {
         data: {
           id: grantId,
@@ -127,7 +126,6 @@ describe('notificationToWebhookBody', () => {
     const notification = new Notification(
       id,
       NotificationType.CardAuthorizationFailed,
-      'https://fsp.example/webhooks',
       {
         data: {
           grantId: randomUUID(),
@@ -165,7 +163,6 @@ describe('notificationToWebhookBody', () => {
     const notification = new Notification(
       randomUUID(),
       NotificationType.GrantRevoked,
-      'https://fsp.example/webhooks',
       {
         data: {
           id: grantId,

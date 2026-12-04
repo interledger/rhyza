@@ -92,11 +92,9 @@ To cancel after an approval, for example when the POS aborts, revoke the grant t
 
 ## Merchant API: knowing the payment arrived
 
-The merchant's ASE runs Rhyza, which sends the Merchant API a `payment_intent.completed` webhook when the incoming payment completes. That's when the Merchant API can complete the transaction at the POS.
+The merchant's ASE runs Rhyza, which sends a `payment_intent.completed` webhook when the incoming payment completes. That's when the Merchant API can complete the transaction at the POS.
 
-- Turn it on in the merchant's Rhyza with `MERCHANT_CARD_PAYMENTS_ENABLED=true` and `MERCHANT_API_WEBHOOK_URL` on the notifications event handler. The service won't start with the flag on and no URL.
-- The Merchant API then gets its own copy of `payment_intent.completed`, in the same shape the merchant's ASE gets at `WEBHOOK_URL`. Every other webhook still goes only to the ASE.
-- Each copy is sent and retried on its own. The Merchant API's copy has a different webhook `id`, derived from the source event, so it stays the same across retries and can be used to deduplicate.
+- Every webhook goes to the merchant's `WEBHOOK_URL`. The merchant passes `payment_intent.completed` on to its Merchant API itself.
 - Match the webhook to the transaction by the incoming payment: `data.id` is the payment intent id at the end of the incoming payment URL used as `limits.receiver`.
 
 ## Issuer ASE: deciding a card authorization
@@ -163,17 +161,13 @@ Two changes affect every grant and payment, not only card ones:
 
 ## Configuration
 
-All settings are environment variables on Rhyza's services. The defaults work for card payments as they are; only the Merchant API notification needs turning on.
+All settings are environment variables on Rhyza's services. The defaults work for card payments as they are.
 
 | Variable | Service | Side | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `CARD_AUTHORIZATION_TIMEOUT_MS` | auth-api-service | Issuer | 10000 | How long a card grant request waits for the issuer's decision |
 | `ACCESS_TOKEN_EXPIRY_SECONDS` | auth-command-handler-service | Issuer | 600 (10 min) | Access token lifetime for all grants, card ones included |
-| `WEBHOOK_URL` | notifications-event-handler-service | Both | `http://localhost:3000/webhooks` | Where the ASE receives all webhooks |
-| `MERCHANT_CARD_PAYMENTS_ENABLED` | notifications-event-handler-service | Merchant | off | Also sends `payment_intent.completed` to the Merchant API |
-| `MERCHANT_API_WEBHOOK_URL` | notifications-event-handler-service | Merchant | none | Where the Merchant API receives it; required when the flag is on |
-
-`WEBHOOK_URL` moved from the notifications command handler service to the notifications event handler service. Existing deployments need to set it on the event handler.
+| `WEBHOOK_URL` | notifications-command-handler-service | Both | `http://localhost:3000/webhooks` | Where the ASE receives all webhooks |
 
 ## Trying it locally
 
@@ -181,8 +175,7 @@ The quickest way to try the flow is one Rhyza node, acting as both the merchant'
 
 1. From a checkout of the `offline-payments-poc` branch, run `docker compose -f docker/docker-compose.offline-payments-poc.yaml up -d`.
 2. Run your ASE on the host, at `WEBHOOK_URL` (default `http://host.docker.internal:3000/webhooks`).
-3. Run your Merchant API on the host, at `MERCHANT_API_WEBHOOK_URL` (default `http://host.docker.internal:3100/webhooks`).
-4. Through the Admin API: create an asset (`POST /assets`), the cardholder's and merchant's wallet addresses (`POST /wallet-addresses`), and the Merchant API's client wallet address with its public key (`POST /wallet-addresses/{id}/keys`).
+3. Through the Admin API: create an asset (`POST /assets`), the cardholder's and merchant's wallet addresses (`POST /wallet-addresses`), and the Merchant API's client wallet address with its public key (`POST /wallet-addresses/{id}/keys`).
 
 | Port on the host | Service |
 | --- | --- |
@@ -195,6 +188,7 @@ All webhooks go to one `WEBHOOK_URL`, so your ASE plays the issuer and the merch
 
 - Decide each `card_authorization.requested` with the approve or decline call.
 - Approve each payment on `payment.created` with `POST /payment-intents/{intentId}/payments/{id}/approve`, or it won't go through.
+- Pass `payment_intent.completed` on to your Merchant API.
 - Answer `200` to every other webhook.
 
 Good to know:

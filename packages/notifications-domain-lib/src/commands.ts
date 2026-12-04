@@ -8,7 +8,6 @@ export interface CreateNotificationCmdPayload {
   id: string;
   type: NotificationType;
   data: Record<string, unknown>;
-  targetUrl: string;
 }
 
 export class CreateNotificationCmd extends CommandMsg {

@@ -5,6 +5,8 @@ import {
 } from 'notifications-domain-lib';
 import { notificationToWebhookBody } from './webhook-mapper';
 
+const WEBHOOK_URL = process.env.WEBHOOK_URL || 'http://localhost:3000/webhooks';
+
 export class WebhookSenderAdapter implements INotificationSenderService {
   async send(notification: INotification): Promise<void> {
     const requestHeaders = {
@@ -14,7 +16,7 @@ export class WebhookSenderAdapter implements INotificationSenderService {
 
     let response: Awaited<ReturnType<typeof fetch>>;
     try {
-      response = await fetch(notification.targetUrl, {
+      response = await fetch(WEBHOOK_URL, {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify(body)

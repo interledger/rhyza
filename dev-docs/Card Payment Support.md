@@ -159,12 +159,7 @@ How long the card grant is valid before the payment must be created (`expires_in
 
 On the merchant side, the Merchant API has to know when the payment for a card transaction has arrived, so it can complete the transaction at the POS.
 
-The simplest approach is two new environment variables on the merchant's Rhyza:
-
-- `MERCHANT_CARD_PAYMENTS_ENABLED`: turns on notifying the Merchant API.
-- `MERCHANT_API_WEBHOOK_URL`: where the Merchant API receives webhooks.
-
-When enabled, the Notifications BC sends `payment_intent.completed` to both `WEBHOOK_URL` and `MERCHANT_API_WEBHOOK_URL`, as two notifications. Each stores its target URL and is sent and retried on its own. The Merchant API's notification id is derived from the source event id. Every other webhook still goes only to `WEBHOOK_URL`.
+Rhyza doesn't send webhooks to the Merchant API itself. Every webhook goes only to `WEBHOOK_URL`, and the merchant passes `payment_intent.completed` on to its Merchant API on its own side.
 
 If something more flexible is needed later, this can be replaced by a mapping from webhook types to URLs, configured over the Admin API or the admin dashboard.
 

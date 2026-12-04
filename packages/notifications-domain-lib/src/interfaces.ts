@@ -9,7 +9,6 @@ export interface INotification {
   maxAttempts: number;
   createdAt: Date;
   sentAt: Date | null;
-  targetUrl: string;
 }
 
 export enum NotificationStatus {

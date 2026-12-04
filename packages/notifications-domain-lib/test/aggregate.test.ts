@@ -1,6 +1,5 @@
 import { afterEach, describe, mock, test } from 'node:test';
 import {
-  INotification,
   NotificationAggregate,
   NotificationStatus,
   NotificationType
@@ -28,14 +27,12 @@ describe('notification aggregate', () => {
   const id = randomUUID();
   const type = NotificationType.PaymentCreated;
   const data = {};
-  const targetUrl = 'https://fsp.example/webhooks';
 
   test('creates and sends notification successfully', async () => {
     const notification = await notificationAggregate.createAndSendNotification(
       id,
       type,
-      data,
-      targetUrl
+      data
     );
     assert.equal(notification.id, id);
     assert.equal(notification.status, NotificationStatus.SENT);
@@ -78,8 +75,7 @@ describe('notification aggregate', () => {
         type,
         data,
         status: NotificationStatus.PENDING_RETRY,
-        attempts: 1,
-        targetUrl
+        attempts: 1
       }));
 
       let storeCalls = 0;
@@ -97,52 +93,5 @@ describe('notification aggregate', () => {
       assert.equal(sendCalls, 1);
       assert.ok(storeCalls > 0);
     });
-
-    test('resends to the stored target URL', async () => {
-      const merchantApiUrl = 'https://merchant.example/webhooks';
-      mock.method(notificationRepository, 'get', async () => ({
-        id,
-        type,
-        data,
-        status: NotificationStatus.PENDING_RETRY,
-        attempts: 1,
-        targetUrl: merchantApiUrl
-      }));
-      mock.method(notificationRepository, 'store', async () => {});
-      const sent: INotification[] = [];
-      mock.method(
-        notificationSenderService,
-        'send',
-        async (notification: INotification) => {
-          sent.push(notification);
-        }
-      );
-
-      await notificationAggregate.retryNotification(id);
-
-      assert.equal(sent[0].targetUrl, merchantApiUrl);
-    });
-  });
-
-  test('stores the target URL and sends to it', async () => {
-    const merchantApiUrl = 'https://merchant.example/webhooks';
-    const sent: INotification[] = [];
-    mock.method(
-      notificationSenderService,
-      'send',
-      async (notification: INotification) => {
-        sent.push(notification);
-      }
-    );
-
-    const notification = await notificationAggregate.createAndSendNotification(
-      randomUUID(),
-      NotificationType.PaymentIntentCompleted,
-      data,
-      merchantApiUrl
-    );
-
-    assert.equal(notification.targetUrl, merchantApiUrl);
-    assert.equal(sent[0].targetUrl, merchantApiUrl);
   });
 });

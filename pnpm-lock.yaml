@@ -723,9 +723,6 @@ importers:
       common-types-lib:
         specifier: workspace:*
         version: link:../common-types-lib
-      uuid:
-        specifier: ^14.0.0
-        version: 14.0.0
     devDependencies:
       tslib:
         specifier: ~2.8.1

@@ -4,12 +4,11 @@
 #
 #   docker compose -f docker/docker-compose.offline-payments-poc.yaml up -d
 #
-# Webhooks go to services you run on the host (override with env vars):
-#   WEBHOOK_URL               the ASE: card_authorization.*, payment.*,
-#                             payment_intent.*, grant.revoked
-#                             (default http://host.docker.internal:3000/webhooks)
-#   MERCHANT_API_WEBHOOK_URL  the Merchant API: its copy of payment_intent.completed
-#                             (default http://host.docker.internal:3100/webhooks)
+# Webhooks go to the ASE you run on the host (override with env vars):
+#   WEBHOOK_URL  all webhooks: card_authorization.*, payment.*,
+#                payment_intent.*, grant.revoked. The ASE passes
+#                payment_intent.completed on to the Merchant API.
+#                (default http://host.docker.internal:3000/webhooks)
 #
 # Other settings:
 #   RHYZA_IMAGE_TAG                image tag (default offline-payments-poc)
@@ -193,6 +192,7 @@ services:
     environment:
       KAFKA_URL: kafka:19092
       MONGODB_URL: mongodb://root:mongoPass@mongodb:27017/
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://host.docker.internal:3000/webhooks}
     depends_on:
       init-kafka:
         condition: service_completed_successfully
@@ -208,11 +208,6 @@ services:
       MONGODB_URL: mongodb://root:mongoPass@mongodb:27017/
       NOTIFICATION_BATCH_SIZE: 10
       RETRY_INTERVAL_MS: 20000
-      WEBHOOK_URL: ${WEBHOOK_URL:-http://host.docker.internal:3000/webhooks}
-      # The node is also the merchant's Rhyza: the Merchant API gets its own
-      # copy of payment_intent.completed.
-      MERCHANT_CARD_PAYMENTS_ENABLED: 'true'
-      MERCHANT_API_WEBHOOK_URL: ${MERCHANT_API_WEBHOOK_URL:-http://host.docker.internal:3100/webhooks}
     depends_on:
       mongodb:
         condition: service_healthy

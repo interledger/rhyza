@@ -28,17 +28,14 @@ export class NotificationAggregate {
   /**
    * Persist a notification and attempt to deliver it.
    *
-   * `id` is the source event id, or derived from it (not generated here), so
-   * redeliveries are idempotent. The target URL is stored on the
-   * notification, so a retry goes where the first attempt went.
+   * `id` is the source event id (not generated here) so redeliveries are idempotent.
    */
   async createAndSendNotification(
     id: string,
     type: NotificationType,
-    data: Record<string, unknown>,
-    targetUrl: string
+    data: Record<string, unknown>
   ): Promise<INotification> {
-    const notification = new Notification(id, type, targetUrl, { data });
+    const notification = new Notification(id, type, { data });
     return await this.sendNotification(notification);
   }
 

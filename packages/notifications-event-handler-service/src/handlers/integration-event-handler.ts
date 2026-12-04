@@ -12,7 +12,6 @@ import {
 } from 'common-types-lib';
 import {
   CreateNotificationCmd,
-  notificationId,
   NotificationType
 } from 'notifications-domain-lib';
 import {
@@ -26,31 +25,10 @@ import {
 export class IntegrationEventHandler {
   private _msgConsumer: IMessageConsumer;
   private _msgProducer: IMessageProducer;
-  private _webhookUrl: string;
-  private _merchantCardPaymentsEnabled: boolean;
-  private _merchantApiWebhookUrl?: string;
 
-  constructor(
-    msgConsumer: IMessageConsumer,
-    msgProducer: IMessageProducer,
-    options: {
-      webhookUrl: string;
-      merchantCardPaymentsEnabled?: boolean;
-      merchantApiWebhookUrl?: string;
-    }
-  ) {
+  constructor(msgConsumer: IMessageConsumer, msgProducer: IMessageProducer) {
     this._msgConsumer = msgConsumer;
     this._msgProducer = msgProducer;
-    this._webhookUrl = options.webhookUrl;
-    this._merchantCardPaymentsEnabled =
-      options.merchantCardPaymentsEnabled ?? false;
-    this._merchantApiWebhookUrl = options.merchantApiWebhookUrl;
-
-    if (this._merchantCardPaymentsEnabled && !this._merchantApiWebhookUrl) {
-      throw new Error(
-        'merchantApiWebhookUrl is required when merchantCardPaymentsEnabled is true'
-      );
-    }
   }
 
   async start(): Promise<void> {
@@ -111,39 +89,10 @@ export class IntegrationEventHandler {
     type: NotificationType
   ) {
     console.log(`${message.msgName} received with id ${message.msgId}`);
-
-    const cmds: CreateNotificationCmd[] = [];
-
-    cmds.push(
-      new CreateNotificationCmd(
-        {
-          id: notificationId(message.msgId, this._webhookUrl),
-          type,
-          data: message.payload,
-          targetUrl: this._webhookUrl
-        },
-        message.requestId
-      )
+    const cmd = new CreateNotificationCmd(
+      { id: message.msgId, type, data: message.payload },
+      message.requestId
     );
-
-    if (
-      this._merchantCardPaymentsEnabled &&
-      this._merchantApiWebhookUrl &&
-      type === NotificationType.PaymentIntentCompleted
-    ) {
-      cmds.push(
-        new CreateNotificationCmd(
-          {
-            id: notificationId(message.msgId, this._merchantApiWebhookUrl),
-            type,
-            data: message.payload,
-            targetUrl: this._merchantApiWebhookUrl
-          },
-          message.requestId
-        )
-      );
-    }
-
-    await this._msgProducer.send(cmds);
+    await this._msgProducer.send(cmd);
   }
 }

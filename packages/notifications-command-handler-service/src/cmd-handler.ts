@@ -49,8 +49,7 @@ export class NotificationsCommandHandler {
             await this._notificationAggregate.createAndSendNotification(
               payload.id,
               payload.type,
-              payload.data,
-              payload.targetUrl
+              payload.data
             );
           if (notification.status === NotificationStatus.SENT) {
             this._logger.info(
