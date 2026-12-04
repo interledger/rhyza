@@ -681,7 +681,10 @@ function fromPbContinueGrantResponse(
     continueWaitSeconds: response.hasContinueWaitSeconds()
       ? response.getContinueWaitSeconds()
       : undefined,
-    subjectIds: response.getSubjectIdsList().map(fromPbSubjectId)
+    subjectIds:
+      response.getSubjectIdsList() || response.getSubjectIdsList.length > 0
+        ? response.getSubjectIdsList().map(fromPbSubjectId)
+        : undefined
   };
 }
 

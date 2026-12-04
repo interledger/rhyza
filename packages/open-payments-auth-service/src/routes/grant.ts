@@ -258,15 +258,7 @@ export async function grantRoutes(
         throw err;
       }
 
-      const continueResponse = createContinueResponse(
-        result.id,
-        result.continueId,
-        result.continueToken,
-        openPaymentsAuthServerUrl,
-        result.continueWaitSeconds
-      );
-
-      const subjectResponse = result.subjectIds.map(
+      const subjectResponse = result.subjectIds?.map(
         (subjectId): components['schemas']['subject']['sub_ids'][number] => ({
           format: subjectId.format as 'uri',
           id: subjectId.id
@@ -278,13 +270,28 @@ export async function grantRoutes(
         !result.accessTokenManagementId ||
         !result.accessTokenExpiresIn
       ) {
+        const continueResponse = createContinueResponse(
+          result.id,
+          result.continueId,
+          result.continueToken,
+          openPaymentsAuthServerUrl,
+          result.continueWaitSeconds
+        );
+
         return reply.status(200).send({
           continue: continueResponse,
-          subject: subjectResponse.length
+          subject: subjectResponse?.length
             ? { sub_ids: subjectResponse }
             : undefined
         });
       }
+
+      const continueResponse = createContinueResponse(
+        result.id,
+        result.continueId,
+        result.continueToken,
+        openPaymentsAuthServerUrl
+      );
 
       return reply.status(200).send({
         access_token: createAccessTokenResponse({
@@ -296,7 +303,7 @@ export async function grantRoutes(
           openPaymentsAuthServerUrl
         }),
         continue: continueResponse,
-        subject: subjectResponse.length
+        subject: subjectResponse?.length
           ? { sub_ids: subjectResponse }
           : undefined
       });
