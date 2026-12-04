@@ -54,10 +54,8 @@ import {
   IGrant,
   IGrantRepository,
   IInteraction,
-  IJsonWebKey,
   InteractionChoice,
   InteractionState,
-  isJWK,
   IStartMethod,
   ISubjectId,
   IWalletAddressService,
@@ -73,6 +71,7 @@ import {
   GrantEntity
 } from './entity';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
+import { IJsonWebKey, isJWK } from 'common-types-lib/src/auth';
 
 export interface IGrantService {
   fetchByIds(grantIds: string[]): Promise<IGrant[]>;
@@ -648,6 +647,7 @@ export class GrantAggregate {
         return new TokenIntrospectedEvent(
           {
             id,
+            client: '',
             value: tokenValue,
             active: false
           },
@@ -689,6 +689,7 @@ export class GrantAggregate {
       return new TokenIntrospectedEvent(
         {
           id,
+          client: grant.client,
           value: tokenValue,
           active: accessToken.active,
           access: accessToken.access,

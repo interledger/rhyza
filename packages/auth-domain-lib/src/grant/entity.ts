@@ -24,16 +24,15 @@ import {
   IStartMethod,
   IAccessToken,
   InteractiveAccessType,
-  IJsonWebKey,
   AccessAction,
   ISubjectId,
-  isJWK,
   AccessType,
   OutgoingPaymentAccessItem,
   ISpentAmounts
 } from './interfaces';
 import { DateTime, Interval } from 'luxon';
 import { getInterval } from './utils';
+import { IJsonWebKey, isJWK } from 'common-types-lib/src/auth';
 
 export const DEFAULT_GRANT_CONTINUE_WAIT_SECONDS = 5;
 const INTERACTION_EXPIRY_MS = 600_000; // 10 minutes

@@ -21,11 +21,11 @@ import {
   IAccessLimit,
   IFinishMethod,
   IGrant,
-  IJsonWebKey,
   InteractionState,
   IInteraction,
   ISpentAmounts
 } from '../src/grant/interfaces';
+import { IJsonWebKey } from 'common-types-lib/src/auth';
 
 function generateNonce(): string {
   return randomBytes(16).toString('hex').toUpperCase();

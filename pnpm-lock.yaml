@@ -237,6 +237,9 @@ importers:
       auth-public-types-lib:
         specifier: 'workspace: *'
         version: link:../auth-public-types-lib
+      common-types-lib:
+        specifier: workspace:*
+        version: link:../common-types-lib
     devDependencies:
       '@interledger/http-signature-utils':
         specifier: ^2.0.3
@@ -368,6 +371,10 @@ importers:
         version: 4.19.3
 
   packages/common-types-lib:
+    dependencies:
+      '@interledger/http-signature-utils':
+        specifier: ^2.0.3
+        version: 2.0.3
     devDependencies:
       tsx:
         specifier: ^4.19.3

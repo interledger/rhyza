@@ -27,6 +27,7 @@ import {
   RevokeGrantRequest as PbRevokeGrantRequest,
   AdminRevokeGrantRequest as PbAdminRevokeGrantRequest,
   IntrospectTokenResponse as PbIntrospectTokenResponse,
+  JsonWebKey as PbJsonWebKey,
   IntrospectTokenRequest as PbIntrospectTokenRequest,
   RotateTokenRequest as PbRotateTokenRequest,
   RevokeTokenRequest as PbRevokeTokenRequest,
@@ -58,6 +59,7 @@ import {
   IPageQuery
 } from './types';
 import { clientErrorFromGrpcError } from './errors';
+import { IJsonWebKey } from 'common-types-lib/src/auth';
 
 export class AuthClient {
   private readonly _serverUrl: string;
@@ -700,13 +702,26 @@ function fromPbIntrospectTokenResponse(
   response: PbIntrospectTokenResponse
 ): IntrospectTokenResult {
   const spentAmounts = response.getSpentAmounts();
+  const jwk = response.getJwk();
   return {
     active: response.getActive(),
+    client: jwk ? fromPbJsonWebKey(jwk) : response.getWalletAddress(),
     grantId: response.getGrantId(),
     access: response.getAccessList().map(fromPbAccessItem),
     ...(spentAmounts
       ? { spentAmounts: fromPbGrantSpentAmounts(spentAmounts) }
       : {})
+  };
+}
+
+function fromPbJsonWebKey(jwk: PbJsonWebKey): IJsonWebKey {
+  return {
+    kty: jwk.getKty(),
+    kid: jwk.getKid(),
+    use: jwk.getUse(),
+    alg: jwk.getAlg(),
+    crv: jwk.getCrv(),
+    x: jwk.getX()
   };
 }
 

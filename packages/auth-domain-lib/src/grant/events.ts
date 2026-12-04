@@ -2,12 +2,12 @@ import { DomainEventTopics, DomainEvent, AppErrorType } from 'common-types-lib';
 import {
   GrantState,
   IAccessItem,
-  IJsonWebKey,
   ISerializedSpentAmounts,
   ISubjectId,
   InteractionChoice,
   InteractionState
 } from './interfaces';
+import { IJsonWebKey } from 'common-types-lib/src/auth';
 
 const BOUNDED_CONTEXT_NAME = 'auth';
 const AGGREGATE_NAME = 'grant';
@@ -253,6 +253,7 @@ export interface TokenIntrospectedPayload {
   id: string;
   value: string;
   active: boolean;
+  client?: string | IJsonWebKey;
   access?: IAccessItem[];
   spentAmounts?: ISerializedSpentAmounts;
 }
