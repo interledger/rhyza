@@ -122,6 +122,81 @@ describe('createGrant', () => {
   }
 });
 
+describe('createGrant outgoing payment limits', () => {
+  const USD = { assetCode: 'USD', assetScale: 2 };
+
+  async function setupRecording(calls: unknown[]) {
+    const app = Fastify();
+    app.setValidatorCompiler(() => () => true);
+    app.setErrorHandler(createErrorHandler(new NullLogger()));
+    await app.register(grantRoutes, {
+      authClient: {
+        createGrant: async (...args: unknown[]) => {
+          calls.push(args);
+          return {
+            id: 'grant-1',
+            continueId: 'continue-1',
+            continueToken: 'continue-token',
+            access: [],
+            subjectIds: [],
+            interactionNonce: 'nonce'
+          };
+        }
+      } as unknown as AuthClient,
+      openPaymentsAuthServerUrl: AUTH_SERVER_URL
+    });
+    return app;
+  }
+
+  const requestWithLimits = (limits: object) => ({
+    ...createGrantRequest(),
+    payload: {
+      client: 'https://wallet.example/alice',
+      access_token: {
+        access: [
+          {
+            type: 'outgoing-payment',
+            actions: ['create', 'read'],
+            identifier: 'https://wallet.example/alice',
+            limits
+          }
+        ]
+      },
+      interact: { start: ['redirect'] }
+    }
+  });
+
+  test('rejects a request that limits both debitAmount and receiveAmount', async () => {
+    const calls: unknown[] = [];
+    const app = await setupRecording(calls);
+
+    const response = await app.inject(
+      requestWithLimits({
+        debitAmount: { value: '1000', ...USD },
+        receiveAmount: { value: '900', ...USD }
+      })
+    );
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'invalid_request');
+    assert.equal(calls.length, 0);
+  });
+
+  for (const amount of ['debitAmount', 'receiveAmount']) {
+    test(`accepts a request that limits only ${amount}`, async () => {
+      const calls: unknown[] = [];
+      const app = await setupRecording(calls);
+
+      const response = await app.inject(
+        requestWithLimits({ [amount]: { value: '1000', ...USD } })
+      );
+
+      assert.equal(response.statusCode, 200);
+      assert.equal(calls.length, 1);
+    });
+  }
+});
+
 describe('continueGrant', () => {
   const cases: ErrorCase[] = [
     {

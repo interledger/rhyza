@@ -85,6 +85,18 @@ export async function grantRoutes(
         );
       }
 
+      if (
+        access?.some(
+          (item) => item.limits?.debitAmount && item.limits?.receiveAmount
+        )
+      ) {
+        throw new OpenPaymentsAuthServerRouteError(
+          400,
+          'Only one of debitAmount or receiveAmount can be set in outgoing payment access limits',
+          'invalid_request'
+        );
+      }
+
       const finish = interact?.finish
         ? {
             method: interact.finish.method,
