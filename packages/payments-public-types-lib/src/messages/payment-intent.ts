@@ -252,10 +252,15 @@ export class PaymentIntentCompleteFailedEvent extends PaymentIntentDomainEvent {
   }
 }
 
-export type PaymentIntentExpiredPayload = {
-  id: string;
-  state: PaymentIntentState;
-  expiresAt: Date;
+/**
+ * The same fields as `PaymentIntentCompletedPayload`. REMOTE intents can expire
+ * too and may not carry a receiver wallet address, so it is optional here.
+ */
+export type PaymentIntentExpiredPayload = Omit<
+  PaymentIntentCompletedPayload,
+  'receiverWalletAddress'
+> & {
+  receiverWalletAddress?: string;
 };
 
 export class PaymentIntentExpiredEvent extends PaymentIntentDomainEvent {
