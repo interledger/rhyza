@@ -131,6 +131,7 @@ export interface ContinueGrantResult {
   continueId: string;
   continueToken: string;
   continueWaitSeconds?: number;
+  subjectIds?: SubjectId[];
 }
 
 export interface RevokeGrantResult {
