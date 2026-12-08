@@ -290,6 +290,7 @@ export class Ledger {
       );
     }
 
+    this._assetScale = snapshot.payload.assetScale;
     this._accounts = snapshot.payload.accounts.map(
       LedgerAccountDtoSerializer.fromDTO
     );
