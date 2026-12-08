@@ -21,12 +21,12 @@ test('PAL Ledger - amount conversion - from string to bigint', async () => {
   resp = amountToBigIntOfSize('123', 2, 10);
   assert.equal(resp, 12300000000n);
 
-  try {
-    assert.equal(amountToBigIntOfSize('12', 3, 3), 12n);
-    assert.fail();
-  } catch (e) {
-    assert.ok(e instanceof LedgerPrecisionLossError);
-  }
+  // An amount with fewer digits than its scale is a fraction of the unit:
+  // '12' at scale 3 is 0.012.
+  assert.equal(amountToBigIntOfSize('12', 3, 3), 12n);
+  assert.equal(amountToBigIntOfSize('5', 2, 20), 5n * 10n ** 18n);
+  assert.equal(amountToBigIntOfSize('34567000', 9, 20), 34567000n * 10n ** 11n);
+  assert.equal(amountToBigIntOfSize('-1', 9, 9), -1n);
 
   try {
     assert.equal(amountToBigIntOfSize('123', 2, 1), 123n);
@@ -42,13 +42,8 @@ test('PAL Ledger - amount conversion - from string to bigint', async () => {
     assert.ok(e instanceof LedgerPrecisionLossError);
   }
 
-  try {
-    resp = amountToBigIntOfSize('123', 4, 4);
-    assert.equal(resp, 12300n);
-    assert.fail();
-  } catch (e) {
-    assert.ok(e instanceof LedgerPrecisionLossError);
-  }
+  // '123' at scale 4 is 0.0123: same scale, unchanged.
+  assert.equal(amountToBigIntOfSize('123', 4, 4), 123n);
 
   try {
     assert.equal(amountToBigIntOfSize('12.34', 2, 2), 123n);

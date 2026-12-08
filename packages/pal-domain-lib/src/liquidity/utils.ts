@@ -40,12 +40,6 @@ export function amountToBigIntOfSize(
   const isNegative = trimmed.startsWith('-');
   const absoluteAmount = isNegative ? trimmed.slice(1) : trimmed;
 
-  if (absoluteAmount.length < sourceScale) {
-    throw new LedgerPrecisionLossError(
-      `Amount input error: sourceAmount (${sourceAmount}) is smaller than sourceScale (${sourceScale}).`
-    );
-  }
-
   // Validate that the input is strictly an integer
   if (!STRICT_NUMBER_REGEX.test(absoluteAmount)) {
     throw new Error(`Invalid integer amount: "${sourceAmount}"`);
