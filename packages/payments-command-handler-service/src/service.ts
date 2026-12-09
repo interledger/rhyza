@@ -23,6 +23,10 @@ const INSTANCE_ID = `${APP_NAME}_${crypto.randomUUID()}`;
 const KAFKA_URL = process.env['KAFKA_URL'] || 'localhost:9092';
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
 const PAL_GRPC_URL = process.env['PAL_GRPC_URL'] || 'localhost:50051';
+// Optional: read remote incoming payments through this gateway
+// (RemotePaymentIntentAdapter). Unset, they are read directly.
+const REMOTE_INCOMING_PAYMENT_GATEWAY_URL =
+  process.env['REMOTE_INCOMING_PAYMENT_GATEWAY_URL'] || undefined;
 const CONSUMER_BATCH_SIZE =
   (process.env['CONSUMER_BATCH_SIZE'] &&
     parseInt(process.env['CONSUMER_BATCH_SIZE'])) ||
@@ -60,7 +64,9 @@ export class PaymentsCommandHandlerService {
     const palClient = new PalClient(PAL_GRPC_URL);
 
     const palAdapter = new PalAdapter(palClient);
-    const remotePaymentIntentAdapter = new RemotePaymentIntentAdapter();
+    const remotePaymentIntentAdapter = new RemotePaymentIntentAdapter(
+      REMOTE_INCOMING_PAYMENT_GATEWAY_URL
+    );
 
     const aggregate = new PaymentIntentAggregate(
       this.repo,

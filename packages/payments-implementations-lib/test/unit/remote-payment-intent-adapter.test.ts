@@ -7,9 +7,13 @@ import { RemotePaymentIntentAdapter } from '../../src/remote-payment-intent-adap
 const INCOMING_PAYMENT_URL = 'https://wallet.example/incoming-payments/ip-1';
 const realFetch = globalThis.fetch;
 
+let requested: string[] = [];
+
 function serveIncomingPayment(ilpAddress: string): void {
-  globalThis.fetch = (async () =>
-    new Response(
+  requested = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    requested.push(String(input));
+    return new Response(
       JSON.stringify({
         id: INCOMING_PAYMENT_URL,
         completed: false,
@@ -19,7 +23,8 @@ function serveIncomingPayment(ilpAddress: string): void {
         methods: [{ type: 'ilp', ilpAddress, sharedSecret: 'c2VjcmV0' }]
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
-    )) as typeof fetch;
+    );
+  }) as typeof fetch;
 }
 
 describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
@@ -44,5 +49,47 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
       new RemotePaymentIntentAdapter().fetchPaymentIntent(INCOMING_PAYMENT_URL),
       /invalid ILP ilpAddress/
     );
+  });
+
+  test('reads the incoming payment itself without a gateway', async () => {
+    serveIncomingPayment('private.rhyza.b.token');
+
+    const details = await new RemotePaymentIntentAdapter().fetchPaymentIntent(
+      INCOMING_PAYMENT_URL
+    );
+
+    assert.deepEqual(requested, [INCOMING_PAYMENT_URL]);
+    assert.equal(details.remoteUrl, INCOMING_PAYMENT_URL);
+  });
+
+  test('reads the incoming payment through the gateway when one is set', async () => {
+    serveIncomingPayment('private.gateway.token');
+
+    const details = await new RemotePaymentIntentAdapter(
+      'http://gateway.example:7071/incoming-payment'
+    ).fetchPaymentIntent(INCOMING_PAYMENT_URL);
+
+    assert.deepEqual(requested, [
+      'http://gateway.example:7071/incoming-payment?url=' +
+        encodeURIComponent(INCOMING_PAYMENT_URL)
+    ]);
+    assert.equal(details.remoteUrl, INCOMING_PAYMENT_URL);
+    assert.equal(details.destinationIlpAddress, 'private.gateway.token');
+  });
+
+  test('fails when the gateway fails, without reading directly', async () => {
+    requested = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      requested.push(String(input));
+      return new Response('down', { status: 502 });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      new RemotePaymentIntentAdapter(
+        'http://gateway.example:7071/incoming-payment'
+      ).fetchPaymentIntent(INCOMING_PAYMENT_URL),
+      /502/
+    );
+    assert.equal(requested.length, 1);
   });
 });

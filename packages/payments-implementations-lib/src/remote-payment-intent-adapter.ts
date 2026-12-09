@@ -36,8 +36,19 @@ type IncomingPaymentWithoutAccessToken = {
 // incoming payment endpoint (e.g., excluding only receiver wallet address).
 // Ideally we shouldn't need to make an authenticated request for this.
 export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
+  /**
+   * @param gatewayUrl Optional. When set, every remote incoming payment is
+   *   read through it, as `GET <gatewayUrl>?url=<incoming payment URL>`,
+   *   and its answer is read exactly as the incoming payment's own. A
+   *   gateway may answer with ILP payment method details of its own, for a
+   *   receiver Rhyza cannot pay directly. Unset, Rhyza reads the incoming
+   *   payment itself. There is no fallback: with a gateway set, a gateway
+   *   that fails fails the read.
+   */
+  constructor(private readonly gatewayUrl?: string) {}
+
   async fetchPaymentIntent(url: string): Promise<IRemotePaymentIntentDetails> {
-    const response = await fetch(url, {
+    const response = await fetch(this.readUrl(url), {
       headers: { Accept: 'application/json' }
     });
 
@@ -89,5 +100,14 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
       destinationIlpAddress: ilpMethod.ilpAddress,
       sharedSecret: ilpMethod.sharedSecret
     };
+  }
+
+  private readUrl(url: string): string {
+    if (!this.gatewayUrl) {
+      return url;
+    }
+    const gateway = new URL(this.gatewayUrl);
+    gateway.searchParams.set('url', url);
+    return gateway.toString();
   }
 }
