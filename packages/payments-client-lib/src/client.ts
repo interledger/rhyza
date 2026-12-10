@@ -431,9 +431,13 @@ export class PaymentsClient {
     });
   }
 
-  async getPaymentIntent(id: string): Promise<GetPaymentIntentResult> {
+  async getPaymentIntent(
+    id: string,
+    client?: string | IJsonWebKey
+  ): Promise<GetPaymentIntentResult> {
     const request = new PbGetPaymentIntentRequest();
     request.setId(id);
+    setRequestClient(request, client);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.getPaymentIntent(
@@ -460,10 +464,15 @@ export class PaymentsClient {
     });
   }
 
-  async getQuote(paymentIntentId: string, id: string): Promise<GetQuoteResult> {
+  async getQuote(
+    paymentIntentId: string,
+    id: string,
+    client?: string | IJsonWebKey
+  ): Promise<GetQuoteResult> {
     const request = new PbGetQuoteRequest();
     request.setPaymentIntentId(paymentIntentId);
     request.setId(id);
+    setRequestClient(request, client);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.getQuote(
@@ -514,10 +523,15 @@ export class PaymentsClient {
     });
   }
 
-  async getPayment(paymentIntentId: string, id: string): Promise<IPayment> {
+  async getPayment(
+    paymentIntentId: string,
+    id: string,
+    client?: string | IJsonWebKey
+  ): Promise<IPayment> {
     const request = new PbGetPaymentRequest();
     request.setId(id);
     request.setPaymentIntentId(paymentIntentId);
+    setRequestClient(request, client);
 
     return new Promise((resolve, reject) => {
       this._grpcClient.getPayment(
@@ -551,6 +565,7 @@ export class PaymentsClient {
     if (query.walletAddressId) {
       request.setWalletAddressId(query.walletAddressId);
     }
+    setRequestClient(request, query.client);
     if (cursor) request.setCursor(cursor);
     request.setLimit(limit);
     request.setBackwards(backwards);
@@ -591,6 +606,7 @@ export class PaymentsClient {
     if (query.paymentIntentId) {
       request.setPaymentIntentId(query.paymentIntentId);
     }
+    setRequestClient(request, query.client);
     if (cursor) request.setCursor(cursor);
     request.setLimit(limit);
     request.setBackwards(backwards);

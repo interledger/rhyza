@@ -47,6 +47,7 @@ import {
 import { decodeCursor, encodeCursor } from 'implementations-lib';
 import { CursorContext } from './cursor.js';
 import {
+  clientsMatch,
   ILocalPaymentIntent,
   IPaymentIntentRepository,
   IStoredSentPayment,
@@ -359,10 +360,12 @@ export class PaymentsServiceServer {
     callback: sendUnaryData<GetPaymentIntentResponse>
   ): Promise<void> {
     const id = call.request.getId();
+    const client = this._clientFromRequest(call.request);
     try {
       const [paymentIntent] = await this._repo.fetchByIds(
         [id],
-        PaymentIntentDestination.LOCAL
+        PaymentIntentDestination.LOCAL,
+        client
       );
       if (!paymentIntent) {
         callback({
@@ -389,6 +392,7 @@ export class PaymentsServiceServer {
   ): Promise<void> {
     const paymentIntentId = call.request.getPaymentIntentId();
     const id = call.request.getId();
+    const client = this._clientFromRequest(call.request);
     try {
       const [paymentIntent] = await this._repo.fetchByIds([paymentIntentId]);
       if (!paymentIntent) {
@@ -400,7 +404,10 @@ export class PaymentsServiceServer {
       }
 
       const quote = paymentIntent.quotes.find((q) => q.id === id);
-      if (!quote) {
+      if (
+        !quote ||
+        (client !== undefined && !clientsMatch(quote.client, client))
+      ) {
         callback({
           code: grpc.status.NOT_FOUND,
           message: `Quote '${id}' not found`
@@ -454,11 +461,14 @@ export class PaymentsServiceServer {
   ): Promise<void> {
     const paymentIntentId = call.request.getPaymentIntentId();
     const paymentId = call.request.getId();
+    const client = this._clientFromRequest(call.request);
 
     try {
-      const [paymentIntent] = await this._repo.fetchByIdsWithPayments([
-        paymentIntentId
-      ]);
+      const [paymentIntent] = await this._repo.fetchByIdsWithPayments(
+        [paymentIntentId],
+        undefined,
+        client
+      );
       if (!paymentIntent) {
         callback({
           code: grpc.status.NOT_FOUND,
@@ -496,15 +506,18 @@ export class PaymentsServiceServer {
   ): Promise<void> {
     try {
       const request = call.request;
+      const client = this._clientFromRequest(request);
       const cursorContext: CursorContext = {
         sortOrder: this._pageSortOrder(request.getSortOrder()),
-        walletAddressId: request.getWalletAddressId() || undefined
+        walletAddressId: request.getWalletAddressId() || undefined,
+        client: this._clientCursorValue(client)
       };
       const cursor = request.getCursor() || undefined;
 
       const page = await this._repo.fetchPaymentIntentsPage(
         {
           walletAddressId: cursorContext.walletAddressId,
+          client,
           cursor: cursor && decodeCursor(cursor, cursorContext),
           limit: this._clampPageLimit(request.getLimit()),
           backwards: request.getBackwards(),
@@ -540,16 +553,19 @@ export class PaymentsServiceServer {
   ): Promise<void> {
     try {
       const request = call.request;
+      const client = this._clientFromRequest(request);
       const cursorContext: CursorContext = {
         sortOrder: this._pageSortOrder(request.getSortOrder()),
         walletAddressId: request.getWalletAddressId() || undefined,
-        paymentIntentId: request.getPaymentIntentId() || undefined
+        paymentIntentId: request.getPaymentIntentId() || undefined,
+        client: this._clientCursorValue(client)
       };
       const cursor = request.getCursor() || undefined;
 
       const page = await this._repo.fetchSentPaymentsPage({
         walletAddressId: cursorContext.walletAddressId,
         paymentIntentId: cursorContext.paymentIntentId,
+        client,
         cursor: cursor && decodeCursor(cursor, cursorContext),
         limit: this._clampPageLimit(request.getLimit()),
         backwards: request.getBackwards(),
@@ -906,6 +922,14 @@ export class PaymentsServiceServer {
         `Unknown response event — msgName: ${message.msgName}, requestId: ${requestId}`
       );
     }
+  }
+
+  private _clientCursorValue(
+    client?: string | IJsonWebKey
+  ): string | undefined {
+    if (client === undefined) return undefined;
+    if (typeof client === 'string') return client;
+    return client.x;
   }
 
   private _clientFromRequest(request: {

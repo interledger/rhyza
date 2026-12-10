@@ -12,7 +12,7 @@ import {
   SentPaymentState,
   InboundPaymentState
 } from 'payments-domain-lib';
-import { ILogger, InvalidArgument, IPage } from 'common-types-lib';
+import { IJsonWebKey, ILogger, InvalidArgument, IPage } from 'common-types-lib';
 import { fetchPageDocs } from 'implementations-lib';
 
 const DB_NAME = 'payments';
@@ -20,6 +20,18 @@ const PAYMENT_INTENTS_COLLECTION_NAME = 'paymentIntents';
 const SENT_PAYMENTS_COLLECTION_NAME = 'sentPayments';
 const INBOUND_PAYMENTS_COLLECTION_NAME = 'inboundPayments';
 const TIMEOUT_MS = 5_000;
+
+function applyClientFilter(
+  filter: Record<string, unknown>,
+  client?: string | IJsonWebKey
+): void {
+  if (client == null) return;
+  if (typeof client === 'string') {
+    filter['client'] = client;
+    return;
+  }
+  filter['client.x'] = client.x;
+}
 
 /**
  * Turns a stored row into the domain object by supplying the parent intent's
@@ -274,7 +286,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
 
   async fetchByIds(
     ids: string[],
-    destination?: PaymentIntentDestination
+    destination?: PaymentIntentDestination,
+    client?: string | IJsonWebKey
   ): Promise<Omit<IPaymentIntent, 'sentPayments' | 'inboundPayments'>[]> {
     this._checkInitialisedOrThrow();
 
@@ -285,6 +298,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       if (destination != null) {
         filter['destination'] = destination;
       }
+      applyClientFilter(filter, client);
 
       const docs = await this._paymentIntentCollection.find(filter).toArray();
 
@@ -316,7 +330,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
 
   async fetchByIdsWithPayments(
     ids: string[],
-    destination?: PaymentIntentDestination
+    destination?: PaymentIntentDestination,
+    client?: string | IJsonWebKey
   ): Promise<IPaymentIntent[]> {
     this._checkInitialisedOrThrow();
 
@@ -327,12 +342,16 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       if (destination != null) {
         filter['destination'] = destination;
       }
+      const paymentFilter: Record<string, unknown> = {
+        paymentIntentId: { $in: ids }
+      };
+      applyClientFilter(paymentFilter, client);
 
       const [paymentIntentDocs, paymentDocs, inboundPaymentDocs] =
         await Promise.all([
           this._paymentIntentCollection.find(filter).toArray(),
           this._sentPaymentCollection
-            .find({ paymentIntentId: { $in: ids } }, { projection: { _id: 0 } })
+            .find(paymentFilter, { projection: { _id: 0 } })
             .toArray(),
           this._inboundPaymentCollection
             .find({ paymentIntentId: { $in: ids } })
@@ -427,6 +446,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       if (destination != null) {
         filter['destination'] = destination;
       }
+      applyClientFilter(filter, opts.client);
 
       const page = await fetchPageDocs(
         this._paymentIntentCollection,
@@ -477,6 +497,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       if (opts.paymentIntentId != null) {
         filter['paymentIntentId'] = opts.paymentIntentId;
       }
+      applyClientFilter(filter, opts.client);
 
       const page = await fetchPageDocs(
         this._sentPaymentCollection,

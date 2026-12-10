@@ -234,9 +234,22 @@ export interface IRemotePaymentIntentService {
   fetchPaymentIntent(url: string): Promise<IRemotePaymentIntentDetails>;
 }
 
-/** Page opts for this bounded context's lists, which scope by wallet address. */
+/** Page opts for this bounded context's lists, which scope by wallet address and creating client. */
 export interface IPaymentPageOpts extends IPageOpts {
   walletAddressId?: string;
+  client?: string | IJsonWebKey;
+}
+
+/** A stored client matches the requested one. Absent stored clients do not match a filter. */
+export function clientsMatch(
+  stored: string | IJsonWebKey | undefined,
+  requested: string | IJsonWebKey
+): boolean {
+  if (typeof stored === 'string' || typeof requested === 'string') {
+    return stored === requested;
+  }
+  if (stored == null) return false;
+  return stored.x === requested.x;
 }
 
 export interface IPaymentIntentRepository {
@@ -246,11 +259,18 @@ export interface IPaymentIntentRepository {
   ): Promise<void>;
   fetchByIds(
     ids: string[],
-    destination?: PaymentIntentDestination
+    destination?: PaymentIntentDestination,
+    client?: string | IJsonWebKey
   ): Promise<Omit<IPaymentIntent, 'sentPayments' | 'inboundPayments'>[]>;
+  /**
+   * `client` filters the sent payments loaded with each intent. The intent
+   * itself is still returned, so a payment created by another client is absent
+   * rather than the parent intent disappearing.
+   */
   fetchByIdsWithPayments(
     ids: string[],
-    destination?: PaymentIntentDestination
+    destination?: PaymentIntentDestination,
+    client?: string | IJsonWebKey
   ): Promise<IPaymentIntent[]>;
   fetchIdsByRemoteUrls(
     urls: string[]

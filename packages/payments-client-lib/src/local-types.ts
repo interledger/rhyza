@@ -1,3 +1,5 @@
+import { IJsonWebKey } from 'common-types-lib';
+
 export interface IClientErrorResponse {
   error: {
     code: string;
@@ -16,6 +18,8 @@ export type PageSortOrder = 'asc' | 'desc';
 
 export interface IPageQuery {
   walletAddressId?: string;
+  /** Creating client. A wallet address or a directed-identity key. */
+  client?: string | IJsonWebKey;
   /** Opaque cursor from a previous page's startCursor/endCursor. */
   cursor?: string;
   /** Page size, paginating forward from the cursor. Mutually exclusive with `last`. */

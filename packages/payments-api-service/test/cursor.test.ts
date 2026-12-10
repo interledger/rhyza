@@ -30,6 +30,24 @@ describe('payment page cursor', () => {
     rejectsAsDifferentQuery(unscoped, ctx);
   });
 
+  test('rejects a cursor when client differs, is added, or is removed', () => {
+    const cursor = encodeCursor(id, ctx);
+    rejectsAsDifferentQuery(cursor, {
+      ...ctx,
+      client: 'https://client.example'
+    });
+
+    const scoped = encodeCursor(id, {
+      ...ctx,
+      client: 'https://client.example'
+    });
+    rejectsAsDifferentQuery(scoped, ctx);
+    rejectsAsDifferentQuery(scoped, {
+      ...ctx,
+      client: 'https://other.example'
+    });
+  });
+
   test('rejects a cursor when paymentIntentId differs, is added, or is removed', () => {
     const cursor = encodeCursor(id, ctx);
     rejectsAsDifferentQuery(cursor, { ...ctx, paymentIntentId: 'intent-2' });
