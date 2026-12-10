@@ -32,6 +32,12 @@ const AUTH_SERVER_URL = 'https://auth.example';
 const PAYMENT_INTENT_ID = 'intent-1';
 const ALICE = `${OPEN_PAYMENTS_URL}/alice`;
 const BOB = `${OPEN_PAYMENTS_URL}/bob`;
+const CLIENT = 'https://client.example';
+
+const withClient = (result: IntrospectTokenResult): IntrospectTokenResult => ({
+  ...result,
+  client: CLIENT
+});
 
 const paymentIntent: GetPaymentIntentResult = {
   id: PAYMENT_INTENT_ID,
@@ -78,6 +84,8 @@ async function createTestApp(
   app.setErrorHandler(createErrorHandler(new NullLogger()));
   app.decorateRequest('grantAccess', null);
   app.decorateRequest('grantId', null);
+  app.decorateRequest('grantClient', null);
+  app.decorateRequest('grantSpentAmounts', null);
   await app.register(incomingPaymentRoutes, {
     palClient: mockPalClient(),
     paymentsClient: Object.assign(mockPaymentsClient(), overrides),
@@ -188,6 +196,66 @@ describe('GET /incoming-payments/{id}', () => {
     assert.equal(response.json().walletAddress, ALICE);
   });
 
+  test('passes the grant client when reading with READ', async () => {
+    const getPaymentIntent = mock.fn(async () => paymentIntent);
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['READ'], ALICE))),
+      { getPaymentIntent } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(getPaymentIntent.mock.calls[0].arguments, [
+      PAYMENT_INTENT_ID,
+      CLIENT
+    ]);
+  });
+
+  test('passes the grant client for READ_ALL when the access has no identifier', async () => {
+    const getPaymentIntent = mock.fn(async () => paymentIntent);
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['READ_ALL']))),
+      { getPaymentIntent } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(getPaymentIntent.mock.calls[0].arguments, [
+      PAYMENT_INTENT_ID,
+      CLIENT
+    ]);
+  });
+
+  test('does not pass the grant client for READ_ALL when an identifier is set', async () => {
+    const getPaymentIntent = mock.fn(async () => paymentIntent);
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['READ_ALL'], ALICE))),
+      { getPaymentIntent } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(getPaymentIntent.mock.calls[0].arguments, [
+      PAYMENT_INTENT_ID,
+      undefined
+    ]);
+  });
+
   test('403 for a grant scoped to a different wallet address', async () => {
     const app = await createTestApp(stubAuthClient(tokenWith(['READ'], BOB)));
 
@@ -263,6 +331,68 @@ describe('GET /incoming-payments/{id}', () => {
 });
 
 describe('GET /incoming-payments', () => {
+  const emptyPage = {
+    items: [],
+    pagination: { hasNextPage: false, hasPreviousPage: false }
+  };
+
+  test('passes the grant client when listing with LIST', async () => {
+    const getPaymentIntentsPage = mock.fn(async () => emptyPage);
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['LIST'], ALICE))),
+      { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments?wallet-address=${ALICE}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    const query = getPaymentIntentsPage.mock.calls[0].arguments[0];
+    assert.equal(query.walletAddressId, 'wallet-address-1');
+    assert.equal(query.client, CLIENT);
+  });
+
+  test('passes the grant client for LIST_ALL when the access has no identifier', async () => {
+    const getPaymentIntentsPage = mock.fn(async () => emptyPage);
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['LIST_ALL']))),
+      { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments?wallet-address=${ALICE}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    const query = getPaymentIntentsPage.mock.calls[0].arguments[0];
+    assert.equal(query.walletAddressId, 'wallet-address-1');
+    assert.equal(query.client, CLIENT);
+  });
+
+  test('passes only the wallet address for LIST_ALL when an identifier is set', async () => {
+    const getPaymentIntentsPage = mock.fn(async () => emptyPage);
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['LIST_ALL'], ALICE))),
+      { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments?wallet-address=${ALICE}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    const query = getPaymentIntentsPage.mock.calls[0].arguments[0];
+    assert.equal(query.walletAddressId, 'wallet-address-1');
+    assert.equal(query.client, undefined);
+  });
+
   test('maps an unexpected grpc error to 500', async () => {
     const app = await createTestApp(
       stubAuthClient(tokenWith(['LIST'], ALICE)),

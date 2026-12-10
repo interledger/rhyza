@@ -103,6 +103,8 @@ async function createTestApp(
   app.setErrorHandler(createErrorHandler(new NullLogger()));
   app.decorateRequest('grantAccess', null);
   app.decorateRequest('grantId', null);
+  app.decorateRequest('grantClient', null);
+  app.decorateRequest('grantSpentAmounts', null);
   await app.register(quoteRoutes, {
     palClient: Object.assign(mockPalClient(), overrides.palClient ?? {}),
     paymentsClient: Object.assign(
@@ -161,6 +163,57 @@ describe('GET /quotes/:id', () => {
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(calls[0]?.access, [{ type: 'QUOTE', actions: ['READ'] }]);
+  });
+
+  test('passes the grant client when reading with READ', async () => {
+    const clients: Array<string | undefined> = [];
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client: 'https://client.example' }),
+      {
+        paymentsClient: {
+          getQuote: async (_intentId, _id, client) => {
+            clients.push(typeof client === 'string' ? client : undefined);
+            return quote;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: QUOTE_PATH,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(clients, ['https://client.example']);
+  });
+
+  test('does not pass the grant client for READ_ALL when an identifier is set', async () => {
+    const clients: Array<string | undefined> = [];
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['READ_ALL'], WALLET_ADDRESS_URL),
+        client: 'https://client.example'
+      }),
+      {
+        paymentsClient: {
+          getQuote: async (_intentId, _id, client) => {
+            clients.push(typeof client === 'string' ? client : undefined);
+            return quote;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: QUOTE_PATH,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(clients, [undefined]);
   });
 
   test('returns 200 for a grant scoped to the sending wallet address', async () => {

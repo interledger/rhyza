@@ -40,6 +40,8 @@ async function createTestApp(
   app.setErrorHandler(createErrorHandler(new NullLogger()));
   app.decorateRequest('grantAccess', null);
   app.decorateRequest('grantId', null);
+  app.decorateRequest('grantClient', null);
+  app.decorateRequest('grantSpentAmounts', null);
   app.post<{ Body: { walletAddress?: string } }>(
     '/things',
     {
@@ -57,7 +59,10 @@ async function createTestApp(
           ...introspectOpts
         })
     },
-    async (request) => ({ grantAccess: request.grantAccess })
+    async (request) => ({
+      grantAccess: request.grantAccess,
+      grantClient: request.grantClient
+    })
   );
   return app;
 }
@@ -266,6 +271,7 @@ describe('introspectToken', () => {
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json().grantAccess, readItem);
+    assert.equal(response.json().grantClient, null);
 
     assert.equal(introspectTokenCalls.length, 1);
     const { grantId, signatureData, tokenValue, access } =
@@ -309,6 +315,105 @@ describe('introspectToken', () => {
     assert.deepEqual(access, [
       { type: 'INCOMING_PAYMENT', actions: ['CREATE'] }
     ]);
+  });
+});
+
+describe('introspectToken client filter', () => {
+  const CLIENT = 'https://client.example';
+
+  async function grantedClient(
+    action: RequestAction,
+    access: AccessItem,
+    client?: string
+  ) {
+    const app = await createTestApp(
+      stubAuthClient({
+        ...activeTokenIntrospectionResult([access]),
+        ...(client ? { client } : {})
+      }),
+      { action }
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/things',
+      headers: signedAuthHeaders(),
+      payload: {}
+    });
+    assert.equal(response.statusCode, 200);
+    return response.json().grantClient;
+  }
+
+  test('returns the client for READ and LIST', async () => {
+    const readAccess: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['READ']
+    };
+    const listAccess: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['LIST'],
+      identifier: 'https://op.example/alice'
+    };
+
+    assert.equal(
+      await grantedClient(RequestAction.Read, readAccess, CLIENT),
+      CLIENT
+    );
+    assert.equal(
+      await grantedClient(RequestAction.List, listAccess, CLIENT),
+      CLIENT
+    );
+  });
+
+  test('returns the client for READ_ALL and LIST_ALL only when no identifier is set', async () => {
+    const readAll: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['READ_ALL']
+    };
+    const readAllScoped: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['READ_ALL'],
+      identifier: 'https://op.example/alice'
+    };
+    const listAll: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['LIST_ALL']
+    };
+    const listAllScoped: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['LIST_ALL'],
+      identifier: 'https://op.example/alice'
+    };
+
+    assert.equal(
+      await grantedClient(RequestAction.Read, readAll, CLIENT),
+      CLIENT
+    );
+    assert.equal(
+      await grantedClient(RequestAction.Read, readAllScoped, CLIENT),
+      null
+    );
+    assert.equal(
+      await grantedClient(RequestAction.List, listAll, CLIENT),
+      CLIENT
+    );
+    assert.equal(
+      await grantedClient(RequestAction.List, listAllScoped, CLIENT),
+      null
+    );
+  });
+
+  test('does not return a client for other actions or when the grant has none', async () => {
+    assert.equal(
+      await grantedClient(RequestAction.Create, readItem, CLIENT),
+      null
+    );
+    assert.equal(
+      await grantedClient(RequestAction.Read, {
+        type: 'INCOMING_PAYMENT',
+        actions: ['READ']
+      }),
+      null
+    );
   });
 });
 

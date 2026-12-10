@@ -143,6 +143,7 @@ async function createTestApp(
   app.setErrorHandler(createErrorHandler(new NullLogger()));
   app.decorateRequest('grantAccess', null);
   app.decorateRequest('grantId', null);
+  app.decorateRequest('grantClient', null);
   app.decorateRequest('grantSpentAmounts', null);
   await app.register(outgoingPaymentRoutes, {
     palClient: Object.assign(palClient, overrides.palClient ?? {}),
@@ -592,6 +593,57 @@ describe('GET /outgoing-payments/:id', () => {
     );
   });
 
+  test('passes the grant client when reading with READ', async () => {
+    const clients: Array<string | undefined> = [];
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client: 'https://client.example' }),
+      {
+        paymentsClient: {
+          getPayment: async (_intentId, _id, client) => {
+            clients.push(typeof client === 'string' ? client : undefined);
+            return storedPayment;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: PAYMENT_PATH,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(clients, ['https://client.example']);
+  });
+
+  test('passes only the wallet check for READ_ALL when an identifier is set', async () => {
+    const clients: Array<string | undefined> = [];
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['READ_ALL'], WALLET_ADDRESS_URL),
+        client: 'https://client.example'
+      }),
+      {
+        paymentsClient: {
+          getPayment: async (_intentId, _id, client) => {
+            clients.push(typeof client === 'string' ? client : undefined);
+            return storedPayment;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: PAYMENT_PATH,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(clients, [undefined]);
+  });
+
   test('returns 200 for outgoing payment read access', async () => {
     const calls: IntrospectTokenCall[] = [];
     const app = await createTestApp(stubAuthClient(tokenWith(['READ']), calls));
@@ -692,6 +744,74 @@ describe('GET /outgoing-payments', () => {
     const response = await app.inject({ method: 'GET', url: listUrl });
 
     assert.equal(response.statusCode, 401);
+  });
+
+  test('passes the grant client when listing with LIST', async () => {
+    const queries: Array<{ walletAddressId?: string; client?: string }> = [];
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['LIST'], WALLET_ADDRESS_URL),
+        client: 'https://client.example'
+      }),
+      {
+        paymentsClient: {
+          getPaymentsPage: async (query) => {
+            queries.push({
+              walletAddressId: query.walletAddressId,
+              client: typeof query.client === 'string' ? query.client : undefined
+            });
+            return {
+              items: [storedPayment],
+              pagination: { hasNextPage: false, hasPreviousPage: false }
+            };
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: listUrl,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(queries, [
+      { walletAddressId: 'wa-1', client: 'https://client.example' }
+    ]);
+  });
+
+  test('passes only the wallet address for LIST_ALL when an identifier is set', async () => {
+    const queries: Array<{ walletAddressId?: string; client?: string }> = [];
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['LIST_ALL'], WALLET_ADDRESS_URL),
+        client: 'https://client.example'
+      }),
+      {
+        paymentsClient: {
+          getPaymentsPage: async (query) => {
+            queries.push({
+              walletAddressId: query.walletAddressId,
+              client: typeof query.client === 'string' ? query.client : undefined
+            });
+            return {
+              items: [],
+              pagination: { hasNextPage: false, hasPreviousPage: false }
+            };
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: listUrl,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(queries, [{ walletAddressId: 'wa-1', client: undefined }]);
   });
 
   test('introspects for the queried wallet address and returns the page', async () => {

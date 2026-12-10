@@ -14,6 +14,12 @@ declare module 'fastify' {
   interface FastifyRequest {
     grantAccess: AccessItem | null;
     grantId: string | null;
+    /**
+     * Creating client to filter reads and lists by.
+     * Set for READ and LIST, and for READ_ALL and LIST_ALL only when the
+     * grant access has no identifier. Null when the query is not client-scoped.
+     */
+    grantClient: IntrospectTokenResult['client'] | null;
     // Only set when introspecting with `returnSpentAmounts`.
     grantSpentAmounts: GrantSpentAmountsResult | null;
   }
@@ -138,6 +144,7 @@ export async function introspectToken(
 
   request.grantAccess = null;
   request.grantId = null;
+  request.grantClient = null;
   request.grantSpentAmounts = null;
 
   try {
@@ -195,8 +202,12 @@ export async function introspectToken(
       );
     }
 
-    request.grantAccess = tokenInfo.access[0]!;
+    const grantAccess = tokenInfo.access[0]!;
+    request.grantAccess = grantAccess;
     request.grantId = tokenInfo.grantId;
+    request.grantClient =
+      clientFilterForGrantedAccess(action, grantAccess, tokenInfo.client) ??
+      null;
     request.grantSpentAmounts = tokenInfo.spentAmounts ?? null;
   } catch (err) {
     if (
@@ -211,6 +222,39 @@ export async function introspectToken(
     }
     throw err;
   }
+}
+
+/**
+ * Client that a read or list must be filtered by.
+ *
+ * READ and LIST always filter by the grant's client. READ_ALL and LIST_ALL
+ * filter by that client only when the access names no identifier; an
+ * identifier scopes the query to that wallet instead.
+ */
+function clientFilterForGrantedAccess(
+  requestedAction: RequestAction,
+  access: AccessItem,
+  client: IntrospectTokenResult['client']
+): IntrospectTokenResult['client'] {
+  if (!client) return undefined;
+  if (
+    requestedAction !== RequestAction.Read &&
+    requestedAction !== RequestAction.List
+  ) {
+    return undefined;
+  }
+
+  const allAction =
+    requestedAction === RequestAction.Read ? 'READ_ALL' : 'LIST_ALL';
+  // -ALL is the wider grant when both are present: an identifier selects the
+  // wallet, and a missing identifier falls back to the creating client.
+  if (access.actions.includes(allAction)) {
+    return access.identifier ? undefined : client;
+  }
+  if (access.actions.includes(requestedAction)) {
+    return client;
+  }
+  return undefined;
 }
 
 export function assertGrantIdentifierMatches(
