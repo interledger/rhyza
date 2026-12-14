@@ -5,7 +5,8 @@ import {
   AccessItem,
   AuthClient,
   AuthClientPermissionDeniedError,
-  AuthClientUnknownError
+  AuthClientUnknownError,
+  IntrospectTokenResult
 } from 'auth-client-lib';
 import {
   AccessType,
@@ -324,7 +325,7 @@ describe('introspectToken client filter', () => {
   async function grantedClient(
     action: RequestAction,
     access: AccessItem,
-    client?: string
+    client?: IntrospectTokenResult['client']
   ) {
     const app = await createTestApp(
       stubAuthClient({
@@ -361,6 +362,33 @@ describe('introspectToken client filter', () => {
     assert.equal(
       await grantedClient(RequestAction.List, listAccess, CLIENT),
       CLIENT
+    );
+  });
+
+  test('returns a directed-identity client for READ and LIST', async () => {
+    const keyClient = {
+      kty: 'OKP',
+      kid: 'key-1',
+      alg: 'EdDSA',
+      crv: 'Ed25519',
+      x: 'client-key-x'
+    };
+    const readAccess: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['READ']
+    };
+    const listAccess: AccessItem = {
+      type: 'INCOMING_PAYMENT',
+      actions: ['LIST']
+    };
+
+    assert.deepEqual(
+      await grantedClient(RequestAction.Read, readAccess, keyClient),
+      keyClient
+    );
+    assert.deepEqual(
+      await grantedClient(RequestAction.List, listAccess, keyClient),
+      keyClient
     );
   });
 

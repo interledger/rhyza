@@ -4,6 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
 import { status } from '@grpc/grpc-js';
+import { IJsonWebKey } from 'common-types-lib';
 import { PaymentsClient, isGrpcServiceError } from '../src';
 import { PalClient } from 'pal-client-lib';
 
@@ -570,7 +571,7 @@ describe('Payments Client', () => {
         );
         assert.fail('expected error for duplicate id');
       } catch (e) {
-        assertGrpcServiceError(e, status.INVALID_ARGUMENT);
+        assertGrpcServiceError(e, status.ALREADY_EXISTS);
       }
     });
 
@@ -943,6 +944,250 @@ describe('Payments Client', () => {
       assert.equal(page.items.length, 2);
       for (const payment of page.items) {
         assert.equal(payment.paymentIntentId, firstIntentId);
+      }
+    });
+  });
+
+  describe('client filter', () => {
+    const WALLET_CLIENT = 'https://client.example/alice';
+    const OTHER_WALLET_CLIENT = 'https://client.example/bob';
+    const keyClient: IJsonWebKey = {
+      kty: 'OKP',
+      kid: 'key-1',
+      alg: 'EdDSA',
+      crv: 'Ed25519',
+      x: 'client-key-x'
+    };
+    const sameXDifferentKid: IJsonWebKey = { ...keyClient, kid: 'key-2' };
+    const otherKey: IJsonWebKey = { ...keyClient, x: 'other-key-x' };
+
+    const CLIENT_RECEIVER_PATH = `client-receiver-${randomUUID()}`;
+    const CLIENT_RECEIVER_ADDRESS = `http://open-payments-resource-service:3002/${CLIENT_RECEIVER_PATH}`;
+    let clientReceiverWalletAddressId: string;
+
+    before(async () => {
+      await palClient.createWalletAddress(
+        null,
+        CLIENT_RECEIVER_PATH,
+        'Client Receiver',
+        ASSET_CODE
+      );
+      const wallet = await palClient.resolveWalletAddressByAlias(
+        null,
+        CLIENT_RECEIVER_PATH
+      );
+      assert.ok(wallet, 'client receiver wallet address alias must resolve');
+      clientReceiverWalletAddressId = wallet.id;
+    });
+
+    async function createClientIntent(client?: string | IJsonWebKey) {
+      const id = randomUUID();
+      await paymentsClient.createPaymentIntent(
+        id,
+        clientReceiverWalletAddressId,
+        CLIENT_RECEIVER_ADDRESS,
+        100,
+        undefined,
+        undefined,
+        client
+      );
+      return id;
+    }
+
+    test('reads a payment intent only for the wallet-address client that created it', async () => {
+      const id = await createClientIntent(WALLET_CLIENT);
+
+      const found = await paymentsClient.getPaymentIntent(id, WALLET_CLIENT);
+      assert.equal(found.id, id);
+
+      const unfiltered = await paymentsClient.getPaymentIntent(id);
+      assert.equal(unfiltered.id, id);
+
+      try {
+        await paymentsClient.getPaymentIntent(id, OTHER_WALLET_CLIENT);
+        assert.fail('expected NOT_FOUND for a different client');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+    });
+
+    test('reads a payment intent for any key with the same x and rejects a different x', async () => {
+      const id = await createClientIntent(keyClient);
+
+      const found = await paymentsClient.getPaymentIntent(
+        id,
+        sameXDifferentKid
+      );
+      assert.equal(found.id, id);
+
+      try {
+        await paymentsClient.getPaymentIntent(id, otherKey);
+        assert.fail('expected NOT_FOUND for a key with a different x');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+
+      try {
+        await paymentsClient.getPaymentIntent(id, WALLET_CLIENT);
+        assert.fail('expected NOT_FOUND for a wallet-address client');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+    });
+
+    test('reads a quote only for the client that created it', async () => {
+      const paymentIntentId = await createClientIntent();
+      const quoteId = randomUUID();
+      await paymentsClient.createQuote(
+        quoteId,
+        { paymentIntentId },
+        senderWalletAddressId,
+        SENDER_WALLET_ADDRESS,
+        100,
+        undefined,
+        undefined,
+        keyClient
+      );
+
+      const found = await paymentsClient.getQuote(
+        paymentIntentId,
+        quoteId,
+        sameXDifferentKid
+      );
+      assert.equal(found.id, quoteId);
+
+      try {
+        await paymentsClient.getQuote(paymentIntentId, quoteId, otherKey);
+        assert.fail('expected NOT_FOUND for a key with a different x');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+    });
+
+    test('reads a payment only for the client that created it', async () => {
+      const paymentIntentId = await createClientIntent();
+      const paymentId = randomUUID();
+      await paymentsClient.createPayment(
+        paymentId,
+        { paymentIntentId },
+        senderWalletAddressId,
+        SENDER_WALLET_ADDRESS,
+        undefined,
+        100,
+        undefined,
+        undefined,
+        undefined,
+        WALLET_CLIENT
+      );
+
+      const found = await paymentsClient.getPayment(
+        paymentIntentId,
+        paymentId,
+        WALLET_CLIENT
+      );
+      assert.equal(found.id, paymentId);
+
+      try {
+        await paymentsClient.getPayment(
+          paymentIntentId,
+          paymentId,
+          OTHER_WALLET_CLIENT
+        );
+        assert.fail('expected NOT_FOUND for a different client');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+    });
+
+    test('pages payment intents by client and rejects a cursor whose client x differs', async () => {
+      const walletIntentId = await createClientIntent(WALLET_CLIENT);
+      const keyIntentId = await createClientIntent(keyClient);
+
+      const walletPage = await paymentsClient.getPaymentIntentsPage({
+        walletAddressId: clientReceiverWalletAddressId,
+        client: WALLET_CLIENT,
+        first: 10
+      });
+      assert.ok(
+        walletPage.items.some((intent) => intent.id === walletIntentId)
+      );
+      assert.ok(!walletPage.items.some((intent) => intent.id === keyIntentId));
+
+      const keyPage = await paymentsClient.getPaymentIntentsPage({
+        walletAddressId: clientReceiverWalletAddressId,
+        client: keyClient,
+        first: 10
+      });
+      assert.ok(keyPage.pagination.endCursor);
+
+      const continued = await paymentsClient.getPaymentIntentsPage({
+        walletAddressId: clientReceiverWalletAddressId,
+        client: sameXDifferentKid,
+        first: 10,
+        cursor: keyPage.pagination.endCursor
+      });
+      assert.equal(continued.pagination.hasPreviousPage, true);
+
+      try {
+        await paymentsClient.getPaymentIntentsPage({
+          walletAddressId: clientReceiverWalletAddressId,
+          client: otherKey,
+          first: 10,
+          cursor: keyPage.pagination.endCursor
+        });
+        assert.fail(
+          'expected INVALID_ARGUMENT for a cursor with a different x'
+        );
+      } catch (e) {
+        assertGrpcServiceError(e, status.INVALID_ARGUMENT);
+      }
+    });
+
+    test('pages payments by client and rejects a cursor for a different client', async () => {
+      const paymentIntentId = await createClientIntent();
+      const walletPaymentId = randomUUID();
+      const keyPaymentId = randomUUID();
+      for (const [id, client] of [
+        [walletPaymentId, WALLET_CLIENT],
+        [keyPaymentId, keyClient]
+      ] as const) {
+        await paymentsClient.createPayment(
+          id,
+          { paymentIntentId },
+          senderWalletAddressId,
+          SENDER_WALLET_ADDRESS,
+          undefined,
+          100,
+          undefined,
+          undefined,
+          undefined,
+          client
+        );
+      }
+
+      const page = await paymentsClient.getPaymentsPage({
+        paymentIntentId,
+        client: WALLET_CLIENT,
+        first: 10
+      });
+      assert.deepEqual(
+        page.items.map((payment) => payment.id),
+        [walletPaymentId]
+      );
+      assert.ok(page.pagination.endCursor);
+
+      try {
+        await paymentsClient.getPaymentsPage({
+          paymentIntentId,
+          client: OTHER_WALLET_CLIENT,
+          first: 10,
+          cursor: page.pagination.endCursor
+        });
+        assert.fail(
+          'expected INVALID_ARGUMENT for a cursor with a different client'
+        );
+      } catch (e) {
+        assertGrpcServiceError(e, status.INVALID_ARGUMENT);
       }
     });
   });

@@ -165,6 +165,48 @@ describe('GET /quotes/:id', () => {
     assert.deepEqual(calls[0]?.access, [{ type: 'QUOTE', actions: ['READ'] }]);
   });
 
+  test('READ returns only the quote created by the grant client', async () => {
+    const client = 'https://client.example';
+    const own = { ...quote, id: 'own-quote' };
+    const other = { ...quote, id: 'other-quote' };
+    const ownedBy = new Map([
+      [own.id, client],
+      [other.id, 'https://other.example']
+    ]);
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client }),
+      {
+        paymentsClient: {
+          getQuote: async (_intentId, id, requestedClient) => {
+            const found = [own, other].find((item) => item.id === id);
+            if (!found || ownedBy.get(found.id) !== requestedClient) {
+              throw createServiceError(GRPC_NOT_FOUND, 'no such quote');
+            }
+            return found;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const ownResponse = await app.inject({
+      method: 'GET',
+      url: `/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`,
+      headers: signedAuthHeaders()
+    });
+    const otherResponse = await app.inject({
+      method: 'GET',
+      url: `/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, other.id)}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(ownResponse.statusCode, 200);
+    assert.equal(
+      ownResponse.json().id,
+      `${OPEN_PAYMENTS_URL}/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`
+    );
+    assert.equal(otherResponse.statusCode, 404);
+  });
+
   test('passes the grant client when reading with READ', async () => {
     const clients: Array<string | undefined> = [];
     const app = await createTestApp(

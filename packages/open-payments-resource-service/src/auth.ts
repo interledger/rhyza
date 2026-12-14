@@ -225,11 +225,11 @@ export async function introspectToken(
 }
 
 /**
- * Client that a read or list must be filtered by.
+ * Client that a READ or LIST must be filtered by. Returns undefined if the request is not client-scoped.
  *
- * READ and LIST always filter by the grant's client. READ_ALL and LIST_ALL
- * filter by that client only when the access names no identifier; an
- * identifier scopes the query to that wallet instead.
+ * 1. READ and LIST always filter by the grant's client.
+ * 2. READ_ALL and LIST_ALL filter by that client ONLY WHEN the access names no identifier;
+ *    an identifier scopes the query to that wallet instead.
  */
 function clientFilterForGrantedAccess(
   requestedAction: RequestAction,
@@ -246,11 +246,15 @@ function clientFilterForGrantedAccess(
 
   const allAction =
     requestedAction === RequestAction.Read ? 'READ_ALL' : 'LIST_ALL';
-  // -ALL is the wider grant when both are present: an identifier selects the
-  // wallet, and a missing identifier falls back to the creating client.
+
+  // if it is a READ_ALL or LIST_ALL:
+  // 1. Return the client if the identifier is not set.
+  // 2. Return undefined client if the identifier is set.
   if (access.actions.includes(allAction)) {
     return access.identifier ? undefined : client;
   }
+
+  // if it is a READ or LIST scope by client
   if (access.actions.includes(requestedAction)) {
     return client;
   }

@@ -593,6 +593,44 @@ describe('GET /outgoing-payments/:id', () => {
     );
   });
 
+  test('READ returns only the outgoing payment created by the grant client', async () => {
+    const client = 'https://client.example';
+    const own = { ...storedPayment, id: 'own-payment' };
+    const other = { ...storedPayment, id: 'other-payment' };
+    const ownedBy = new Map([
+      [own.id, client],
+      [other.id, 'https://other.example']
+    ]);
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client }),
+      {
+        paymentsClient: {
+          getPayment: async (_intentId, id, requestedClient) => {
+            const payment = [own, other].find((item) => item.id === id);
+            if (!payment || ownedBy.get(payment.id) !== requestedClient) {
+              throw createServiceError(GRPC_NOT_FOUND, 'no such payment');
+            }
+            return payment;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const ownResponse = await app.inject({
+      method: 'GET',
+      url: `/outgoing-payments/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`,
+      headers: signedAuthHeaders()
+    });
+    const otherResponse = await app.inject({
+      method: 'GET',
+      url: `/outgoing-payments/${encodeCompoundId(PAYMENT_INTENT_ID, other.id)}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(ownResponse.statusCode, 200);
+    assert.equal(otherResponse.statusCode, 404);
+  });
+
   test('passes the grant client when reading with READ', async () => {
     const clients: Array<string | undefined> = [];
     const app = await createTestApp(
@@ -744,6 +782,43 @@ describe('GET /outgoing-payments', () => {
     const response = await app.inject({ method: 'GET', url: listUrl });
 
     assert.equal(response.statusCode, 401);
+  });
+
+  test('LIST returns only outgoing payments created by the grant client', async () => {
+    const client = 'https://client.example';
+    const own = { ...storedPayment, id: 'own-payment' };
+    const other = { ...storedPayment, id: 'other-payment' };
+    const ownedBy = new Map([
+      [own.id, client],
+      [other.id, 'https://other.example']
+    ]);
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['LIST'], WALLET_ADDRESS_URL), client }),
+      {
+        paymentsClient: {
+          getPaymentsPage: async (query) => ({
+            items: [own, other].filter(
+              (payment) => ownedBy.get(payment.id) === query.client
+            ),
+            pagination: { hasNextPage: false, hasPreviousPage: false }
+          })
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: listUrl,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(
+      response.json().result.map((item: { id: string }) => item.id),
+      [
+        `${OPEN_PAYMENTS_URL}/outgoing-payments/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`
+      ]
+    );
   });
 
   test('passes the grant client when listing with LIST', async () => {

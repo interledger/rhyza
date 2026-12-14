@@ -1,7 +1,7 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { isRemoteSentPayment } from '../../src/payment-intent/interfaces';
-import { NullLogger } from 'common-types-lib';
+import { IJsonWebKey, NullLogger } from 'common-types-lib';
 
 import { PaymentIntentAggregate } from '../../src/payment-intent/aggregate';
 import {
@@ -118,6 +118,7 @@ function makeCreatePaymentIntentCmd(
     receiverWalletAddress: string;
     expiresAt: string;
     incomingAmount: number;
+    client: string | IJsonWebKey;
   }> = {}
 ): CreatePaymentIntentCmd {
   return new CreatePaymentIntentCmd(
@@ -127,7 +128,8 @@ function makeCreatePaymentIntentCmd(
       receiverWalletAddress:
         overrides.receiverWalletAddress ?? 'domain.com/alice',
       expiresAt: overrides.expiresAt,
-      incomingAmount: overrides.incomingAmount
+      incomingAmount: overrides.incomingAmount,
+      client: overrides.client
     },
     crypto.randomUUID()
   );
@@ -153,6 +155,7 @@ function makeCreateQuoteCmd(
     debitAmount: number;
     receiveAmount: number;
     remotePaymentIntentUrl: string;
+    client: string | IJsonWebKey;
   }> = {}
 ): CreateQuoteCmd {
   return new CreateQuoteCmd(
@@ -179,6 +182,7 @@ function makeCreatePaymentCmd(
     remotePaymentIntentUrl: string;
     grantId: string;
     createdAt: string;
+    client: string | IJsonWebKey;
   }> = {}
 ): CreatePaymentCmd {
   return new CreatePaymentCmd(
@@ -328,6 +332,27 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         const payload = (events[0] as PaymentIntentCreateFailedEvent).payload;
         assert.equal(payload.errorName, 'WalletAddressInactiveError');
       });
+
+      it('keeps the creating client on the stored payment intent', async () => {
+        const walletClient = 'https://client.example';
+        const keyClient: IJsonWebKey = {
+          kty: 'OKP',
+          kid: 'key-1',
+          alg: 'EdDSA',
+          crv: 'Ed25519',
+          x: 'abc'
+        };
+
+        const walletCmd = makeCreatePaymentIntentCmd({ client: walletClient });
+        const keyCmd = makeCreatePaymentIntentCmd({ client: keyClient });
+        await aggregate.handleBatch([walletCmd, keyCmd]);
+        await aggregate.flush();
+
+        const storedWallet = repo.getAll().find((p) => p.id === walletCmd.payload.id);
+        const storedKey = repo.getAll().find((p) => p.id === keyCmd.payload.id);
+        assert.equal(storedWallet?.client, walletClient);
+        assert.deepEqual(storedKey?.client, keyClient);
+      });
     });
 
     describe('handleCompletePaymentIntentCommand', () => {
@@ -432,6 +457,28 @@ describe('PaymentIntentAggregate.handleBatch', () => {
     });
 
     describe('handleCreateQuoteCommand', () => {
+      it('keeps the creating client on the stored quote', async () => {
+        const client: IJsonWebKey = {
+          kty: 'OKP',
+          kid: 'key-1',
+          alg: 'EdDSA',
+          crv: 'Ed25519',
+          x: 'quote-key'
+        };
+        const intentCmd = makeCreatePaymentIntentCmd();
+        const quoteCmd = makeCreateQuoteCmd({
+          paymentIntentId: intentCmd.payload.id,
+          client
+        });
+
+        await aggregate.handleBatch([intentCmd, quoteCmd]);
+        await aggregate.flush();
+
+        const stored = repo.getAll().find((p) => p.id === intentCmd.payload.id);
+        assert.equal(stored?.quotes.length, 1);
+        assert.deepEqual(stored?.quotes[0].client, client);
+      });
+
       it('fails when sender wallet address not found', async () => {
         const quoteCmd = makeCreateQuoteCmd({
           senderWalletAddressId: 'nonexistent'
@@ -2110,6 +2157,22 @@ describe('PaymentIntentAggregate.handleBatch', () => {
     });
 
     describe('handleCreatePaymentCommand', () => {
+      it('keeps the creating client on the stored payment', async () => {
+        const client = 'https://client.example';
+        const intentCmd = makeCreatePaymentIntentCmd();
+        const paymentCmd = makeCreatePaymentCmd({
+          paymentIntentId: intentCmd.payload.id,
+          client
+        });
+
+        await aggregate.handleBatch([intentCmd, paymentCmd]);
+        await aggregate.flush();
+
+        const stored = repo.getAll().find((p) => p.id === intentCmd.payload.id);
+        assert.equal(stored?.sentPayments.length, 1);
+        assert.equal(stored?.sentPayments[0].client, client);
+      });
+
       it('fails when sender wallet address not found', async () => {
         const createdAt = new Date().toISOString();
         const quoteCmd = makeCreatePaymentCmd({
