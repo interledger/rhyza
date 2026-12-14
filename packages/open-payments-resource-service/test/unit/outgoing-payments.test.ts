@@ -795,7 +795,10 @@ describe('GET /outgoing-payments/:id', () => {
   test('passes the grant client when reading with READ', async () => {
     const clients: Array<string | undefined> = [];
     const app = await createTestApp(
-      stubAuthClient({ ...tokenWith(['READ']), client: 'https://client.example' }),
+      stubAuthClient({
+        ...tokenWith(['READ']),
+        client: 'https://client.example'
+      }),
       {
         paymentsClient: {
           getPayment: async (_intentId, _id, client) => {
@@ -994,7 +997,8 @@ describe('GET /outgoing-payments', () => {
           getPaymentsPage: async (query) => {
             queries.push({
               walletAddressId: query.walletAddressId,
-              client: typeof query.client === 'string' ? query.client : undefined
+              client:
+                typeof query.client === 'string' ? query.client : undefined
             });
             return {
               items: [storedPayment],
@@ -1029,7 +1033,8 @@ describe('GET /outgoing-payments', () => {
           getPaymentsPage: async (query) => {
             queries.push({
               walletAddressId: query.walletAddressId,
-              client: typeof query.client === 'string' ? query.client : undefined
+              client:
+                typeof query.client === 'string' ? query.client : undefined
             });
             return {
               items: [],

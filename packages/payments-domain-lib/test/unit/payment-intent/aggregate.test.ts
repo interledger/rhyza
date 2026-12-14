@@ -348,7 +348,9 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         await aggregate.handleBatch([walletCmd, keyCmd]);
         await aggregate.flush();
 
-        const storedWallet = repo.getAll().find((p) => p.id === walletCmd.payload.id);
+        const storedWallet = repo
+          .getAll()
+          .find((p) => p.id === walletCmd.payload.id);
         const storedKey = repo.getAll().find((p) => p.id === keyCmd.payload.id);
         assert.equal(storedWallet?.client, walletClient);
         assert.deepEqual(storedKey?.client, keyClient);

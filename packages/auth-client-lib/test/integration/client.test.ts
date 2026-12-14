@@ -1003,11 +1003,10 @@ describe('Auth Client', () => {
       const access = [
         makeAccessItem({ type: 'INCOMING_PAYMENT', actions: ['READ'] })
       ];
-      const created = await authClient.createGrant(
-        client,
-        await sign(keys),
-        { access, start: ['redirect'] }
-      );
+      const created = await authClient.createGrant(client, await sign(keys), {
+        access,
+        start: ['redirect']
+      });
 
       const result = await authClient.introspectToken(
         created.id,

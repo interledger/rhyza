@@ -378,10 +378,12 @@ describe('GET /incoming-payments', () => {
   test('LIST returns only incoming payments created by the grant client', async () => {
     const own = { ...paymentIntent, id: 'own-intent' };
     const other = { ...paymentIntent, id: 'other-intent' };
-    const getPaymentIntentsPage = mock.fn(async (query: { client?: string }) => ({
-      items: query.client === CLIENT ? [own] : [own, other],
-      pagination: { hasNextPage: false, hasPreviousPage: false }
-    }));
+    const getPaymentIntentsPage = mock.fn(
+      async (query: { client?: string }) => ({
+        items: query.client === CLIENT ? [own] : [own, other],
+        pagination: { hasNextPage: false, hasPreviousPage: false }
+      })
+    );
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST'], ALICE))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
@@ -398,7 +400,10 @@ describe('GET /incoming-payments', () => {
       response.json().result.map((item: { id: string }) => item.id),
       [`${OPEN_PAYMENTS_URL}/incoming-payments/${own.id}`]
     );
-    assert.equal(getPaymentIntentsPage.mock.calls[0].arguments[0].client, CLIENT);
+    assert.equal(
+      getPaymentIntentsPage.mock.calls[0].arguments[0].client,
+      CLIENT
+    );
   });
 
   test('passes the grant client when listing with LIST', async () => {

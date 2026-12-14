@@ -210,7 +210,10 @@ describe('GET /quotes/:id', () => {
   test('passes the grant client when reading with READ', async () => {
     const clients: Array<string | undefined> = [];
     const app = await createTestApp(
-      stubAuthClient({ ...tokenWith(['READ']), client: 'https://client.example' }),
+      stubAuthClient({
+        ...tokenWith(['READ']),
+        client: 'https://client.example'
+      }),
       {
         paymentsClient: {
           getQuote: async (_intentId, _id, client) => {
