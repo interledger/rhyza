@@ -87,6 +87,15 @@ message Payment {
  * Payment Intent messages
  */
 
+message JsonWebKey {
+  string kty = 1;
+  string kid = 2;
+  optional string use = 3;
+  string alg = 4;
+  string crv = 5;
+  string x = 6;
+}
+
 // Request to create a new payment intent.
 message CreatePaymentIntentRequest {
   string id = 1;
@@ -95,6 +104,10 @@ message CreatePaymentIntentRequest {
   optional uint64 incoming_amount = 4;
   optional string expires_at = 5;
   optional string metadata = 6;
+  oneof client {
+    string client_wallet_address = 7;
+    JsonWebKey client_jwk = 8;
+  }
 }
 
 // Response containing the ID of the created payment intent.
@@ -144,6 +157,10 @@ message CreateQuoteRequest {
   optional uint64 receive_amount = 6;
   optional string remote_payment_intent_url = 7;
   optional string created_at = 8;
+  oneof client {
+    string client_wallet_address = 9;
+    JsonWebKey client_jwk = 10;
+  }
 }
 
 // Response containing the created quote details.
@@ -178,6 +195,10 @@ message CreatePaymentRequest {
   optional string grant_id = 8;
   optional string metadata = 9;
   optional string created_at = 10;
+  oneof client {
+    string client_wallet_address = 11;
+    JsonWebKey client_jwk = 12;
+  }
 }
 
 // Response containing the ID of the created payment.
@@ -216,6 +237,10 @@ message CancelPaymentResponse {
 // Request to fetch a payment intent by ID.
 message GetPaymentIntentRequest {
   string id = 1;
+  oneof client {
+    string client_wallet_address = 2;
+    JsonWebKey client_jwk = 3;
+  }
 }
 
 // Response containing the payment intent details.
@@ -231,6 +256,10 @@ message GetPaymentIntentResponse {
 message GetQuoteRequest {
   string id = 1;
   string payment_intent_id = 2;
+  oneof client {
+    string client_wallet_address = 3;
+    JsonWebKey client_jwk = 4;
+  }
 }
 
 // Response containing quote details.
@@ -263,6 +292,10 @@ message GetQuoteResponse {
 message GetPaymentRequest {
   string payment_intent_id = 1;
   string id = 2;
+  oneof client {
+    string client_wallet_address = 3;
+    JsonWebKey client_jwk = 4;
+  }
 }
 
 // Response containing the payment details.
@@ -288,6 +321,11 @@ message GetPaymentIntentsPageRequest {
   bool backwards = 4;
   // Ordering by createdAt. Unspecified means server default.
   SortOrder sort_order = 5;
+  // Filters by the client that created the payment intent.
+  oneof client {
+    string client_wallet_address = 6;
+    JsonWebKey client_jwk = 7;
+  }
 }
 
 // A page of payment intents, in the requested (createdAt, id) order.
@@ -314,6 +352,11 @@ message GetPaymentsPageRequest {
   bool backwards = 5;
   // Ordering by createdAt. Unspecified means server default.
   SortOrder sort_order = 6;
+  // Filters by the client that created the payment.
+  oneof client {
+    string client_wallet_address = 7;
+    JsonWebKey client_jwk = 8;
+  }
 }
 
 // A page of payments, in the requested (createdAt, id) order.

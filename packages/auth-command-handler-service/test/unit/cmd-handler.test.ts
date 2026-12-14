@@ -25,10 +25,10 @@ import {
   GrantInteractionStartFailedEvent,
   IGrant,
   IGrantRepository,
-  IJsonWebKey,
   IWalletAddressService,
   StartInteractionCmd
 } from 'auth-domain-lib';
+import { IJsonWebKey } from 'common-types-lib';
 import { AuthCommandHandler } from '../../src/cmd-handler';
 import { PinoLogger } from '../../../implementations-lib/dist';
 

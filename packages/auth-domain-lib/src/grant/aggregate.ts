@@ -1,4 +1,10 @@
-import { getErrorDetails, ILogger, IMessage } from 'common-types-lib';
+import {
+  getErrorDetails,
+  IJsonWebKey,
+  ILogger,
+  IMessage,
+  isJWK
+} from 'common-types-lib';
 import {
   ContinueGrantCmd,
   CreateGrantCmd,
@@ -54,10 +60,8 @@ import {
   IGrant,
   IGrantRepository,
   IInteraction,
-  IJsonWebKey,
   InteractionChoice,
   InteractionState,
-  isJWK,
   IStartMethod,
   ISubjectId,
   IWalletAddressService,
@@ -648,6 +652,7 @@ export class GrantAggregate {
         return new TokenIntrospectedEvent(
           {
             id,
+            client: '',
             value: tokenValue,
             active: false
           },
@@ -689,6 +694,7 @@ export class GrantAggregate {
       return new TokenIntrospectedEvent(
         {
           id,
+          client: grant.client,
           value: tokenValue,
           active: accessToken.active,
           access: accessToken.access,

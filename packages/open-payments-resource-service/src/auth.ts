@@ -14,6 +14,12 @@ declare module 'fastify' {
   interface FastifyRequest {
     grantAccess: AccessItem | null;
     grantId: string | null;
+    /**
+     * Grant client for this request.
+     * Set for CREATE, READ, and LIST, and for READ_ALL and LIST_ALL only when
+     * the grant access has no identifier. Null when the request is not client-scoped.
+     */
+    grantClient: IntrospectTokenResult['client'] | null;
     // Only set when introspecting with `returnSpentAmounts`.
     grantSpentAmounts: GrantSpentAmountsResult | null;
   }
@@ -138,6 +144,7 @@ export async function introspectToken(
 
   request.grantAccess = null;
   request.grantId = null;
+  request.grantClient = null;
   request.grantSpentAmounts = null;
 
   try {
@@ -195,8 +202,12 @@ export async function introspectToken(
       );
     }
 
-    request.grantAccess = tokenInfo.access[0]!;
+    const grantAccess = tokenInfo.access[0]!;
+    request.grantAccess = grantAccess;
     request.grantId = tokenInfo.grantId;
+    request.grantClient =
+      clientFilterForGrantedAccess(action, grantAccess, tokenInfo.client) ??
+      null;
     request.grantSpentAmounts = tokenInfo.spentAmounts ?? null;
   } catch (err) {
     if (
@@ -211,6 +222,46 @@ export async function introspectToken(
     }
     throw err;
   }
+}
+
+/**
+ * Client attached to this request. Returns undefined when the request is not client-scoped.
+ *
+ * 1. CREATE, READ, and LIST always use the grant's client.
+ * 2. READ_ALL and LIST_ALL use that client ONLY WHEN the access names no identifier;
+ *    an identifier scopes the query to that wallet instead.
+ */
+function clientFilterForGrantedAccess(
+  requestedAction: RequestAction,
+  access: AccessItem,
+  client: IntrospectTokenResult['client']
+): IntrospectTokenResult['client'] {
+  if (!client) return undefined;
+  if (requestedAction === RequestAction.Create) {
+    return access.actions.includes(RequestAction.Create) ? client : undefined;
+  }
+  if (
+    requestedAction !== RequestAction.Read &&
+    requestedAction !== RequestAction.List
+  ) {
+    return undefined;
+  }
+
+  const allAction =
+    requestedAction === RequestAction.Read ? 'READ_ALL' : 'LIST_ALL';
+
+  // if it is a READ_ALL or LIST_ALL:
+  // 1. Return the client if the identifier is not set.
+  // 2. Return undefined client if the identifier is set.
+  if (access.actions.includes(allAction)) {
+    return access.identifier ? undefined : client;
+  }
+
+  // if it is a READ or LIST scope by client
+  if (access.actions.includes(requestedAction)) {
+    return client;
+  }
+  return undefined;
 }
 
 export function assertGrantIdentifierMatches(

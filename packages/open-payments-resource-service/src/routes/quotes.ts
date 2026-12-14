@@ -71,7 +71,11 @@ export async function quoteRoutes(
 
       let quote: GetQuoteResult;
       try {
-        quote = await paymentsClient.getQuote(paymentIntentId, quoteId);
+        quote = await paymentsClient.getQuote(
+          paymentIntentId,
+          quoteId,
+          request.grantClient ?? undefined
+        );
       } catch (err) {
         if (httpStatusFromGrpcError(err) === 404) {
           throw new OpenPaymentsResourceServerRouteError(
@@ -227,7 +231,9 @@ export async function quoteRoutes(
           walletAddress.id,
           walletAddressUrl,
           debitAmountValue,
-          receiveAmountValue
+          receiveAmountValue,
+          undefined,
+          request.grantClient ?? undefined
         );
       } catch (err) {
         const httpStatus = httpStatusFromGrpcError(err);

@@ -1,4 +1,5 @@
 import {
+  clientsMatch,
   IPaymentPageOpts,
   IPaymentIntent,
   IPaymentIntentRepository,
@@ -40,11 +41,13 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
 
   async fetchByIds(
     ids: string[],
-    destination?: PaymentIntentDestination
+    destination?: PaymentIntentDestination,
+    client?: IPaymentPageOpts['client']
   ): Promise<Omit<IPaymentIntent, 'sentPayments' | 'inboundPayments'>[]> {
     return ids.flatMap((id) => {
       const p = this._store.get(id);
       if (!p || !this._matchesDestination(p, destination)) return [];
+      if (client !== undefined && !clientsMatch(p.client, client)) return [];
       const { sentPayments, inboundPayments, ...rest } = p;
       void sentPayments;
       void inboundPayments;
@@ -54,7 +57,8 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
 
   async fetchByIdsWithPayments(
     ids: string[],
-    destination?: PaymentIntentDestination
+    destination?: PaymentIntentDestination,
+    client?: IPaymentPageOpts['client']
   ): Promise<IPaymentIntent[]> {
     const results: IPaymentIntent[] = [];
     for (const id of ids) {
@@ -63,7 +67,12 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
       results.push({
         ...p,
         quotes: p.quotes.map((quote) => ({ ...quote })),
-        sentPayments: p.sentPayments.map((payment) => ({ ...payment })),
+        sentPayments: p.sentPayments
+          .filter(
+            (payment) =>
+              client === undefined || clientsMatch(payment.client, client)
+          )
+          .map((payment) => ({ ...payment })),
         inboundPayments: p.inboundPayments.map((inboundPayment) => ({
           id: inboundPayment.id,
           state: inboundPayment.state,
@@ -105,6 +114,7 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
       (p) =>
         (opts.walletAddressId == null ||
           p.receiverWalletAddressId === opts.walletAddressId) &&
+        (opts.client == null || clientsMatch(p.client, opts.client)) &&
         this._matchesDestination(p, destination)
     );
     const page = this._page(all, filtered, opts);
@@ -128,7 +138,8 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
         (opts.walletAddressId == null ||
           p.senderWalletAddressId === opts.walletAddressId) &&
         (opts.paymentIntentId == null ||
-          p.paymentIntentId === opts.paymentIntentId)
+          p.paymentIntentId === opts.paymentIntentId) &&
+        (opts.client == null || clientsMatch(p.client, opts.client))
     );
     return this._page(all, filtered, opts);
   }
