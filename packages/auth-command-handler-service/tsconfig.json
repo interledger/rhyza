@@ -1,13 +1,9 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": "./tsconfig.build.json",
   "compilerOptions": {
-    "rootDir": "./src",
-    "outDir": "./dist"
+    "noEmit": true,
+    "composite": false,
+    "rootDir": "."
   },
-  "include": ["src/**/*"],
-  "references": [
-    { "path": "../implementations-lib" },
-    { "path": "../common-types-lib" },
-    { "path": "../auth-domain-lib" }
-  ]
+  "include": ["src/**/*", "test/**/*"]
 }

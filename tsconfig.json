@@ -11,8 +11,8 @@
     "module": "NodeNext"
   },
   "references": [
-    { "path": "./packages/common-types-lib" },
-    { "path": "./packages/payments-domain-lib" }
+    { "path": "./packages/common-types-lib/tsconfig.build.json" },
+    { "path": "./packages/payments-domain-lib/tsconfig.build.json" }
   ],
   "files": [],
   "include": []

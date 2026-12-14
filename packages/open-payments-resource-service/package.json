@@ -5,8 +5,11 @@
   "scripts": {
     "start": "node dist/index.js",
     "dev": "node --import tsx src/index.ts",
-    "build": "tsc --build",
-    "test": "node --import tsx --test test/*.test.ts",
+    "build": "tsc --build tsconfig.build.json",
+    "test": "pnpm test:unit && pnpm test:integration",
+    "test:unit": "node --import tsx --test 'test/unit/**/*.test.ts'",
+    "test:integration": "node --import tsx --test --test-concurrency=1 'test/integration/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json",
     "generate:resource-server-types": "openapi-typescript ../../open-payments-specifications/openapi/resource-server.yaml --output src/types/generated/resource-server-types.ts",
     "generate:wallet-address-server-types": "openapi-typescript ../../open-payments-specifications/openapi/wallet-address-server.yaml --output src/types/generated/wallet-address-server-types.ts",
     "generate:types": "pnpm generate:resource-server-types && pnpm generate:wallet-address-server-types",

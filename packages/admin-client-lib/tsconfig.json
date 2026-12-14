@@ -1,13 +1,9 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": "./tsconfig.build.json",
   "compilerOptions": {
-    "composite": true,
-    "declarationMap": true,
-    "sourceMap": true,
-    "rootDir": "./src",
-    "outDir": "./dist",
-    "lib": ["ES2022", "DOM"]
+    "noEmit": true,
+    "composite": false,
+    "rootDir": "."
   },
-  "include": ["src/**/*"],
-  "references": []
+  "include": ["src/**/*", "test/**/*"]
 }

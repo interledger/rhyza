@@ -138,7 +138,7 @@ jobs:
           TARGET_ARCH: amd64
           E2E_COMPOSE_PROJECT: rhyza-e2e-release
           E2E_COMPOSE_LOGS_PATH: ${{ runner.temp }}/e2e-compose-logs.txt
-        run: pnpm e2e
+        run: pnpm test:e2e
 
       - name: Upload compose logs
         if: failure()

@@ -86,6 +86,34 @@ function toOutgoingPaymentBody(
   };
 }
 
+type Asset = { assetCode: string; assetScale: number };
+
+/**
+ * The Auth BC spend check only sees amount values. The rest of the limits the
+ * user approved (who is paid, and the asset each amount is in) are checked
+ * here, against the access item that allowed this request.
+ */
+function paymentMatchesGrantLimits(
+  limits: AccessLimits | undefined,
+  payment: { receiver: string; debitAsset: Asset; receiveAsset: Asset }
+): boolean {
+  if (!limits) return true;
+
+  const sameAsset = (a: Asset, b: Asset) =>
+    a.assetCode === b.assetCode && a.assetScale === b.assetScale;
+
+  if (limits.receiver && limits.receiver !== payment.receiver) return false;
+  if (limits.debitAmount && !sameAsset(limits.debitAmount, payment.debitAsset))
+    return false;
+  if (
+    limits.receiveAmount &&
+    !sameAsset(limits.receiveAmount, payment.receiveAsset)
+  )
+    return false;
+
+  return true;
+}
+
 type OutgoingPaymentGrantBody =
   operations['get-outgoing-payment-grant']['responses'][200]['content']['application/json'];
 
@@ -229,6 +257,25 @@ export async function outgoingPaymentRoutes(
             400,
             'Quote has no debit or receive amount',
             'invalid_request'
+          );
+        }
+
+        if (
+          !paymentMatchesGrantLimits(request.grantAccess?.limits, {
+            receiver:
+              quote.paymentIntentRemoteUrl ??
+              `${openPaymentsUrl}/incoming-payments/${quote.paymentIntentId}`,
+            debitAsset: walletAddress,
+            receiveAsset: {
+              assetCode: quote.receiveAssetCode,
+              assetScale: quote.receiveAssetScale
+            }
+          })
+        ) {
+          throw new OpenPaymentsResourceServerRouteError(
+            403,
+            'Insufficient Grant',
+            'insufficient_grant'
           );
         }
 
