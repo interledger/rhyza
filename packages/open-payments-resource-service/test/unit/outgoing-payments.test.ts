@@ -196,6 +196,52 @@ const fromIncomingPayment = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe('POST /outgoing-payments', () => {
+  test('passes the grant client when creating the quote and the payment', async () => {
+    const client = 'https://client.example';
+    const paymentCalls: CreatePaymentArgs[] = [];
+    let quoteClient: unknown;
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['CREATE'], WALLET_ADDRESS_URL),
+        client
+      }),
+      {
+        createPaymentCalls: paymentCalls,
+        paymentsClient: {
+          createQuote: async (
+            ...args: Parameters<PaymentsClient['createQuote']>
+          ) => {
+            quoteClient = args[7];
+            return {
+              id: QUOTE_ID,
+              paymentIntentId: PAYMENT_INTENT_ID,
+              senderWalletAddress: WALLET_ADDRESS_URL,
+              senderWalletAddressId: 'wa-1',
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              createdAt: new Date().toISOString(),
+              debitAmount: 500n,
+              receiveAmount: CREATED_QUOTE_RECEIVE,
+              exchangeRate: 1,
+              receiveAssetCode: 'USD',
+              receiveAssetScale: 2
+            };
+          }
+        }
+      }
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/outgoing-payments',
+      headers: signedAuthHeaders(),
+      payload: fromIncomingPayment()
+    });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(quoteClient, client);
+    assert.equal(paymentCalls[0]?.[9], client);
+  });
+
   test('passes metadata to createPayment and returns it when created from a quote', async () => {
     const calls: CreatePaymentArgs[] = [];
     const app = await createTestApp(stubAuthClient(tokenWith(['CREATE'])), {

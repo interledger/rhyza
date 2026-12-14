@@ -231,7 +231,9 @@ export async function quoteRoutes(
           walletAddress.id,
           walletAddressUrl,
           debitAmountValue,
-          receiveAmountValue
+          receiveAmountValue,
+          undefined,
+          request.grantClient ?? undefined
         );
       } catch (err) {
         const httpStatus = httpStatusFromGrpcError(err);

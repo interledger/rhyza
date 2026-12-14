@@ -15,9 +15,9 @@ declare module 'fastify' {
     grantAccess: AccessItem | null;
     grantId: string | null;
     /**
-     * Creating client to filter reads and lists by.
-     * Set for READ and LIST, and for READ_ALL and LIST_ALL only when the
-     * grant access has no identifier. Null when the query is not client-scoped.
+     * Grant client for this request.
+     * Set for CREATE, READ, and LIST, and for READ_ALL and LIST_ALL only when
+     * the grant access has no identifier. Null when the request is not client-scoped.
      */
     grantClient: IntrospectTokenResult['client'] | null;
     // Only set when introspecting with `returnSpentAmounts`.
@@ -225,10 +225,10 @@ export async function introspectToken(
 }
 
 /**
- * Client that a READ or LIST must be filtered by. Returns undefined if the request is not client-scoped.
+ * Client attached to this request. Returns undefined when the request is not client-scoped.
  *
- * 1. READ and LIST always filter by the grant's client.
- * 2. READ_ALL and LIST_ALL filter by that client ONLY WHEN the access names no identifier;
+ * 1. CREATE, READ, and LIST always use the grant's client.
+ * 2. READ_ALL and LIST_ALL use that client ONLY WHEN the access names no identifier;
  *    an identifier scopes the query to that wallet instead.
  */
 function clientFilterForGrantedAccess(
@@ -237,6 +237,9 @@ function clientFilterForGrantedAccess(
   client: IntrospectTokenResult['client']
 ): IntrospectTokenResult['client'] {
   if (!client) return undefined;
+  if (requestedAction === RequestAction.Create) {
+    return access.actions.includes(RequestAction.Create) ? client : undefined;
+  }
   if (
     requestedAction !== RequestAction.Read &&
     requestedAction !== RequestAction.List

@@ -383,6 +383,49 @@ describe('GET /quotes/:id', () => {
 });
 
 describe('POST /quotes', () => {
+  test('passes the grant client when creating the quote', async () => {
+    const client = 'https://client.example';
+    let createdClient: unknown;
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['CREATE'], WALLET_ADDRESS_URL),
+        client
+      }),
+      {
+        paymentsClient: {
+          createQuote: async (
+            ...args: Parameters<PaymentsClient['createQuote']>
+          ) => {
+            createdClient = args[7];
+            return {
+              id: 'created-quote',
+              paymentIntentId: PAYMENT_INTENT_ID,
+              senderWalletAddress: WALLET_ADDRESS_URL,
+              senderWalletAddressId: 'wa-1',
+              expiresAt: quote.expiresAt!,
+              createdAt: quote.createdAt,
+              debitAmount: 500n,
+              receiveAmount: 500n,
+              exchangeRate: 1,
+              receiveAssetCode: 'USD',
+              receiveAssetScale: 2
+            };
+          }
+        }
+      }
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/quotes',
+      headers: signedAuthHeaders(),
+      payload: createQuoteBody
+    });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(createdClient, client);
+  });
+
   test('returns 401 without a token', async () => {
     const createdQuoteIds: string[] = [];
     const app = await createTestApp(stubAuthClient(tokenWith(['CREATE'])), {

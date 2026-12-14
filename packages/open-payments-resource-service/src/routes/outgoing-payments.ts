@@ -246,7 +246,10 @@ export async function outgoingPaymentRoutes(
                 { paymentIntentUrl: quoteSource.incomingPaymentUrl },
                 walletAddress.id,
                 walletAddressUrl,
-                quoteSource.debitAmountValue
+                quoteSource.debitAmountValue,
+                undefined,
+                undefined,
+                request.grantClient ?? undefined
               );
 
         if (
@@ -311,7 +314,8 @@ export async function outgoingPaymentRoutes(
           undefined, // debitAmount
           createdAt,
           grantId,
-          metadata
+          metadata,
+          request.grantClient ?? undefined
         );
 
         return reply

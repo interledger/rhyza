@@ -167,6 +167,31 @@ describe('POST /incoming-payments', () => {
       description: 'Could not create incoming payment'
     });
   });
+
+  test('passes the grant client when creating the incoming payment', async () => {
+    let client: unknown;
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['CREATE'], ALICE), client: CLIENT }),
+      {
+        createPaymentIntent: async (
+          ...args: Parameters<PaymentsClient['createPaymentIntent']>
+        ) => {
+          client = args[6];
+          return paymentIntent;
+        }
+      } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/incoming-payments',
+      headers: signedAuthHeaders(),
+      payload: createBody
+    });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(client, CLIENT);
+  });
 });
 
 describe('GET /incoming-payments/{id}', () => {

@@ -430,9 +430,16 @@ describe('introspectToken client filter', () => {
     );
   });
 
-  test('does not return a client for other actions or when the grant has none', async () => {
+  test('returns the client for CREATE', async () => {
     assert.equal(
       await grantedClient(RequestAction.Create, readItem, CLIENT),
+      CLIENT
+    );
+  });
+
+  test('does not return a client for other actions or when the grant has none', async () => {
+    assert.equal(
+      await grantedClient(RequestAction.Complete, readItem, CLIENT),
       null
     );
     assert.equal(

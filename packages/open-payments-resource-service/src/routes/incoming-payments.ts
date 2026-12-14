@@ -164,7 +164,8 @@ export async function incomingPaymentRoutes(
           pathName,
           incomingAmount ? Number(incomingAmount.value) : undefined,
           expiresAt,
-          metadata
+          metadata,
+          request.grantClient ?? undefined
         );
       } catch (err) {
         if (httpStatusFromGrpcError(err) === 400) {
