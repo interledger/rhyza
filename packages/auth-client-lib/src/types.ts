@@ -1,4 +1,4 @@
-import { IJsonWebKey } from 'common-types-lib/src/auth';
+import { IJsonWebKey } from 'common-types-lib';
 
 export interface IClientErrorResponse {
   error: {

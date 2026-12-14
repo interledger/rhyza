@@ -55,7 +55,9 @@ import {
   IMessageProducer,
   InvalidArgument,
   DEFAULT_SORT_ORDER,
-  SortOrder
+  SortOrder,
+  IJsonWebKey,
+  isJWK
 } from 'common-types-lib';
 import { decodeCursor, encodeCursor } from 'implementations-lib';
 import { CursorContext } from './cursor';
@@ -100,7 +102,6 @@ import {
 } from 'auth-domain-lib';
 import crypto from 'crypto';
 import { IGrantRepository } from 'auth-domain-lib/src';
-import { IJsonWebKey, isJWK } from 'common-types-lib/src/auth';
 
 const PUBLIC_TYPES_LIB_PATH = require.resolve('auth-public-types-lib');
 const DEFAULT_RESPONSE_TIMEOUT_MS = 120_000;
@@ -991,6 +992,8 @@ export class AuthServiceServer {
     response.setKty(jwk.kty);
     response.setKid(jwk.kid);
     response.setAlg(jwk.alg);
+    response.setCrv(jwk.crv);
+    response.setX(jwk.x);
     if (jwk.use) {
       response.setUse(jwk.use);
     }

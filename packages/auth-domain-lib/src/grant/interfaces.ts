@@ -1,6 +1,4 @@
-import { IPage, IPageOpts } from 'common-types-lib';
-
-import { IJsonWebKey } from 'common-types-lib/src/auth';
+import { IJsonWebKey, IPage, IPageOpts } from 'common-types-lib';
 
 export const AccessType = {
   INCOMING_PAYMENT: 'INCOMING_PAYMENT',

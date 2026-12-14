@@ -1,4 +1,10 @@
-import { getErrorDetails, ILogger, IMessage } from 'common-types-lib';
+import {
+  getErrorDetails,
+  IJsonWebKey,
+  ILogger,
+  IMessage,
+  isJWK
+} from 'common-types-lib';
 import {
   ContinueGrantCmd,
   CreateGrantCmd,
@@ -71,7 +77,6 @@ import {
   GrantEntity
 } from './entity';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
-import { IJsonWebKey, isJWK } from 'common-types-lib/src/auth';
 
 export interface IGrantService {
   fetchByIds(grantIds: string[]): Promise<IGrant[]>;

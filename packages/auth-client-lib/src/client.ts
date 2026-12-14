@@ -59,7 +59,7 @@ import {
   IPageQuery
 } from './types';
 import { clientErrorFromGrpcError } from './errors';
-import { IJsonWebKey } from 'common-types-lib/src/auth';
+import { IJsonWebKey } from 'common-types-lib';
 
 export class AuthClient {
   private readonly _serverUrl: string;

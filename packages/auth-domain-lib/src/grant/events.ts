@@ -1,4 +1,9 @@
-import { DomainEventTopics, DomainEvent, AppErrorType } from 'common-types-lib';
+import {
+  AppErrorType,
+  DomainEvent,
+  DomainEventTopics,
+  IJsonWebKey
+} from 'common-types-lib';
 import {
   GrantState,
   IAccessItem,
@@ -7,8 +12,6 @@ import {
   InteractionChoice,
   InteractionState
 } from './interfaces';
-import { IJsonWebKey } from 'common-types-lib/src/auth';
-
 const BOUNDED_CONTEXT_NAME = 'auth';
 const AGGREGATE_NAME = 'grant';
 

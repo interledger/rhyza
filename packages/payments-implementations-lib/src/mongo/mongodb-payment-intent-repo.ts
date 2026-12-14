@@ -28,9 +28,9 @@ function applyClientFilter(
   if (client == null) return;
   if (typeof client === 'string') {
     filter['client'] = client;
-    return;
+  } else {
+    filter['client.x'] = client.x;
   }
-  filter['client.x'] = client.x;
 }
 
 /**

@@ -25,7 +25,7 @@ import {
   IInteraction,
   ISpentAmounts
 } from '../src/grant/interfaces';
-import { IJsonWebKey } from 'common-types-lib/src/auth';
+import { IJsonWebKey } from 'common-types-lib';
 
 function generateNonce(): string {
   return randomBytes(16).toString('hex').toUpperCase();

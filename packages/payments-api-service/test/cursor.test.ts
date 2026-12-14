@@ -48,6 +48,12 @@ describe('payment page cursor', () => {
     });
   });
 
+  test('rejects a cursor when the key x differs and accepts the same x', () => {
+    const cursor = encodeCursor(id, { ...ctx, client: 'key-x-1' });
+    rejectsAsDifferentQuery(cursor, { ...ctx, client: 'key-x-2' });
+    assert.equal(decodeCursor(cursor, { ...ctx, client: 'key-x-1' }), id);
+  });
+
   test('rejects a cursor when paymentIntentId differs, is added, or is removed', () => {
     const cursor = encodeCursor(id, ctx);
     rejectsAsDifferentQuery(cursor, { ...ctx, paymentIntentId: 'intent-2' });

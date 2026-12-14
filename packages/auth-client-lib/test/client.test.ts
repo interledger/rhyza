@@ -990,7 +990,34 @@ describe('Auth Client', () => {
 
       assert.equal(result.active, true);
       assert.equal(result.grantId, id);
+      assert.equal(result.client, JSON.stringify(keys.publicKey));
       assert.deepStrictEqual(result.access, access);
+    });
+
+    test('returns the wallet address client that created the grant', async () => {
+      const keys = generateTestKeys();
+      const client = registerWalletAddress(
+        keys.publicKey,
+        `Test Client ${randomUUID()}`
+      );
+      const access = [
+        makeAccessItem({ type: 'INCOMING_PAYMENT', actions: ['READ'] })
+      ];
+      const created = await authClient.createGrant(
+        client,
+        await sign(keys),
+        { access, start: ['redirect'] }
+      );
+
+      const result = await authClient.introspectToken(
+        created.id,
+        await sign(keys),
+        created.accessTokenValue as string,
+        access
+      );
+
+      assert.equal(result.active, true);
+      assert.equal(result.client, client);
     });
 
     test('rejects with AuthClientUnauthorizedRequestError when signed by a different key', async () => {
