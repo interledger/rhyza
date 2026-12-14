@@ -14,6 +14,7 @@ import {
 import { PalClient } from 'pal-client-lib';
 import {
   createServiceError,
+  IPageQuery,
   IPayment,
   PaymentsClient
 } from 'payments-client-lib';
@@ -766,7 +767,11 @@ describe('GET /outgoing-payments/:id', () => {
       stubAuthClient({ ...tokenWith(['READ']), client }),
       {
         paymentsClient: {
-          getPayment: async (_intentId, id, requestedClient) => {
+          getPayment: async (
+            _intentId: string,
+            id: string,
+            requestedClient?: string
+          ) => {
             const payment = [own, other].find((item) => item.id === id);
             if (!payment || ownedBy.get(payment.id) !== requestedClient) {
               throw createServiceError(GRPC_NOT_FOUND, 'no such payment');
@@ -801,8 +806,12 @@ describe('GET /outgoing-payments/:id', () => {
       }),
       {
         paymentsClient: {
-          getPayment: async (_intentId, _id, client) => {
-            clients.push(typeof client === 'string' ? client : undefined);
+          getPayment: async (
+            _intentId: string,
+            _id: string,
+            client?: string
+          ) => {
+            clients.push(client);
             return storedPayment;
           }
         } as unknown as Partial<PaymentsClient>
@@ -828,8 +837,12 @@ describe('GET /outgoing-payments/:id', () => {
       }),
       {
         paymentsClient: {
-          getPayment: async (_intentId, _id, client) => {
-            clients.push(typeof client === 'string' ? client : undefined);
+          getPayment: async (
+            _intentId: string,
+            _id: string,
+            client?: string
+          ) => {
+            clients.push(client);
             return storedPayment;
           }
         } as unknown as Partial<PaymentsClient>
@@ -960,7 +973,7 @@ describe('GET /outgoing-payments', () => {
       stubAuthClient({ ...tokenWith(['LIST'], WALLET_ADDRESS_URL), client }),
       {
         paymentsClient: {
-          getPaymentsPage: async (query) => ({
+          getPaymentsPage: async (query: IPageQuery) => ({
             items: [own, other].filter(
               (payment) => ownedBy.get(payment.id) === query.client
             ),
@@ -994,7 +1007,7 @@ describe('GET /outgoing-payments', () => {
       }),
       {
         paymentsClient: {
-          getPaymentsPage: async (query) => {
+          getPaymentsPage: async (query: IPageQuery) => {
             queries.push({
               walletAddressId: query.walletAddressId,
               client:
@@ -1030,7 +1043,7 @@ describe('GET /outgoing-payments', () => {
       }),
       {
         paymentsClient: {
-          getPaymentsPage: async (query) => {
+          getPaymentsPage: async (query: IPageQuery) => {
             queries.push({
               walletAddressId: query.walletAddressId,
               client:

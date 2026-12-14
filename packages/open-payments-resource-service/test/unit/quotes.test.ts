@@ -177,7 +177,11 @@ describe('GET /quotes/:id', () => {
       stubAuthClient({ ...tokenWith(['READ']), client }),
       {
         paymentsClient: {
-          getQuote: async (_intentId, id, requestedClient) => {
+          getQuote: async (
+            _intentId: string,
+            id: string,
+            requestedClient?: string
+          ) => {
             const found = [own, other].find((item) => item.id === id);
             if (!found || ownedBy.get(found.id) !== requestedClient) {
               throw createServiceError(GRPC_NOT_FOUND, 'no such quote');
@@ -216,8 +220,8 @@ describe('GET /quotes/:id', () => {
       }),
       {
         paymentsClient: {
-          getQuote: async (_intentId, _id, client) => {
-            clients.push(typeof client === 'string' ? client : undefined);
+          getQuote: async (_intentId: string, _id: string, client?: string) => {
+            clients.push(client);
             return quote;
           }
         } as unknown as Partial<PaymentsClient>
@@ -243,8 +247,8 @@ describe('GET /quotes/:id', () => {
       }),
       {
         paymentsClient: {
-          getQuote: async (_intentId, _id, client) => {
-            clients.push(typeof client === 'string' ? client : undefined);
+          getQuote: async (_intentId: string, _id: string, client?: string) => {
+            clients.push(client);
             return quote;
           }
         } as unknown as Partial<PaymentsClient>

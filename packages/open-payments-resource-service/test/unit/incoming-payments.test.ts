@@ -7,6 +7,7 @@ import { PalClient } from 'pal-client-lib';
 import {
   createServiceError,
   GetPaymentIntentResult,
+  IPageQuery,
   PaymentsClient
 } from 'payments-client-lib';
 import { createStreamServer } from 'ilp-client-lib';
@@ -407,7 +408,7 @@ describe('GET /incoming-payments', () => {
   });
 
   test('passes the grant client when listing with LIST', async () => {
-    const getPaymentIntentsPage = mock.fn(async () => emptyPage);
+    const getPaymentIntentsPage = mock.fn(async (_query: IPageQuery) => emptyPage);
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST'], ALICE))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
@@ -426,7 +427,7 @@ describe('GET /incoming-payments', () => {
   });
 
   test('passes the grant client for LIST_ALL when the access has no identifier', async () => {
-    const getPaymentIntentsPage = mock.fn(async () => emptyPage);
+    const getPaymentIntentsPage = mock.fn(async (_query: IPageQuery) => emptyPage);
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST_ALL']))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
@@ -445,7 +446,7 @@ describe('GET /incoming-payments', () => {
   });
 
   test('passes only the wallet address for LIST_ALL when an identifier is set', async () => {
-    const getPaymentIntentsPage = mock.fn(async () => emptyPage);
+    const getPaymentIntentsPage = mock.fn(async (_query: IPageQuery) => emptyPage);
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST_ALL'], ALICE))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
