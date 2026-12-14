@@ -990,7 +990,7 @@ describe('Auth Client', () => {
 
       assert.equal(result.active, true);
       assert.equal(result.grantId, id);
-      assert.equal(result.client, JSON.stringify(keys.publicKey));
+      assert.deepEqual(result.client, keys.publicKey);
       assert.deepStrictEqual(result.access, access);
     });
 

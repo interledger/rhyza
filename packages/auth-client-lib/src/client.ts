@@ -715,10 +715,11 @@ function fromPbIntrospectTokenResponse(
 }
 
 function fromPbJsonWebKey(jwk: PbJsonWebKey): IJsonWebKey {
+  const use = jwk.getUse();
   return {
     kty: jwk.getKty(),
     kid: jwk.getKid(),
-    use: jwk.getUse(),
+    ...(use ? { use } : {}),
     alg: jwk.getAlg(),
     crv: jwk.getCrv(),
     x: jwk.getX()
