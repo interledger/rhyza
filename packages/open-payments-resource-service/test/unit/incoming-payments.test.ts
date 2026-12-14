@@ -408,7 +408,11 @@ describe('GET /incoming-payments', () => {
   });
 
   test('passes the grant client when listing with LIST', async () => {
-    const getPaymentIntentsPage = mock.fn(async (_query: IPageQuery) => emptyPage);
+    const queries: IPageQuery[] = [];
+    const getPaymentIntentsPage = mock.fn(async (query: IPageQuery) => {
+      queries.push(query);
+      return emptyPage;
+    });
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST'], ALICE))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
@@ -421,13 +425,16 @@ describe('GET /incoming-payments', () => {
     });
 
     assert.equal(response.statusCode, 200);
-    const query = getPaymentIntentsPage.mock.calls[0].arguments[0];
-    assert.equal(query.walletAddressId, 'wallet-address-1');
-    assert.equal(query.client, CLIENT);
+    assert.equal(queries[0]?.walletAddressId, 'wallet-address-1');
+    assert.equal(queries[0]?.client, CLIENT);
   });
 
   test('passes the grant client for LIST_ALL when the access has no identifier', async () => {
-    const getPaymentIntentsPage = mock.fn(async (_query: IPageQuery) => emptyPage);
+    const queries: IPageQuery[] = [];
+    const getPaymentIntentsPage = mock.fn(async (query: IPageQuery) => {
+      queries.push(query);
+      return emptyPage;
+    });
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST_ALL']))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
@@ -440,13 +447,16 @@ describe('GET /incoming-payments', () => {
     });
 
     assert.equal(response.statusCode, 200);
-    const query = getPaymentIntentsPage.mock.calls[0].arguments[0];
-    assert.equal(query.walletAddressId, 'wallet-address-1');
-    assert.equal(query.client, CLIENT);
+    assert.equal(queries[0]?.walletAddressId, 'wallet-address-1');
+    assert.equal(queries[0]?.client, CLIENT);
   });
 
   test('passes only the wallet address for LIST_ALL when an identifier is set', async () => {
-    const getPaymentIntentsPage = mock.fn(async (_query: IPageQuery) => emptyPage);
+    const queries: IPageQuery[] = [];
+    const getPaymentIntentsPage = mock.fn(async (query: IPageQuery) => {
+      queries.push(query);
+      return emptyPage;
+    });
     const app = await createTestApp(
       stubAuthClient(withClient(tokenWith(['LIST_ALL'], ALICE))),
       { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
@@ -459,9 +469,8 @@ describe('GET /incoming-payments', () => {
     });
 
     assert.equal(response.statusCode, 200);
-    const query = getPaymentIntentsPage.mock.calls[0].arguments[0];
-    assert.equal(query.walletAddressId, 'wallet-address-1');
-    assert.equal(query.client, undefined);
+    assert.equal(queries[0]?.walletAddressId, 'wallet-address-1');
+    assert.equal(queries[0]?.client, undefined);
   });
 
   test('maps an unexpected grpc error to 500', async () => {
