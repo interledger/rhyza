@@ -56,14 +56,18 @@ function json(status: number, body: unknown): Answer {
   };
 }
 
-/** A logger that keeps its warnings. */
-function warnings(): { logger: ILogger; lines: string[] } {
+/** A logger that keeps its warnings, and its info lines apart. */
+function warnings(): { logger: ILogger; lines: string[]; infos: string[] } {
   const lines: string[] = [];
+  const infos: string[] = [];
   const logger = new NullLogger();
   logger.warn = (message: string) => {
     lines.push(message);
   };
-  return { logger, lines };
+  logger.info = (message: string) => {
+    infos.push(message);
+  };
+  return { logger, lines, infos };
 }
 
 function exchange(logger: ILogger = new NullLogger(), timeoutMs = 1_000) {
@@ -112,18 +116,42 @@ describe('the address-exchange hook', () => {
     assert.deepEqual(lines, []);
   });
 
-  for (const status of [503, 500, 401, 400, 302]) {
-    test(`HTTP ${status} leaves the minted address`, async () => {
+  test('"unavailable" (503) leaves the minted address, logged at info rather than as a warning', async () => {
+    answer = (res) => res.writeHead(503).end();
+    const { logger, lines, infos } = warnings();
+    assert.equal(await exchange(logger)(request), MINTED);
+    assert.deepEqual(lines, []);
+    assert.equal(infos.length, 1);
+    assert.match(infos[0]!, /503/);
+  });
+
+  for (const status of [500, 401, 400]) {
+    test(`HTTP ${status} leaves the minted address, with a warning`, async () => {
       answer = (res) => {
-        res.writeHead(status, { location: 'http://127.0.0.1:1/' });
+        res.writeHead(status);
         res.end('no');
       };
       const { logger, lines } = warnings();
       assert.equal(await exchange(logger)(request), MINTED);
       assert.equal(lines.length, 1);
+      assert.match(lines[0]!, new RegExp(`HTTP ${status}`));
       assert.ok(!lines[0]!.includes(TOKEN));
     });
   }
+
+  test('a redirect is not followed: it fails, and leaves the minted address', async () => {
+    answer = (res) => {
+      res.writeHead(302, { location: url });
+      res.end();
+    };
+    const { logger, lines } = warnings();
+    assert.equal(await exchange(logger)(request), MINTED);
+    // Only the first request arrived: the redirect wasn't followed.
+    assert.equal(received.length, 1);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /address exchange failed/);
+    assert.ok(!lines[0]!.includes(TOKEN));
+  });
 
   for (const [name, body] of [
     ['no address', {}],
