@@ -1,7 +1,7 @@
 import { LedgerPrecisionLossError } from './errors';
 
-// Allows optional negative sign, digits, and optional decimal point with digits
-const STRICT_NUMBER_REGEX = /^\d*$/;
+// One or more digits, with no sign and no decimal point
+const STRICT_NUMBER_REGEX = /^\d+$/;
 
 /*
 export function stringToBigint(stringValue: string, decimals: number): bigint {
@@ -39,12 +39,6 @@ export function amountToBigIntOfSize(
   const trimmed = sourceAmount.trim();
   const isNegative = trimmed.startsWith('-');
   const absoluteAmount = isNegative ? trimmed.slice(1) : trimmed;
-
-  if (absoluteAmount.length < sourceScale) {
-    throw new LedgerPrecisionLossError(
-      `Amount input error: sourceAmount (${sourceAmount}) is smaller than sourceScale (${sourceScale}).`
-    );
-  }
 
   // Validate that the input is strictly an integer
   if (!STRICT_NUMBER_REGEX.test(absoluteAmount)) {
