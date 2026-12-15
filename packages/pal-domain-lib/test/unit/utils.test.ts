@@ -45,6 +45,14 @@ test('PAL Ledger - amount conversion - from string to bigint', async () => {
   // '123' at scale 4 is 0.0123: same scale, unchanged.
   assert.equal(amountToBigIntOfSize('123', 4, 4), 123n);
 
+  // An amount with no digits is not an amount, never 0.
+  for (const empty of ['', ' ', '-']) {
+    assert.throws(
+      () => amountToBigIntOfSize(empty, 2, 20),
+      /Invalid integer amount/
+    );
+  }
+
   try {
     assert.equal(amountToBigIntOfSize('12.34', 2, 2), 123n);
     assert.fail();
