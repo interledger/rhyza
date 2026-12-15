@@ -8,7 +8,9 @@ import {
 import {
   MongoDbPaymentIntentRepo,
   RemotePaymentIntentAdapter,
-  PalAdapter
+  PalAdapter,
+  createGrantedReader,
+  openPaymentsClientConfig
 } from 'payments-implementations-lib';
 import { PaymentIntentAggregate } from 'payments-domain-lib';
 import { PalClient } from 'pal-client-lib';
@@ -45,6 +47,15 @@ export class PaymentsCommandHandlerService {
       instanceId: INSTANCE_ID
     });
 
+    const clientConfig = openPaymentsClientConfig();
+    const grantedReader =
+      clientConfig && (await createGrantedReader(clientConfig));
+    logger.info(
+      clientConfig
+        ? `Open Payments client: key ${clientConfig.keyId} of ${clientConfig.walletAddressUrl}`
+        : 'Open Payments client: not configured, so remote incoming payments are only read without a grant'
+    );
+
     const kafkaBuilder = new KafkaBuilder()
       .withLogger(logger.child('kafka'))
       .withBrokerList(KAFKA_URL)
@@ -60,7 +71,9 @@ export class PaymentsCommandHandlerService {
     const palClient = new PalClient(PAL_GRPC_URL);
 
     const palAdapter = new PalAdapter(palClient);
-    const remotePaymentIntentAdapter = new RemotePaymentIntentAdapter();
+    const remotePaymentIntentAdapter = new RemotePaymentIntentAdapter(
+      grantedReader
+    );
 
     const aggregate = new PaymentIntentAggregate(
       this.repo,
