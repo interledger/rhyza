@@ -1151,6 +1151,9 @@ export class Ledger {
 
     if (snapshot) {
       this._applySnapshot(snapshot);
+      // the snapshot's offset can be older than its version, so the events read
+      // from there can include some it already counts
+      events = events.filter((e) => BigInt(e.aggregateVersion) > this._version);
     }
     if (events.length) {
       this.applyEvents(events, replayed);
