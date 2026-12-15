@@ -5,7 +5,10 @@ import { describe, test } from 'node:test';
 import { ConsoleLogger, ICache } from 'common-types-lib';
 import { IPacketCorrelation, IPeer } from 'ilp-domain-lib';
 import { InMemoryPeerRepository } from '../../src/in-memory-peer-repository';
-import { CachedPeerRepository } from '../../src/cached-peer-repository';
+import {
+  CachedPeerRepository,
+  parsePacketCorrelation
+} from '../../src/cached-peer-repository';
 
 class MapCache implements ICache<IPacketCorrelation> {
   readonly values = new Map<string, IPacketCorrelation>();
@@ -180,5 +183,69 @@ describe('CachedPeerRepository', () => {
     await repo.storePacket(packet());
     const fetched = await repo.fetchPacketById('packet-1');
     assert.equal(fetched?.packetId, 'packet-1');
+  });
+
+  test('a late fulfill time read back from the cache is a Date again', () => {
+    const lateFulfilledAt = new Date('2026-12-15T12:00:00.000Z');
+    const stored: IPacketCorrelation = {
+      kind: 'PAYMENT',
+      state: 'REJECTED',
+      packetId: 'packet-1',
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1',
+      requestId: 'req-1',
+      expiresAt: new Date('2026-12-15T11:59:59.000Z'),
+      amount: '10',
+      lateFulfilledAt
+    };
+
+    const revived = parsePacketCorrelation(JSON.stringify(stored));
+
+    assert.ok(revived.kind === 'PAYMENT');
+    assert.ok(revived.lateFulfilledAt instanceof Date);
+    assert.deepEqual(revived.lateFulfilledAt, lateFulfilledAt);
+    assert.ok(revived.expiresAt instanceof Date);
+  });
+
+  test('late-fulfilled packets are read from the store, filtered by peer and time, oldest first', async () => {
+    const inner = new InMemoryPeerRepository();
+    const repo = new CachedPeerRepository(
+      inner,
+      new ConsoleLogger(),
+      new MapCache()
+    );
+    const t0 = new Date('2026-12-15T12:00:00.000Z');
+    const payment = (
+      packetId: string,
+      peerId: string,
+      lateFulfilledAt?: Date
+    ): IPacketCorrelation => ({
+      kind: 'PAYMENT',
+      state: 'REJECTED',
+      packetId,
+      peerId,
+      paymentIntentId: 'intent-1',
+      paymentId: `pay-${packetId}`,
+      requestId: `req-${packetId}`,
+      expiresAt: new Date(t0.getTime() - 1_000),
+      ...(lateFulfilledAt ? { lateFulfilledAt } : {})
+    });
+    await inner.storePacket(
+      payment('later', 'peer-1', new Date(t0.getTime() + 2_000))
+    );
+    await inner.storePacket(payment('at-since', 'peer-1', t0));
+    await inner.storePacket(
+      payment('before', 'peer-1', new Date(t0.getTime() - 1))
+    );
+    await inner.storePacket(payment('in-time', 'peer-1'));
+    await inner.storePacket(payment('other', 'peer-2', t0));
+
+    const late = await repo.fetchLateFulfilledPackets('peer-1', t0);
+
+    assert.deepEqual(
+      late.map((p) => p.packetId),
+      ['at-since', 'later']
+    );
   });
 });

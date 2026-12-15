@@ -585,6 +585,9 @@ importers:
         specifier: ~7.1.0
         version: 7.1.0(socks@2.8.10)
     devDependencies:
+      testcontainers:
+        specifier: ^12.0.4
+        version: 12.1.0
       tsx:
         specifier: ^4.19.3
         version: 4.19.3
