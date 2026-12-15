@@ -13,6 +13,7 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
+    "@interledger/open-payments": "^7.4.0",
     "common-types-lib": "workspace:*",
     "ilp-public-types-lib": "workspace:*",
     "implementations-lib": "workspace:*",

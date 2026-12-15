@@ -1267,6 +1267,9 @@ importers:
 
   packages/payments-implementations-lib:
     dependencies:
+      '@interledger/open-payments':
+        specifier: ^7.4.0
+        version: 7.4.0
       common-types-lib:
         specifier: workspace:*
         version: link:../common-types-lib
