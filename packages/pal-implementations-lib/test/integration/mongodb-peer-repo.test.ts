@@ -21,14 +21,30 @@ function hasStaticAddressIndex(indexes: Document[]): boolean {
   );
 }
 
-function makePeer(id: string, staticAddress: string): IPalPeerDto {
+function hasRoutePrefixIndex(indexes: Document[]): boolean {
+  return indexes.some(
+    (index) =>
+      index.key['communicationMethodDefinition.type'] === 1 &&
+      index.key['communicationMethodDefinition.routePrefixes'] === 1
+  );
+}
+
+function makePeer(
+  id: string,
+  staticAddress: string,
+  routePrefixes?: string[]
+): IPalPeerDto {
   return {
     id,
     name: id,
     assetCode: 'USD',
     assetScale: 2,
     active: true,
-    communicationMethodDefinition: { type: 'ILP', staticAddress },
+    communicationMethodDefinition: {
+      type: 'ILP',
+      staticAddress,
+      routePrefixes
+    },
     ledgerAccounts: null
   };
 }
@@ -135,6 +151,100 @@ describe('MongoDbPeerRepo.fetchByCommsMethodAndAddress', () => {
     const indexes = await db.collection(COLLECTION_NAME).indexes();
     assert.ok(
       hasStaticAddressIndex(indexes),
+      JSON.stringify(indexes.map((index) => index.key))
+    );
+  });
+});
+
+describe('MongoDbPeerRepo.fetchByIlpRouteAddresses', () => {
+  let container: StartedTestContainer;
+  let url: string;
+  let client: MongoClient;
+  let db: Db;
+  let repo: MongoDbPeerRepo;
+
+  before(async () => {
+    container = await new GenericContainer(MONGO_IMAGE)
+      .withExposedPorts(MONGO_PORT)
+      .start();
+    url = `mongodb://${container.getHost()}:${container.getMappedPort(MONGO_PORT)}`;
+    client = new MongoClient(url);
+    await client.connect();
+    db = client.db(DB_NAME);
+    repo = new MongoDbPeerRepo(url, new ConsoleLogger());
+    await repo.init();
+  });
+
+  beforeEach(async () => {
+    await db.collection(COLLECTION_NAME).deleteMany({});
+  });
+
+  after(async () => {
+    const results = await Promise.allSettled([
+      repo?.destroy(),
+      client?.close(),
+      container?.stop()
+    ]);
+    const failure = results.find((r) => r.status === 'rejected');
+    if (failure && failure.status === 'rejected') throw failure.reason;
+  });
+
+  const ids = (peers: IPalPeerDto[]) => peers.map((peer) => peer.id).sort();
+
+  test('finds peers by own address or by route prefix', async () => {
+    await repo.store(makePeer('gw', 'test.das.n1', ['test.das']));
+    await repo.store(makePeer('plain', 'test.rhyza.plain'));
+    await repo.store(makePeer('other', 'test.rhyza.other', ['g']));
+
+    const found = await repo.fetchByIlpRouteAddresses([
+      'test',
+      'test.das',
+      'test.rhyza.plain'
+    ]);
+
+    assert.deepEqual(ids(found), ['gw', 'plain']);
+  });
+
+  test('a peer stored without route prefixes is found by its own address', async () => {
+    await repo.store(makePeer('old', 'test.rhyza.old'));
+
+    assert.deepEqual(
+      ids(await repo.fetchByIlpRouteAddresses(['test.rhyza.old'])),
+      ['old']
+    );
+    assert.deepEqual(await repo.fetchByIlpRouteAddresses(['test.rhyza']), []);
+  });
+
+  test('addresses match exactly, never as patterns or partial segments', async () => {
+    await repo.store(makePeer('gw', 'test.das.n1', ['test.das']));
+
+    for (const address of [
+      'test.dassie',
+      'test.da',
+      'test.d.s',
+      '.*',
+      'test.(das',
+      'TEST.das'
+    ]) {
+      assert.deepEqual(
+        await repo.fetchByIlpRouteAddresses([address]),
+        [],
+        address
+      );
+    }
+  });
+
+  test('no addresses finds no peer', async () => {
+    await repo.store(makePeer('gw', 'test.das.n1', ['test.das']));
+
+    assert.deepEqual(await repo.fetchByIlpRouteAddresses([]), []);
+  });
+
+  test('the collection indexes route prefixes', async () => {
+    const indexes = await db.collection(COLLECTION_NAME).indexes();
+
+    assert.ok(
+      hasRoutePrefixIndex(indexes),
       JSON.stringify(indexes.map((index) => index.key))
     );
   });

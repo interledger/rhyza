@@ -270,11 +270,11 @@ export class PaymentIntentAggregate {
     await Promise.all([
       ...Array.from(ilpAddressesToFetch, async (ilpAddress) => {
         try {
-          // STREAM destinations are <serverAddress>.<connectionToken>; peer ILP
-          // address is the serverAddress prefix (everything but the last segment).
-          const staticAddress = ilpAddress.split('.').slice(0, -1).join('.');
+          // PAL chooses the peer with the longest whole-segment match: a
+          // route prefix, or the peer's own address one segment above the
+          // destination, <serverAddress>.<connectionToken> (RZB-5).
           const peer =
-            await this._palService.getPeerByIlpAddress(staticAddress);
+            await this._palService.getPeerForIlpDestination(ilpAddress);
           this.peerMap.set(ilpAddress, peer);
         } catch (err) {
           this.peerFetchErrors.set(ilpAddress, err as Error);

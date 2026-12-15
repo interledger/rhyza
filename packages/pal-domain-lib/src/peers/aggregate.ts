@@ -2,11 +2,18 @@ import { ILogger } from 'common-types-lib';
 import { IPalPeerRepository } from './interfaces';
 import {
   CannotCreateDuplicatePeerError,
+  DuplicateRoutePrefixError,
   PeerAlreadyActiveError,
   PeerAlreadyInactiveError,
   PeerNotFoundError
 } from './errors';
 import { IPalPeerCommunicationMethodDefinition, PalPeer } from './entity';
+import {
+  choosePeerForDestination,
+  normalizeRoutePrefixes,
+  routeCandidateAddresses,
+  routeCollision
+} from './routing';
 import {
   PeerActivatedEvent,
   PeerCreatedEvent,
@@ -39,6 +46,43 @@ export class PeerAggregate {
     return PalPeer.fromDto(found[0]);
   }
 
+  /**
+   * `commMethod` with its route prefixes checked and normalized.
+   *
+   * @throws InvalidRoutePrefixError when a prefix isn't an ILP address
+   *   prefix.
+   * @throws DuplicateRoutePrefixError when another peer already routes by
+   *   one of its addresses, so that the longest match stays unique.
+   */
+  private async _checkedCommMethod(
+    peerId: string,
+    commMethod: IPalPeerCommunicationMethodDefinition
+  ): Promise<IPalPeerCommunicationMethodDefinition> {
+    const routePrefixes = normalizeRoutePrefixes(
+      commMethod.routePrefixes ?? []
+    );
+    const checked = { ...commMethod, routePrefixes };
+    const others = await this._repo.fetchByIlpRouteAddresses([
+      commMethod.staticAddress,
+      ...routePrefixes
+    ]);
+    for (const other of others) {
+      if (other.id === peerId) {
+        continue;
+      }
+      const collision = routeCollision(
+        { staticAddress: commMethod.staticAddress, routePrefixes },
+        other
+      );
+      if (collision !== null) {
+        throw new DuplicateRoutePrefixError(
+          `Route prefix ${collision} already exists on peer ${other.id}`
+        );
+      }
+    }
+    return checked;
+  }
+
   get uncommittedDomainEvents(): PeerDomainEvent[] {
     return this._uncommittedDomainEvents;
   }
@@ -62,8 +106,9 @@ export class PeerAggregate {
       );
     }
 
+    const checked = await this._checkedCommMethod(peerId, commMethod);
     const peer = new PalPeer(peerId, name, assetCode, assetScale);
-    peer.setCommunicationMethodDefinition(commMethod);
+    peer.setCommunicationMethodDefinition(checked);
 
     await this._repo.store(peer.toDto());
     this._uncommittedDomainEvents.push(
@@ -80,6 +125,19 @@ export class PeerAggregate {
     }
 
     return PalPeer.fromDto(found[0]);
+  }
+
+  /**
+   * The peer a packet to `destination` goes to: the one with the longest
+   * whole-segment match, by a route prefix or by its own address one
+   * segment above the destination (RZB-5). Null if none matches.
+   */
+  async getPeerForIlpDestination(destination: string): Promise<PalPeer | null> {
+    const candidates = await this._repo.fetchByIlpRouteAddresses(
+      routeCandidateAddresses(destination)
+    );
+    const chosen = choosePeerForDestination(destination, candidates);
+    return chosen ? PalPeer.fromDto(chosen) : null;
   }
 
   async getPeerByIlpAddress(staticAddress: string): Promise<PalPeer | null> {
@@ -100,8 +158,9 @@ export class PeerAggregate {
     commMethod: IPalPeerCommunicationMethodDefinition
   ) {
     const peer = await this._fetchOrThrow(peerId);
+    const checked = await this._checkedCommMethod(peerId, commMethod);
 
-    peer.setCommunicationMethodDefinition(commMethod);
+    peer.setCommunicationMethodDefinition(checked);
 
     this._logger.info(
       `Peer ${peerId} communication method updated to ${commMethod}`

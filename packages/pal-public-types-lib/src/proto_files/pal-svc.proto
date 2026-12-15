@@ -21,6 +21,7 @@ service PalGrpc {
   rpc CreatePeer(PbCreatePeerRequest) returns (google.protobuf.Empty);
   rpc GetPeer(PbGetPeerRequest) returns (PbGetPeerResponse);
   rpc GetPeerByIlpAddress(PbGetPeerByIlpAddressRequest) returns (PbGetPeerResponse);
+  rpc GetPeerForIlpDestination(PbGetPeerForIlpDestinationRequest) returns (PbGetPeerResponse);
   rpc SetPeerCommunicationMethod(PbSetPeerCommunicationMethodRequest) returns (google.protobuf.Empty);
   rpc ActivatePeer(PbActivatePeerRequest) returns (google.protobuf.Empty);
   rpc DeactivatePeer(PbDeactivatePeerRequest) returns (google.protobuf.Empty);
@@ -190,6 +191,9 @@ message PbPeer{
 message PbPeerCommsMethodDefinition{
   string comms_type = 1; // for now can only be ILP
   string static_address = 2;
+  // Destinations at or below these, by whole segments, go to this peer
+  // when no other peer matches more of them.
+  repeated string route_prefixes = 3;
 }
 message PbPeerLedgerAccounts{
   string peer_liquidity_account_id = 1;
@@ -208,6 +212,10 @@ message PbPeerFxRate{
 }
 message PbGetPeerByIlpAddressRequest{
   string address = 1;
+}
+// The peer with the longest match for a packet's destination address.
+message PbGetPeerForIlpDestinationRequest{
+  string destination = 1;
 }
 message PbSetPeerCommunicationMethodRequest{
   string peer_id = 1;

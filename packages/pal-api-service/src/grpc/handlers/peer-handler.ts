@@ -26,6 +26,7 @@ import {
   PbActivatePeerRequest,
   PbCreatePeerRequest,
   PbGetPeerByIlpAddressRequest,
+  PbGetPeerForIlpDestinationRequest,
   PbSetPeerCommunicationMethodRequest
 } from 'pal-public-types-lib';
 
@@ -107,6 +108,9 @@ export class PeerGrpcHandler {
       const pbCommsMethod = new PbPeerCommsMethodDefinition();
       pbCommsMethod.setCommsType(peer.communicationMethod.type);
       pbCommsMethod.setStaticAddress(peer.communicationMethod.staticAddress);
+      pbCommsMethod.setRoutePrefixesList(
+        peer.communicationMethod.routePrefixes ?? []
+      );
       pbPeer.setCommsMethodDefinition(pbCommsMethod);
     }
 
@@ -137,7 +141,8 @@ export class PeerGrpcHandler {
       call.request.getAssetScale(),
       {
         type: commsMethod.getCommsType() as 'ILP',
-        staticAddress: commsMethod.getStaticAddress()
+        staticAddress: commsMethod.getStaticAddress(),
+        routePrefixes: commsMethod.getRoutePrefixesList()
       }
     );
 
@@ -183,6 +188,15 @@ export class PeerGrpcHandler {
     return { resp: this._getPbGetPeerResponseFromPeer(peer) };
   }
 
+  async handleGetPeerForIlpDestinationRequest(
+    call: ServerUnaryCall<PbGetPeerForIlpDestinationRequest, PbGetPeerResponse>
+  ): Promise<UnaryResponse<PbGetPeerResponse>> {
+    const peer = await this._peerAggregate.getPeerForIlpDestination(
+      call.request.getDestination()
+    );
+    return { resp: this._getPbGetPeerResponseFromPeer(peer) };
+  }
+
   async handleSetPeerCommunicationMethodRequest(
     call: ServerUnaryCall<PbSetPeerCommunicationMethodRequest, Empty>
   ): Promise<UnaryResponse<Empty>> {
@@ -204,7 +218,8 @@ export class PeerGrpcHandler {
         call.request.getPeerId(),
         {
           type: commsMethod.getCommsType() as 'ILP',
-          staticAddress: commsMethod.getStaticAddress()
+          staticAddress: commsMethod.getStaticAddress(),
+          routePrefixes: commsMethod.getRoutePrefixesList()
         }
       );
       await this._sendUncommittedEvents();

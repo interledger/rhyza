@@ -22,8 +22,8 @@ export class PalAdapter implements IPalService {
     }));
   }
 
-  async getPeerByIlpAddress(ilpAddress: string): Promise<IPeer | null> {
-    const peer = await this._palClient.getPeerByIlpAddress(ilpAddress);
+  async getPeerForIlpDestination(destination: string): Promise<IPeer | null> {
+    const peer = await this._palClient.getPeerForIlpDestination(destination);
     if (!peer) return null;
 
     return {

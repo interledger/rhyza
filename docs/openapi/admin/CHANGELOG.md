@@ -1,3 +1,18 @@
+# API Changelog 0.0.24 vs. 0.0.25
+
+
+## API Changes
+
+### POST /peers
+-  added the new optional request property `ilpRoutePrefixes`
+
+
+
+
+## Info
+-  the API version changed from `0.0.24` to `0.0.25`
+
+
 # API Changelog 0.0.23 vs. 0.0.24
 
 

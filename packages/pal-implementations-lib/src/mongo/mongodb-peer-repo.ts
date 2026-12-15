@@ -70,6 +70,10 @@ export class MongoDbPeerRepo implements IPalPeerRepository {
         'communicationMethodDefinition.type': 1,
         'communicationMethodDefinition.staticAddress': 1
       });
+      await this._collection.createIndex({
+        'communicationMethodDefinition.type': 1,
+        'communicationMethodDefinition.routePrefixes': 1
+      });
     } catch (e: unknown) {
       if (e instanceof Error) {
         this._logger.error(e);
@@ -149,6 +153,39 @@ export class MongoDbPeerRepo implements IPalPeerRepository {
       this._logger.error(e);
       throw new Error(
         `Unable to get peer by communication method and address - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async fetchByIlpRouteAddresses(addresses: string[]): Promise<IPalPeerDto[]> {
+    this._checkInitialisedOrThrow();
+
+    if (addresses.length === 0) {
+      return [];
+    }
+
+    try {
+      // The addresses can come from a remote server: match them exactly,
+      // never as patterns. ILP addresses are case-sensitive.
+      const docs = await this._collection
+        .find({
+          'communicationMethodDefinition.type': 'ILP',
+          $or: [
+            {
+              'communicationMethodDefinition.staticAddress': { $in: addresses }
+            },
+            {
+              'communicationMethodDefinition.routePrefixes': { $in: addresses }
+            }
+          ]
+        })
+        .toArray();
+
+      return docs.map(this._docToDto);
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to get peers by ILP route addresses - error: ${(e as Error).message}`
       );
     }
   }

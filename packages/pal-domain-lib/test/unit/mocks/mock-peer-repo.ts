@@ -29,4 +29,19 @@ export class MockPeerRepo implements IPalPeerRepository {
 
     return Promise.resolve(ret ?? null);
   }
+
+  fetchByIlpRouteAddresses(addresses: string[]): Promise<IPalPeerDto[]> {
+    const ret = Array.from(this._data.values()).filter((item) => {
+      const method = item.communicationMethodDefinition;
+      return (
+        method?.type === 'ILP' &&
+        (addresses.includes(method.staticAddress) ||
+          (method.routePrefixes ?? []).some((prefix) =>
+            addresses.includes(prefix)
+          ))
+      );
+    });
+
+    return Promise.resolve(ret);
+  }
 }

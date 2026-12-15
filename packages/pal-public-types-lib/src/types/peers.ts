@@ -8,6 +8,8 @@ export interface IPalPeerDto {
   communicationMethodDefinition: null | {
     type: 'ILP';
     staticAddress: string;
+    // Absent on peers stored before route prefixes: none.
+    routePrefixes?: string[];
   };
 
   ledgerAccounts: null | {
