@@ -95,8 +95,9 @@ function lastSegment(address: string): string {
  * The hook for `config`. It POSTs `{client, ilpAddress, assetCode,
  * assetScale}` as JSON, a key client as its JSON text, and takes a `200`
  * whose body's `ilpAddress` is a valid ILP address ending in the minted
- * address's token. Anything else (`204`, another status, another body, a
- * failure, no answer within the timeout) gives the minted address.
+ * address's token. Anything else (`204`, `503`, another status, another
+ * body, a failure, no answer within the timeout) gives the minted address.
+ * `204` is logged at no level and `503` at info: both are routine answers.
  */
 export function createAddressExchange(
   config: AddressExchangeConfig,
@@ -128,10 +129,15 @@ export function createAddressExchange(
         signal: AbortSignal.timeout(config.timeoutMs)
       });
       if (response.status !== 200) {
-        // 204 is "not mine"; anything else is a failure. Neither changes
-        // the address. The body isn't needed.
+        // 204 is "not mine", and 503 "can't give an address right now":
+        // both are routine. Anything else is a failure. None changes the
+        // address. The body isn't needed.
         await response.body?.cancel();
-        if (response.status !== 204) {
+        if (response.status === 503) {
+          logger.info(
+            'address exchange answered HTTP 503: handing out the minted address'
+          );
+        } else if (response.status !== 204) {
           logger.warn(
             `address exchange answered HTTP ${response.status}: handing out the minted address`
           );

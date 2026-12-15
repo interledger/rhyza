@@ -44,9 +44,12 @@ services:
       ILP_ADDRESS: private.rhyza.a
       # The address-exchange hook (Dassie connector, RZB-6): off unless
       # ADDRESS_EXCHANGE_URL is set. With it set, ADDRESS_EXCHANGE_TOKEN is
-      # required; ADDRESS_EXCHANGE_TIMEOUT_MS defaults to 3000.
-      # ADDRESS_EXCHANGE_URL: http://rhyza-gateway:8081/v1/address-exchange
+      # required; ADDRESS_EXCHANGE_TIMEOUT_MS defaults to 3000. No service
+      # here answers it: point it at the hook's host, for example one
+      # running on the Docker host.
+      # ADDRESS_EXCHANGE_URL: http://host.docker.internal:8081/v1/address-exchange
       # ADDRESS_EXCHANGE_TOKEN: <token>
+      # ADDRESS_EXCHANGE_TIMEOUT_MS: 3000
     ports:
       - '3002:3002'
     depends_on:
