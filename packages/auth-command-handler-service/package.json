@@ -13,11 +13,12 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
-    "common-types-lib": "workspace:*",
-    "implementations-lib": "workspace:*",
     "auth-domain-lib": "workspace:*",
     "auth-implementations-lib": "workspace:*",
-    "pal-client-lib": "workspace:*"
+    "common-types-lib": "workspace:*",
+    "implementations-lib": "workspace:*",
+    "pal-client-lib": "workspace:*",
+    "payments-client-lib": "workspace:*"
   },
   "devDependencies": {
     "@interledger/http-signature-utils": "^2.0.3",

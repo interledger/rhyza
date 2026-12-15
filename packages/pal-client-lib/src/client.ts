@@ -99,7 +99,12 @@ export class PalClient {
   private readonly _grpcConnectTimeOutMs: number;
   private readonly _grpcClient: PalGrpcClient;
 
-  constructor(serverUrl: string, grpcConnectTimeOutMs: number = 5_000) {
+  /** @param callTimeoutMs - Fails calls that take longer. Without it, calls can wait forever. */
+  constructor(
+    serverUrl: string,
+    grpcConnectTimeOutMs: number = 5_000,
+    callTimeoutMs?: number
+  ) {
     this._serverUrl = serverUrl;
     this._grpcConnectTimeOutMs = grpcConnectTimeOutMs;
 
@@ -111,7 +116,19 @@ export class PalClient {
         'grpc.max_send_message_length': 100 * 1024 * 1024,
         'grpc.keepalive_time_ms': DEFAULT_GRPC_KEEPALIVE_TIME_MS,
         'grpc.keepalive_timeout_ms': DEFAULT_GRPC_KEEPALIVE_TIMEOUT_MS,
-        'grpc.keepalive_permit_without_calls': 1
+        'grpc.keepalive_permit_without_calls': 1,
+        interceptors:
+          callTimeoutMs === undefined
+            ? []
+            : [
+                (options, nextCall) =>
+                  new grpc.InterceptingCall(
+                    nextCall({
+                      ...options,
+                      deadline: Date.now() + callTimeoutMs
+                    })
+                  )
+              ]
       }
     );
   }

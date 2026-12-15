@@ -540,6 +540,7 @@ describe('GrantAggregate.handleBatch', () => {
           const wallets = new MockWalletAddressService();
           const accounts = new MockSpcAccountService();
           if (spcAccount) accounts.setAccount(ALICE, spcAccount);
+          accounts.setPayeeName(access.limits.receiver, 'Bob');
           const spcAggregate = new GrantAggregate(
             grantRepo,
             wallets,
@@ -576,7 +577,7 @@ describe('GrantAggregate.handleBatch', () => {
               displayName: 'Alice',
               icon: 'https://wallet.example/icon.png'
             },
-            payeeName: 'Test Client',
+            payeeName: 'Bob',
             total: { currency: 'USD', value: '5.00' }
           });
           assert.equal(Buffer.from(challenge, 'base64url').length, 32);
@@ -606,6 +607,19 @@ describe('GrantAggregate.handleBatch', () => {
           assert.equal(stored.spc, undefined);
         });
 
+        it('lets the client also read the payment', async () => {
+          const { stored } = await createSpcGrant({
+            access: [
+              { ...access, actions: [AccessAction.CREATE, AccessAction.READ] }
+            ]
+          });
+
+          assert.ok(stored?.spc);
+        });
+
+        const withActions = (...actions: AccessAction[]) => ({
+          access: [{ ...access, actions }]
+        });
         const { debitAmount, ...noAmount } = access.limits;
         const withLimits = (limits: object) => ({
           access: [{ ...access, limits: { ...noAmount, ...limits } as never }]
@@ -641,6 +655,29 @@ describe('GrantAggregate.handleBatch', () => {
                 }
               ]
             }
+          ],
+          [
+            'the grant also lists payments',
+            withActions(AccessAction.CREATE, AccessAction.LIST)
+          ],
+          [
+            'the grant also reads payments of other clients',
+            withActions(AccessAction.CREATE, AccessAction.READ_ALL)
+          ],
+          [
+            'the grant does not create a payment',
+            withActions(AccessAction.READ)
+          ],
+          [
+            'the grant has no receiver',
+            withLimits({ debitAmount, receiver: undefined })
+          ],
+          [
+            'the name of the receiver is not known',
+            withLimits({
+              debitAmount,
+              receiver: 'https://other.example/incoming-payments/1'
+            })
           ],
           ['the grant has no amount limit', withLimits({})],
           [

@@ -113,6 +113,7 @@ export class GrantAggregate {
   >();
   private requestIdToClientKeyMap = new Map<string, IJsonWebKey>();
   private requestIdToClientNameMap = new Map<string, string>();
+  private requestIdToSpcMap = new Map<string, ISpcInteraction>();
 
   constructor(
     private _repo: IGrantRepository,
@@ -268,6 +269,11 @@ export class GrantAggregate {
 
     await Promise.all([...walletAddressKeyRequestSet].map((wa) => getKeys(wa)));
     await Promise.all([...clientNameRequestSet].map((wa) => getClientName(wa)));
+    await Promise.all(
+      cmds
+        .filter((cmd) => cmd.msgName === CreateGrantCmd.name)
+        .map((cmd) => this.prepareSpcOffer(cmd as CreateGrantCmd))
+    );
 
     for (const cmd of cmds) {
       let event: IMessage;
@@ -431,11 +437,7 @@ export class GrantAggregate {
 
       const clientName = this.requestIdToClientNameMap.get(cmd.requestId);
       const subjectIds = cmd.payload.subjectIds as ISubjectId[];
-      const spc = await this.offerSpc(cmd.payload.interact?.start, {
-        accesses: accessItems,
-        subjectIds,
-        clientName
-      });
+      const spc = this.offerSpc(cmd);
 
       const { entity, accessToken } = GrantEntity.create(
         {
@@ -493,18 +495,40 @@ export class GrantAggregate {
 
   // Returns undefined when SPC was not requested, or when it cannot be offered
   // and the client can fall back to the redirect.
-  private async offerSpc(
-    startMethods: string[] | undefined,
-    grant: Pick<IGrant, 'accesses' | 'subjectIds' | 'clientName'>
-  ): Promise<ISpcInteraction | undefined> {
+  // Looks up what is needed to offer SPC before the batch is handled, so that
+  // commands don't wait for each other's lookups.
+  private async prepareSpcOffer(cmd: CreateGrantCmd): Promise<void> {
+    const { access, subjectIds, interact } = cmd.payload;
+    if (!this._spcAccountService || !hasStartMethod(interact?.start, 'SPC')) {
+      return;
+    }
+
+    const grant = {
+      accesses: access as IAccessItem[] | undefined,
+      subjectIds: subjectIds as ISubjectId[] | undefined
+    };
+    const payer = getSpcPayer(grant);
+    const receiver = grant.accesses?.[0]?.limits?.receiver;
+    if (!payer || !receiver) return;
+
+    const [account, payeeName] = await Promise.all([
+      this._spcAccountService.getSpcAccount(payer),
+      this._spcAccountService.getPayeeName(receiver)
+    ]);
+    const spc = createSpcInteraction(
+      grant,
+      account,
+      payeeName,
+      this._spcInstrumentIcon
+    );
+    if (spc) this.requestIdToSpcMap.set(cmd.requestId, spc);
+  }
+
+  private offerSpc(cmd: CreateGrantCmd): ISpcInteraction | undefined {
+    const startMethods = cmd.payload.interact?.start;
     if (!hasStartMethod(startMethods, 'SPC')) return;
 
-    const payer = getSpcPayer(grant);
-    const account = payer
-      ? await this._spcAccountService?.getSpcAccount(payer)
-      : undefined;
-    const spc = createSpcInteraction(grant, account, this._spcInstrumentIcon);
-
+    const spc = this.requestIdToSpcMap.get(cmd.requestId);
     if (!spc && !hasStartMethod(startMethods, 'REDIRECT')) {
       throw new InvalidInteractionError('SPC is not available for this grant');
     }
@@ -1273,6 +1297,7 @@ export class GrantAggregate {
       this.clientKeysToResolve = [];
       this.requestIdToClientKeyMap.clear();
       this.requestIdToClientNameMap.clear();
+      this.requestIdToSpcMap.clear();
     }
   }
 }
