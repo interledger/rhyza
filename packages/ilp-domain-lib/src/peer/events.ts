@@ -91,6 +91,9 @@ export interface ILPQuoteReceivedPayload {
   paymentIntentId: string;
   quoteId: string;
   destinationAmount: string;
+  // The amount of the probe that was answered, in the peer's units. It can
+  // be less than the quote asked for, after an F08 (RZB-2).
+  sourceAmount?: string;
 }
 
 export class ILPQuoteReceivedEvent extends DomainEvent {

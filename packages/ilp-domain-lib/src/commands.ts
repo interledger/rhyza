@@ -128,6 +128,9 @@ export interface StartRemotePaymentCmdPayload {
   assetScale: number;
   expiresAt: string;
   sharedSecret: string;
+  // The least the receiver must get, in its own asset: the quote's receive
+  // amount. Absent for a payment without a quote.
+  minDestinationAmount?: string;
 }
 
 export class StartRemotePaymentCmd extends CommandMsg {

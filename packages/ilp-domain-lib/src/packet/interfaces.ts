@@ -24,6 +24,18 @@ interface QuotePacketCorrelation extends BasePacketCorrelation {
   kind: 'QUOTE';
   quoteId: string;
   requestId: string;
+  // Outbound probes keep what they sent, so a probe refused with F08 can be
+  // sent again at the amount the F08 names (RZB-2).
+  probe?: QuoteProbe;
+}
+
+export interface QuoteProbe {
+  destinationIlpAddress: string;
+  sourceAmount: string;
+  sourceAssetCode: string;
+  sourceAssetScale: number;
+  // How many probes of this quote went before this one, after an F08 each.
+  retries: number;
 }
 
 interface PaymentPacketCorrelation extends BasePacketCorrelation {

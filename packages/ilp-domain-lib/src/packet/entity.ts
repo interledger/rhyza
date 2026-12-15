@@ -2,7 +2,8 @@ import { PacketInvalidState } from './errors';
 import {
   IPacketCorrelation,
   InboundPrepareSnapshot,
-  PacketState
+  PacketState,
+  QuoteProbe
 } from './interfaces';
 
 export class PacketCorrelation {
@@ -17,6 +18,7 @@ export class PacketCorrelation {
     requestId: string;
     sharedSecret?: string;
     inboundPrepare?: InboundPrepareSnapshot;
+    probe?: QuoteProbe;
   }): PacketCorrelation {
     return new PacketCorrelation({ ...args, kind: 'QUOTE', state: 'PENDING' });
   }

@@ -214,6 +214,44 @@ describe('IlpEventHandler', () => {
     assert.equal(cmd.requestId, 'req-1');
   });
 
+  // RZB-2: the receiver must get at least the quote's receive amount.
+  for (const [name, receiveAmount, expected] of [
+    ['the quote receive amount', '500000000', '500000000'],
+    ['no minimum without a quote', null, undefined]
+  ] as const) {
+    test(`a StartRemotePaymentCmd asks the receiver for ${name}`, async () => {
+      const producer = new MockProducer();
+      const consumer = new MockConsumer();
+      const handler = new IlpEventHandler(
+        consumer,
+        producer,
+        new ConsoleLogger()
+      );
+      await handler.start();
+
+      await consumer.deliver([
+        new RemotePaymentPreparedEvent({
+          paymentIntentId: 'intent-1',
+          paymentId: 'pay-1',
+          ledgerTransferId: 'xfer-1',
+          destinationIlpAddress: 'test.das.node.token',
+          peerId: 'peer-1',
+          requestId: 'req-1',
+          debitAmount: '50',
+          receiveAmount,
+          assetCode: 'USD',
+          assetScale: 9,
+          sharedSecret: Buffer.alloc(32, 7).toString('base64url'),
+          expiresAt: new Date(Date.now() + 30_000).toISOString()
+        })
+      ]);
+
+      const cmd = producer.sent[0] as StartRemotePaymentCmd;
+      assert.equal(cmd.payload.amount, '50');
+      assert.equal(cmd.payload.minDestinationAmount, expected);
+    });
+  }
+
   test('maps an InboundPaymentFulfillableEvent to a FulfillInboundPaymentCmd', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();
