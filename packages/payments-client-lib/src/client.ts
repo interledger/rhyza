@@ -54,11 +54,13 @@ export class PaymentsClient {
   /**
    * @param openPaymentsUrl - Base URL of this instance's Open Payments server (e.g. https://payments.example.com).
    *   Required for remote quoting and payments; may omit for local-only use.
+   * @param callTimeoutMs - Fails calls that take longer. Without it, calls can wait forever.
    */
   constructor(
     serverUrl: string,
     grpcConnectTimeOutMs: number = 5_000,
-    openPaymentsUrl?: string
+    openPaymentsUrl?: string,
+    callTimeoutMs?: number
   ) {
     this._serverUrl = serverUrl;
     this._grpcConnectTimeOutMs = grpcConnectTimeOutMs;
@@ -72,7 +74,19 @@ export class PaymentsClient {
         'grpc.max_send_message_length': 100 * 1024 * 1024,
         'grpc.keepalive_time_ms': 10000,
         'grpc.keepalive_timeout_ms': 5000,
-        'grpc.keepalive_permit_without_calls': 1
+        'grpc.keepalive_permit_without_calls': 1,
+        interceptors:
+          callTimeoutMs === undefined
+            ? []
+            : [
+                (options, nextCall) =>
+                  new grpc.InterceptingCall(
+                    nextCall({
+                      ...options,
+                      deadline: Date.now() + callTimeoutMs
+                    })
+                  )
+              ]
       }
     );
   }

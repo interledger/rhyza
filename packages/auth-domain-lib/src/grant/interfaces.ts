@@ -179,6 +179,8 @@ export interface ISpcAccount {
 }
 
 export interface ISpcAccountService {
+  /** Name of the wallet address that a receiver pays into, if it is known. */
+  getPayeeName(receiver: string): Promise<string | undefined>;
   getSpcAccount(walletAddressUrl: string): Promise<ISpcAccount | undefined>;
 }
 

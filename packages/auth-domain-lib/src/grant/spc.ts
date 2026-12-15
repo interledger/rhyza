@@ -1,5 +1,11 @@
 import { randomBytes } from 'crypto';
-import { AccessType, IGrant, ISpcAccount, ISpcInteraction } from './interfaces';
+import {
+  AccessAction,
+  AccessType,
+  IGrant,
+  ISpcAccount,
+  ISpcInteraction
+} from './interfaces';
 
 const SPC_CHALLENGE_BYTES = 32;
 const SPC_CHALLENGE_EXPIRY_MS = 600_000; // 10 minutes
@@ -15,20 +21,26 @@ export function hasStartMethod(
   return !!startMethods?.some((value) => value.toUpperCase() === method);
 }
 
-type SpcGrantInput = Pick<IGrant, 'accesses' | 'subjectIds' | 'clientName'>;
+type SpcGrantInput = Pick<IGrant, 'accesses' | 'subjectIds'>;
+
+// The dialog only asks to confirm a payment. LIST is left out because it gives
+// access to all payments of the wallet address. READ needs the payment's id.
+const SPC_ACTIONS: AccessAction[] = [AccessAction.CREATE, AccessAction.READ];
 
 /**
  * Returns the wallet address that pays if the SPC dialog can show everything
  * the grant asks for, otherwise undefined. The dialog only shows one payee and
- * one amount, so the grant must be for a single, one-time outgoing payment
- * with a debit limit, and nothing else.
+ * one amount, so the grant must be for a single, one-time outgoing payment to
+ * a given receiver, with a debit limit, and nothing else.
  */
 export function getSpcPayer(grant: SpcGrantInput): string | undefined {
   if (grant.subjectIds?.length || grant.accesses?.length !== 1) return;
 
-  const [{ type, identifier, limits }] = grant.accesses;
+  const [{ type, actions, identifier, limits }] = grant.accesses;
   if (type !== AccessType.OUTGOING_PAYMENT || !limits) return;
-  if (!limits.debitAmount || limits.interval) return;
+  if (!actions.includes(AccessAction.CREATE)) return;
+  if (!actions.every((action) => SPC_ACTIONS.includes(action))) return;
+  if (!limits.receiver || !limits.debitAmount || limits.interval) return;
   // The browser rejects currencies that are not 3-letter codes.
   if (!/^[A-Z]{3}$/.test(limits.assetCode)) return;
 
@@ -53,17 +65,13 @@ export function formatSpcAmount(
 export function createSpcInteraction(
   grant: SpcGrantInput,
   account: ISpcAccount | undefined,
+  payeeName: string | undefined,
   instrumentIcon: string
 ): ISpcInteraction | undefined {
   const limits = getSpcPayer(grant) ? grant.accesses?.[0].limits : undefined;
   // SPC takes a single RP ID, so only offer the passkeys that share one.
   const rpId = account?.passkeys[0]?.rpId;
   if (!limits?.debitAmount || !account?.displayName || !rpId) return;
-
-  // TODO: the spec wants the name of the receiver's wallet address, but a
-  // public incoming payment does not say which wallet address it belongs to.
-  // Until that is settled, show the client, as the redirect consent page does.
-  const payeeName = grant.clientName;
   if (!payeeName) return;
 
   return {

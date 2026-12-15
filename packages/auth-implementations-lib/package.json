@@ -18,7 +18,8 @@
     "common-types-lib": "workspace:*",
     "implementations-lib": "workspace:*",
     "mongodb": "~7.1.0",
-    "pal-client-lib": "workspace:*"
+    "pal-client-lib": "workspace:*",
+    "payments-client-lib": "workspace:*"
   },
   "devDependencies": {
     "testcontainers": "^12.0.4",

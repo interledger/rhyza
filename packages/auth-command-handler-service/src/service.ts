@@ -16,6 +16,7 @@ import {
   GrantAggregate
 } from 'auth-domain-lib';
 import { PalClient } from 'pal-client-lib';
+import { PaymentsClient } from 'payments-client-lib';
 import { AuthCommandHandler } from './cmd-handler';
 import process from 'process';
 import crypto from 'crypto';
@@ -28,6 +29,11 @@ const INSTANCE_ID = `${APP_NAME}_${crypto.randomUUID()}`;
 const KAFKA_URL = process.env['KAFKA_URL'] || 'localhost:9092';
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
 const PAL_GRPC_URL = process.env['PAL_GRPC_URL'] || 'localhost:50051';
+const PAYMENTS_GRPC_URL = process.env['PAYMENTS_GRPC_URL'] || 'localhost:50052';
+const OPEN_PAYMENTS_RESOURCE_SERVICE_URL =
+  process.env['OPEN_PAYMENTS_RESOURCE_SERVICE_URL'] || 'http://localhost:3002';
+// Commands are handled in batches, so a slow lookup would hold up other grants.
+const SPC_LOOKUP_TIMEOUT_MS = 2_000;
 const SPC_INSTRUMENT_ICON = process.env['SPC_INSTRUMENT_ICON'] || undefined;
 const CONSUMER_BATCH_SIZE =
   (process.env['CONSUMER_BATCH_SIZE'] &&
@@ -53,6 +59,7 @@ export class AuthCommandHandlerService {
   private static msgConsumer: KafkaConsumer;
   private static repo: MongoDbGrantRepo;
   private static palClient: PalClient;
+  private static paymentsClient: PaymentsClient;
 
   static async start(): Promise<void> {
     this._logger = new PinoLogger({
@@ -75,8 +82,18 @@ export class AuthCommandHandlerService {
 
     const walletAddressAdapter = new WalletAddressAdapter();
 
-    // Only used to offer SPC, so don't wait for PAL to be up.
-    this.palClient = new PalClient(PAL_GRPC_URL);
+    // Only used to offer SPC, so don't wait for these to be up.
+    this.palClient = new PalClient(
+      PAL_GRPC_URL,
+      undefined,
+      SPC_LOOKUP_TIMEOUT_MS
+    );
+    this.paymentsClient = new PaymentsClient(
+      PAYMENTS_GRPC_URL,
+      undefined,
+      undefined,
+      SPC_LOOKUP_TIMEOUT_MS
+    );
 
     const aggregate = new GrantAggregate(
       this.repo,
@@ -86,6 +103,8 @@ export class AuthCommandHandlerService {
       GRANT_CONTINUE_WAIT_SECONDS,
       new PalSpcAccountAdapter(
         this.palClient,
+        this.paymentsClient,
+        OPEN_PAYMENTS_RESOURCE_SERVICE_URL,
         this._logger.child('spc-account-adapter')
       ),
       SPC_INSTRUMENT_ICON
@@ -114,5 +133,6 @@ export class AuthCommandHandlerService {
     await this.msgProducer.disconnect();
     await this.repo.destroy();
     await this.palClient.disconnect();
+    await this.paymentsClient.disconnect();
   }
 }
