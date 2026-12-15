@@ -448,6 +448,12 @@ export class PalGrpcServer {
         this._ledgerGrpcHandler
       )
     );
+    this._requestHandlerRegistry.register(
+      PalGrpcService.getLedgerAccountTotals,
+      this._ledgerGrpcHandler.handleGetLedgerAccountTotalsRequest.bind(
+        this._ledgerGrpcHandler
+      )
+    );
     // liquidity management requests
     this._requestHandlerRegistry.register(
       PalGrpcService.executeLedgerLiquidityManagementRequest,

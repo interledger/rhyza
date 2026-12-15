@@ -2,6 +2,7 @@ import * as grpc from '@grpc/grpc-js';
 import { ServiceError } from '@grpc/grpc-js';
 import {
   IIlpClientHttp,
+  IIlpClientLateFulfill,
   IIlpClientPeer,
   IlpClientPeerAlreadyExistsError,
   IlpClientPeerNotFoundError,
@@ -11,6 +12,7 @@ import {
   CreatePeerRequest,
   GetPeerRequest,
   IlpGrpcClient,
+  ListLateFulfillsRequest,
   ListPeersRequest,
   Peer as PbPeer,
   PeerHttpIncomingSettings,
@@ -211,6 +213,37 @@ export class IlpClient {
           }
           const peers = response?.getPeersList() ?? [];
           return resolve(peers.map((p) => this._peerFromPbPeer(p)));
+        }
+      );
+    });
+  }
+
+  // The peer's late Fulfills processed at or after `since`, oldest first
+  listLateFulfills(
+    peerId: string,
+    since: Date
+  ): Promise<IIlpClientLateFulfill[]> {
+    const request = new ListLateFulfillsRequest()
+      .setPeerId(peerId)
+      .setSinceMs(since.getTime());
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.listLateFulfills(
+        request,
+        (error: ServiceError | null, response) => {
+          if (error) {
+            if (error.code == grpc.status.NOT_FOUND) {
+              return reject(new IlpClientPeerNotFoundError(error.message));
+            }
+            return reject(new IlpClientUnknownError(error.message));
+          }
+          return resolve(
+            response.getLateFulfillsList().map((item) => ({
+              requestId: item.getRequestId(),
+              amount: item.getAmount(),
+              fulfilledAt: new Date(item.getFulfilledAtMs())
+            }))
+          );
         }
       );
     });

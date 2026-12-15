@@ -40,7 +40,10 @@ import {
   PbResolveWalletAddressByAliasResponse,
   PbGetLedgerAccountsRequest,
   ILedgerAccountDto,
+  ILedgerAccountTotalsDto,
   PbGetLedgerAccountsResponse,
+  PbGetLedgerAccountTotalsRequest,
+  PbGetLedgerAccountTotalsResponse,
   IPalAssetDto,
   IPalJsonWebKeyDto,
   IPalWalletAddressKeyDto,
@@ -504,6 +507,37 @@ export class PalClient {
             };
           });
           return resolve(respAccounts);
+        }
+      );
+    });
+  }
+
+  getLedgerAccountTotals(ids: string[]): Promise<ILedgerAccountTotalsDto[]> {
+    const request = new PbGetLedgerAccountTotalsRequest();
+    request.setAccountIdsList(ids);
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.getLedgerAccountTotals(
+        request,
+        (
+          error: ServiceError | null,
+          response: PbGetLedgerAccountTotalsResponse
+        ) => {
+          if (error) {
+            return reject(new PalClientUnknownError(error.message));
+          }
+
+          return resolve(
+            response.getTotalsList().map((item) => ({
+              accountId: item.getAccountId(),
+              type: item.getType() as ILedgerAccountTotalsDto['type'],
+              assetCode: item.getAssetCode(),
+              amountScale: item.getAmountScale(),
+              balance: item.getBalance(),
+              packetsIn: item.getPacketsIn(),
+              packetsOut: item.getPacketsOut()
+            }))
+          );
         }
       );
     });

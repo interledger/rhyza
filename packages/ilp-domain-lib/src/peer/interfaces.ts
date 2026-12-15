@@ -30,6 +30,12 @@ export interface IPeer {
 export interface IPeerReader {
   fetchById(peerId: string): Promise<IPeer | undefined>;
   fetchAll(): Promise<IPeer[]>;
+  // Outbound payment packets of a peer whose Fulfill came late (RZB-4), with
+  // lateFulfilledAt at or after `since`, oldest first.
+  fetchLateFulfilledPackets(
+    peerId: string,
+    since: Date
+  ): Promise<IPacketCorrelation[]>;
 }
 
 export interface IPeerStore extends IPeerReader {
@@ -38,12 +44,6 @@ export interface IPeerStore extends IPeerReader {
   fetchPacketById(packetId: string): Promise<IPacketCorrelation | undefined>;
   storePacket(packet: IPacketCorrelation): Promise<void>;
   updatePacket(packet: IPacketCorrelation): Promise<void>;
-  // Outbound payment packets of a peer whose Fulfill came late (RZB-4), with
-  // lateFulfilledAt at or after `since`, oldest first.
-  fetchLateFulfilledPackets(
-    peerId: string,
-    since: Date
-  ): Promise<IPacketCorrelation[]>;
 }
 
 export type IPeerRepository = IPeerStore;

@@ -9,6 +9,7 @@ import { liquidityRoutes } from '../../src/routes/liquidity.js';
 import { paymentIntentRoutes } from '../../src/routes/payment-intents.js';
 import { paymentRoutes } from '../../src/routes/payments.js';
 import { peerRoutes } from '../../src/routes/peers.js';
+import { peerReadingRoutes } from '../../src/routes/peer-readings.js';
 import { quoteRoutes } from '../../src/routes/quotes.js';
 import { ratesRoutes } from '../../src/routes/rates.js';
 import { walletAddressRoutes } from '../../src/routes/wallet-addresses.js';
@@ -29,6 +30,7 @@ test('all route schemas compile with the OpenAPI validator', async () => {
   });
   app.register(paymentRoutes, { palClient, paymentsClient });
   app.register(peerRoutes, { palClient, ilpClient: {} as IlpClient });
+  app.register(peerReadingRoutes, { palClient, ilpClient: {} as IlpClient });
   app.register(quoteRoutes, { palClient, paymentsClient });
   app.register(ratesRoutes, { palClient });
   app.register(walletAddressRoutes, {

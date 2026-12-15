@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Rhyza Admin API
-  version: 0.0.25
+  version: 0.0.26
   license:
     name: ISC
     identifier: ISC
@@ -133,6 +133,84 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: The peer is already inactive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /peers/{id}/balances:
+    get:
+      summary: Get Peer Balances
+      description: >-
+        Read the ledger accounts of a peer: each account's balance, and what
+        delivered packets have moved into and out of it in total. The figures
+        come from the ledger's read side, so a transfer shows up shortly after
+        it is booked.
+      tags:
+        - peers
+      operationId: getPeerBalances
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the peer.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeerBalances'
+        '404':
+          description: Peer not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /peers/{id}/late-fulfills:
+    get:
+      summary: List Late Fulfills
+      description: >-
+        List the packets sent to a peer whose Fulfill was processed after the
+        Prepare expired, oldest first. Rhyza counts such a packet as not
+        delivered, while the peer may have paid it. Packets are deleted seven
+        days after they expire, so read the list more often than that.
+      tags:
+        - peers
+      operationId: listLateFulfills
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the peer.
+          schema:
+            type: string
+        - name: since
+          in: query
+          required: true
+          description: >-
+            Only packets whose Fulfill was processed at or after this time
+            (RFC 3339, with a time zone).
+          schema:
+            type: string
+            format: date-time
+          example: '2026-01-31T12:00:00Z'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LateFulfillsResponse'
+        '400':
+          description: since is missing or is not a valid time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Peer not found.
           content:
             application/json:
               schema:
@@ -1173,6 +1251,108 @@ components:
         id:
           type: string
           description: The unique identifier for the created peer.
+    PeerBalances:
+      type: object
+      description: The ledger accounts of a peer.
+      required:
+        - peerId
+        - assetCode
+        - accounts
+      properties:
+        peerId:
+          type: string
+          description: The identifier of the peer.
+        assetCode:
+          type: string
+          description: Asset code of the peer's accounts.
+          example: USD
+        accounts:
+          type: array
+          description: >-
+            The peer's five accounts. Empty while the accounts of a new peer
+            are still being created.
+          items:
+            $ref: '#/components/schemas/PeerAccountBalance'
+    PeerAccountBalance:
+      type: object
+      description: >-
+        One ledger account of a peer. Amounts are exact integers at
+        amountScale.
+      required:
+        - type
+        - amountScale
+        - balance
+        - packetsIn
+        - packetsOut
+      properties:
+        type:
+          type: string
+          description: What the account is for.
+          enum:
+            - PEER_LIQUIDITY_ACCOUNT
+            - PEER_CLEARING_ACCOUNT
+            - ASE_LIQUIDITY_ACCOUNT
+            - ASE_CLEARING_ACCOUNT
+            - SUSPENSE_ACCOUNT
+        amountScale:
+          type: integer
+          description: >-
+            The number of decimal places of the amounts. This is the ledger's
+            own scale, finer than the asset's.
+          example: 20
+        balance:
+          type: string
+          pattern: '^-?[0-9]+$'
+          description: >-
+            Credited less debited, so it can be negative. It includes
+            reservations for packets still in flight.
+          example: '-150000000000000000000'
+        packetsIn:
+          type: string
+          pattern: '^[0-9]+$'
+          description: >-
+            What delivered packets have moved into the account in total.
+            Reservations, rejected packets and deposits don't count, so only
+            the clearing accounts have any.
+          example: '100000000000000000000'
+        packetsOut:
+          type: string
+          pattern: '^[0-9]+$'
+          description: >-
+            What delivered packets have moved out of the account in total,
+            counted as packetsIn is.
+          example: '250000000000000000000'
+    LateFulfillsResponse:
+      type: object
+      description: Packets whose Fulfill was processed too late, oldest first.
+      required:
+        - lateFulfills
+      properties:
+        lateFulfills:
+          type: array
+          items:
+            $ref: '#/components/schemas/LateFulfill'
+    LateFulfill:
+      type: object
+      description: A packet sent to a peer whose Fulfill was processed too late.
+      required:
+        - requestId
+        - amount
+        - fulfilledAt
+      properties:
+        requestId:
+          type: string
+          description: The Request-Id the peer got with the Prepare.
+        amount:
+          type: string
+          description: >-
+            The amount of the Prepare, exactly as it was sent to the peer. Its
+            scale isn't recorded.
+          example: '99999999'
+        fulfilledAt:
+          type: string
+          format: date-time
+          description: When Rhyza processed the Fulfill.
     WalletAddressCreate:
       type: object
       description: Schema for creating a new wallet address.
