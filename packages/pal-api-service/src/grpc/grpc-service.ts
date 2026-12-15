@@ -13,6 +13,8 @@ import {
   AssetAggregate,
   AssetNotFoundError,
   DuplicateWalletAddressKeyError,
+  DuplicateRoutePrefixError,
+  InvalidRoutePrefixError,
   WalletAddressKeyAlreadyRevokedError,
   FxAggregate,
   ILedgerReadSideRepository,
@@ -404,6 +406,12 @@ export class PalGrpcServer {
       )
     );
     this._requestHandlerRegistry.register(
+      PalGrpcService.getPeerForIlpDestination,
+      this._peerGrpcHandler.handleGetPeerForIlpDestinationRequest.bind(
+        this._peerGrpcHandler
+      )
+    );
+    this._requestHandlerRegistry.register(
       PalGrpcService.setPeerCommunicationMethod,
       this._peerGrpcHandler.handleSetPeerCommunicationMethodRequest.bind(
         this._peerGrpcHandler
@@ -607,7 +615,10 @@ export class PalGrpcServer {
           code: grpc.status.NOT_FOUND,
           message: (err as Error).message
         });
-      } else if (err instanceof DuplicateWalletAddressKeyError) {
+      } else if (
+        err instanceof DuplicateWalletAddressKeyError ||
+        err instanceof DuplicateRoutePrefixError
+      ) {
         callback({
           code: grpc.status.ALREADY_EXISTS,
           message: err.message
@@ -621,7 +632,10 @@ export class PalGrpcServer {
           code: grpc.status.FAILED_PRECONDITION,
           message: err.message
         });
-      } else if (err instanceof InvalidWalletAddressJwkError) {
+      } else if (
+        err instanceof InvalidWalletAddressJwkError ||
+        err instanceof InvalidRoutePrefixError
+      ) {
         callback({
           code: grpc.status.INVALID_ARGUMENT,
           message: err.message

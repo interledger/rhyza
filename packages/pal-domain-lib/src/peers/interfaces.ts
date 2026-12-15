@@ -7,4 +7,7 @@ export interface IPalPeerRepository {
     commType: 'ILP',
     staticAddress: string
   ): Promise<IPalPeerDto | null>;
+  // Peers with ILP communication whose own address or one of whose route
+  // prefixes is one of `addresses`, matched exactly.
+  fetchByIlpRouteAddresses(addresses: string[]): Promise<IPalPeerDto[]>;
 }

@@ -2606,7 +2606,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         });
 
         it('fails when no peer matches the destination ILP address', async () => {
-          mockPalService.getPeerByIlpAddress = async () => null;
+          mockPalService.getPeerForIlpDestination = async () => null;
           const paymentIntent = makeRemoteIntent();
           await repo.storeMany([paymentIntent]);
 
@@ -4177,7 +4177,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         await repo.storeMany([intentA, intentB]);
 
         let callCount = 0;
-        mockPalService.getPeerByIlpAddress = async () => {
+        mockPalService.getPeerForIlpDestination = async () => {
           callCount++;
           return { peerId: 'peer-1', assetCode: 'USD', assetScale: 2 };
         };
@@ -4271,8 +4271,8 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         const intentB = makeRemoteIntentWithIlp('g.peer.ok.p2');
         await repo.storeMany([intentA, intentB]);
 
-        mockPalService.getPeerByIlpAddress = async (ilp) => {
-          if (ilp === 'g.peer.fails') throw new Error('peer service down');
+        mockPalService.getPeerForIlpDestination = async (ilp) => {
+          if (ilp === 'g.peer.fails.p1') throw new Error('peer service down');
           return { peerId: 'peer-1', assetCode: 'USD', assetScale: 2 };
         };
 
@@ -4324,7 +4324,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         const intent = makeRemoteIntentWithIlp('g.peer.none');
         await repo.storeMany([intent]);
 
-        mockPalService.getPeerByIlpAddress = async () => null;
+        mockPalService.getPeerForIlpDestination = async () => null;
 
         const cmd = makeCreateQuoteCmd({ paymentIntentId: intent.id });
         const { events } = await aggregate.handleBatch([cmd]);

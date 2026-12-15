@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IlpClient } from 'ilp-client-lib';
-import { PalClient } from 'pal-client-lib';
+import {
+  PalClient,
+  PalClientInvalidArgumentError,
+  PalClientPeerAlreadyExistsError
+} from 'pal-client-lib';
 import { peerRoutes } from '../../src/routes/peers.js';
 import { createTestApp } from './helpers.js';
 
@@ -135,6 +139,123 @@ test('POST /peers rejects an invalid ILP static address before creating anything
     assert.equal(response.statusCode, 400, ilpStaticAddress);
     assert.match(response.json().error, /ilpStaticAddress/);
   }
+  assert.deepEqual(calls, []);
+});
+
+test('POST /peers passes route prefixes to PAL, and none when left out', async () => {
+  const prefixes: unknown[] = [];
+  const app = createTestApp();
+  app.register(peerRoutes, {
+    palClient: {
+      createPeer: async (...args: unknown[]) => {
+        prefixes.push(args[5]);
+      }
+    } as unknown as PalClient,
+    ilpClient: {
+      createPeer: async () => {}
+    } as unknown as IlpClient
+  });
+
+  for (const payload of [
+    { ...peerPayload, ilpRoutePrefixes: ['test.das.'] },
+    peerPayload
+  ]) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/peers',
+      payload
+    });
+    assert.equal(response.statusCode, 201);
+  }
+  assert.deepEqual(prefixes, [['test.das.'], []]);
+});
+
+test('POST /peers rejects an invalid route prefix before creating anything', async () => {
+  const calls: string[] = [];
+  const app = createTestApp();
+  app.register(peerRoutes, {
+    palClient: {
+      createPeer: async () => {
+        calls.push('pal.create');
+      }
+    } as unknown as PalClient,
+    ilpClient: {
+      createPeer: async () => {
+        calls.push('ilp.create');
+      }
+    } as unknown as IlpClient
+  });
+
+  for (const ilpRoutePrefixes of [
+    ['test..das'],
+    ['nope.das'],
+    [''],
+    ['test.d as'],
+    'test.das'
+  ]) {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/peers',
+      payload: { ...peerPayload, ilpRoutePrefixes }
+    });
+    assert.equal(response.statusCode, 400, JSON.stringify(ilpRoutePrefixes));
+    assert.match(response.json().error, /ilpRoutePrefixes/);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('POST /peers returns 400 when PAL refuses a route prefix', async () => {
+  const calls: string[] = [];
+  const app = createTestApp();
+  app.register(peerRoutes, {
+    palClient: {
+      createPeer: async () => {
+        throw new PalClientInvalidArgumentError(
+          "Route prefix 'test.x' is not a valid ILP address prefix"
+        );
+      }
+    } as unknown as PalClient,
+    ilpClient: {
+      createPeer: async () => {
+        calls.push('ilp.create');
+      }
+    } as unknown as IlpClient
+  });
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/peers',
+    payload: { ...peerPayload, ilpRoutePrefixes: ['test.x'] }
+  });
+  assert.equal(response.statusCode, 400);
+  assert.deepEqual(calls, []);
+});
+
+test('POST /peers returns 409 when another peer routes by the prefix', async () => {
+  const calls: string[] = [];
+  const app = createTestApp();
+  app.register(peerRoutes, {
+    palClient: {
+      createPeer: async () => {
+        throw new PalClientPeerAlreadyExistsError(
+          'Route prefix test.das already exists on peer gw'
+        );
+      }
+    } as unknown as PalClient,
+    ilpClient: {
+      createPeer: async () => {
+        calls.push('ilp.create');
+      }
+    } as unknown as IlpClient
+  });
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/peers',
+    payload: { ...peerPayload, ilpRoutePrefixes: ['test.das'] }
+  });
+  assert.equal(response.statusCode, 409);
+  assert.match(response.json().error, /test\.das/);
   assert.deepEqual(calls, []);
 });
 

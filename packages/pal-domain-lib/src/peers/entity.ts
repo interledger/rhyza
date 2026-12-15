@@ -8,6 +8,9 @@ export type PeerCommunicationMethods = keyof typeof PeerCommunicationMethods;
 export type IPalPeerCommunicationMethodDefinition = {
   type: 'ILP';
   staticAddress: string; // for matching
+  // Destinations at or below these, by whole segments, go to this peer
+  // when no other peer matches more of them (RZB-5).
+  routePrefixes?: string[];
 };
 
 export type IPalPeerAccounts = {

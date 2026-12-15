@@ -14,6 +14,7 @@ import {
   PalClientPeerNotFoundError,
   PalClientPeerAlreadyActiveError,
   PalClientPeerAlreadyInactiveError,
+  PalClientInvalidArgumentError,
   PalClientUnknownError,
   PalClientWalletAddressAlreadyActiveError,
   PalClientWalletAddressAlreadyInactiveError,
@@ -56,6 +57,7 @@ import {
   PbGetPeerRequest,
   PbGetPeerResponse,
   PbGetPeerByIlpAddressRequest,
+  PbGetPeerForIlpDestinationRequest,
   PbSetPeerCommunicationMethodRequest,
   PbActivatePeerRequest,
   PbPeer,
@@ -632,7 +634,8 @@ export class PalClient {
     name: string,
     assetCode: string,
     assetScale: number,
-    ilpStaticAddress: string // for now the only comms type, no need to complicate
+    ilpStaticAddress: string, // for now the only comms type, no need to complicate
+    ilpRoutePrefixes: string[] = []
   ): Promise<void> {
     const request = new PbCreatePeerRequest();
     request.setId(peerId);
@@ -643,6 +646,7 @@ export class PalClient {
     const commsMethod = new PbPeerCommsMethodDefinition();
     commsMethod.setCommsType(ILP_COMMS_TYPE);
     commsMethod.setStaticAddress(ilpStaticAddress);
+    commsMethod.setRoutePrefixesList(ilpRoutePrefixes);
     request.setCommsMethodDefinition(commsMethod);
 
     return new Promise((resolve, reject) => {
@@ -650,6 +654,9 @@ export class PalClient {
         if (error) {
           if (error.code == grpc.status.ALREADY_EXISTS) {
             return reject(new PalClientPeerAlreadyExistsError(error.message));
+          }
+          if (error.code == grpc.status.INVALID_ARGUMENT) {
+            return reject(new PalClientInvalidArgumentError(error.message));
           }
           return reject(new PalClientUnknownError(error.message));
         }
@@ -684,7 +691,8 @@ export class PalClient {
     if (commsMethod) {
       retPeerDto.communicationMethodDefinition = {
         type: ILP_COMMS_TYPE, // only type for now
-        staticAddress: commsMethod.getStaticAddress()
+        staticAddress: commsMethod.getStaticAddress(),
+        routePrefixes: commsMethod.getRoutePrefixesList()
       };
     }
     return retPeerDto;
@@ -742,15 +750,51 @@ export class PalClient {
     });
   }
 
+  /**
+   * The peer a packet to `destination` goes to: the one with the longest
+   * whole-segment match, by a route prefix or by its own address one
+   * segment above the destination. Null if none matches.
+   */
+  getPeerForIlpDestination(destination: string): Promise<IPalPeerDto | null> {
+    const request = new PbGetPeerForIlpDestinationRequest();
+    request.setDestination(destination);
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.getPeerForIlpDestination(
+        request,
+        (error: ServiceError | null, response: PbGetPeerResponse) => {
+          if (error) {
+            if (error.code == grpc.status.NOT_FOUND) {
+              return resolve(null);
+            }
+            return reject(new PalClientUnknownError(error.message));
+          }
+          const pbPeer = response.getPeer();
+          if (!response.hasPeer() || !pbPeer) {
+            return resolve(null);
+          }
+
+          return resolve(this._peerDtoFromPbPeer(pbPeer));
+        }
+      );
+    });
+  }
+
+  /**
+   * Replaces the peer's ILP communication method: its own address and its
+   * route prefixes. Prefixes left out are removed.
+   */
   setPeerCommunicationMethod(
     peerId: string,
-    ilpStaticAddress: string
+    ilpStaticAddress: string,
+    ilpRoutePrefixes: string[] = []
   ): Promise<void> {
     const request = new PbSetPeerCommunicationMethodRequest();
     request.setPeerId(peerId);
     const pbCommsMethod = new PbPeerCommsMethodDefinition();
     pbCommsMethod.setCommsType(ILP_COMMS_TYPE);
     pbCommsMethod.setStaticAddress(ilpStaticAddress);
+    pbCommsMethod.setRoutePrefixesList(ilpRoutePrefixes);
     request.setCommsMethod(pbCommsMethod);
 
     return new Promise((resolve, reject) => {
@@ -760,6 +804,12 @@ export class PalClient {
           if (error) {
             if (error.code == grpc.status.NOT_FOUND) {
               return reject(new PalClientPeerNotFoundError(error.message));
+            }
+            if (error.code == grpc.status.ALREADY_EXISTS) {
+              return reject(new PalClientPeerAlreadyExistsError(error.message));
+            }
+            if (error.code == grpc.status.INVALID_ARGUMENT) {
+              return reject(new PalClientInvalidArgumentError(error.message));
             }
             return reject(new PalClientUnknownError(error.message));
           }

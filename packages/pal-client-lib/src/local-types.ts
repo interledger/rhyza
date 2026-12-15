@@ -58,6 +58,7 @@ export type IPalClientLiquidityResponse = {
  * Local error types
  */
 export class PalClientUnknownError extends Error {}
+export class PalClientInvalidArgumentError extends Error {}
 
 // ledger errors
 export class PalClientLedgerUnknownError extends Error {}

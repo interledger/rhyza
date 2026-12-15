@@ -3,6 +3,7 @@
 import { FastifyInstance, FastifyPluginOptions } from 'fastify';
 import {
   PalClient,
+  PalClientInvalidArgumentError,
   PalClientPeerAlreadyActiveError,
   PalClientPeerAlreadyInactiveError,
   PalClientPeerNotFoundError
@@ -35,6 +36,7 @@ export async function peerRoutes(
         assetCode,
         assetScale,
         ilpStaticAddress,
+        ilpRoutePrefixes,
         http,
         isActive
       } = request.body;
@@ -45,10 +47,14 @@ export async function peerRoutes(
           name,
           assetCode,
           assetScale,
-          ilpStaticAddress
+          ilpStaticAddress,
+          ilpRoutePrefixes ?? []
         );
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } catch (err: any) {
+        if (err instanceof PalClientInvalidArgumentError) {
+          return reply.status(400).send({ error: err.message });
+        }
         if (
           err.message?.includes('already exists') ||
           err.details?.includes('already exists')
