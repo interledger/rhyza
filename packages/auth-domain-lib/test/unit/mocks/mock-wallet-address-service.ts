@@ -1,7 +1,5 @@
-import {
-  IJsonWebKey,
-  IWalletAddressService
-} from '../../../src/grant/interfaces';
+import { IJsonWebKey } from 'common-types-lib';
+import { IWalletAddressService } from '../../../src/grant/interfaces';
 
 export class MockWalletAddressService implements IWalletAddressService {
   private _keysByWalletAddress: Map<string, IJsonWebKey[]> = new Map();
