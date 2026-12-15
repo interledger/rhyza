@@ -292,7 +292,7 @@ export class PeersApi extends runtime.BaseAPI {
     }
 
     /**
-     * List the packets sent to a peer whose Fulfill was processed after the Prepare expired, oldest first. Rhyza counts such a packet as not delivered, while the peer may have paid it. Packets are deleted seven days after they expire, so read the list more often than that.
+     * List the packets sent to a peer whose Fulfill was processed after Rhyza had given up on the packet: after the Prepare expired, or after the peer rejected it. Oldest first. Rhyza counts such a packet as not delivered, while the peer may have paid it. Packets are deleted seven days after they expire, so read the list more often than that.
      * List Late Fulfills
      */
     async listLateFulfillsRaw(requestParameters: ListLateFulfillsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<LateFulfillsResponse>> {
@@ -303,7 +303,7 @@ export class PeersApi extends runtime.BaseAPI {
     }
 
     /**
-     * List the packets sent to a peer whose Fulfill was processed after the Prepare expired, oldest first. Rhyza counts such a packet as not delivered, while the peer may have paid it. Packets are deleted seven days after they expire, so read the list more often than that.
+     * List the packets sent to a peer whose Fulfill was processed after Rhyza had given up on the packet: after the Prepare expired, or after the peer rejected it. Oldest first. Rhyza counts such a packet as not delivered, while the peer may have paid it. Packets are deleted seven days after they expire, so read the list more often than that.
      * List Late Fulfills
      */
     async listLateFulfills(id: string, since: Date, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<LateFulfillsResponse> {

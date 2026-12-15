@@ -289,6 +289,9 @@ message PbGetLedgerAccountsResponse{
   repeated PbLedgerAccount accounts = 1;
 }
 
+// Packet totals count the transactions between the clearing accounts asked
+// for, so ask for both of a peer's clearing accounts: asked alone, one has
+// none.
 message PbGetLedgerAccountTotalsRequest{
   repeated string account_ids = 1;
 }
