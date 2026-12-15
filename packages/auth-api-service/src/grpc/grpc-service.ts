@@ -33,6 +33,7 @@ import {
   SortOrder as PbSortOrder,
   AccessItem,
   AccessLimits,
+  SpcInteraction,
   SubjectId,
   Interaction,
   ContinueGrantResponse,
@@ -787,6 +788,20 @@ export class AuthServiceServer {
 
       if (payload.interactionNonce) {
         response.setInteractionNonce(payload.interactionNonce);
+      }
+
+      if (payload.spc) {
+        response.setSpc(
+          new SpcInteraction()
+            .setChallenge(payload.spc.challenge)
+            .setRpId(payload.spc.rpId)
+            .setCredentialIdsList(payload.spc.credentialIds)
+            .setInstrumentDisplayName(payload.spc.instrument.displayName)
+            .setInstrumentIcon(payload.spc.instrument.icon)
+            .setPayeeName(payload.spc.payeeName)
+            .setTotalCurrency(payload.spc.total.currency)
+            .setTotalValue(payload.spc.total.value)
+        );
       }
 
       if (payload.continueToken) {

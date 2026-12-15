@@ -105,7 +105,8 @@ export interface IGrantContinuation {
 }
 
 export const IStartMethod = {
-  REDIRECT: 'REDIRECT'
+  REDIRECT: 'REDIRECT',
+  SPC: 'SPC'
 } as const;
 export type IStartMethod = keyof typeof IStartMethod;
 
@@ -154,6 +155,33 @@ export interface IInteraction {
   expiresAt: Date;
 }
 
+/** Payment details offered to the client for Secure Payment Confirmation (SPC). */
+export interface ISpcInteraction {
+  challenge: string;
+  expiresAt: Date;
+  rpId: string;
+  credentialIds: string[];
+  instrument: {
+    displayName: string;
+    icon: string;
+  };
+  payeeName: string;
+  total: {
+    currency: string;
+    value: string;
+  };
+}
+
+export interface ISpcAccount {
+  displayName: string;
+  /** Active passkeys only. */
+  passkeys: { credentialId: string; rpId: string }[];
+}
+
+export interface ISpcAccountService {
+  getSpcAccount(walletAddressUrl: string): Promise<ISpcAccount | undefined>;
+}
+
 export interface IGrant {
   id: string;
   createdAt: Date;
@@ -171,6 +199,7 @@ export interface IGrant {
   finishUri?: string;
   interactionNonce?: string;
   interaction?: IInteraction;
+  spc?: ISpcInteraction;
   accessTokens: IAccessToken[];
   spentAmounts?: ISpentAmounts;
 }

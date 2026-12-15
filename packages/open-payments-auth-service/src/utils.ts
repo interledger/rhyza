@@ -146,7 +146,7 @@ export function createInteractResponse(
   grantId: string,
   interactionNonce: string,
   openPaymentsAuthServerUrl: string
-): components['schemas']['interact-response'] {
+): { redirect: string; finish: string } {
   return {
     redirect: `${openPaymentsAuthServerUrl}/interaction/${grantId}/start`,
     finish: interactionNonce

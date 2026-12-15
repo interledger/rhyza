@@ -63,7 +63,11 @@ import {
   IGrant,
   InteractionState
 } from '../../src/grant/interfaces';
-import { MockGrantRepo, MockWalletAddressService } from './mocks';
+import {
+  MockGrantRepo,
+  MockSpcAccountService,
+  MockWalletAddressService
+} from './mocks';
 
 const REQUEST_URL = 'https://auth.example/create';
 const REQUEST_METHOD = 'POST';
@@ -502,6 +506,198 @@ describe('GrantAggregate.handleBatch', () => {
         const payload = (events[0] as GrantCreateFailedEvent).payload;
         assert.equal(payload.errorName, 'DuplicateGrantError');
         assert.equal(payload.grantId, id);
+      });
+
+      describe('SPC', () => {
+        const ALICE = 'https://wallet.example/alice';
+        const access = {
+          type: AccessType.OUTGOING_PAYMENT,
+          actions: [AccessAction.CREATE],
+          identifier: ALICE,
+          limits: {
+            receiver: 'https://wallet.example/incoming-payments/1',
+            assetCode: 'USD',
+            assetScale: 2,
+            debitAmount: 500n
+          }
+        };
+        const account = {
+          displayName: 'Alice',
+          passkeys: [
+            { credentialId: 'cred-1', rpId: 'wallet.example' },
+            { credentialId: 'cred-2', rpId: 'other.example' },
+            { credentialId: 'cred-3', rpId: 'wallet.example' }
+          ]
+        };
+
+        async function createSpcGrant(
+          overrides: Partial<CreateGrantCmdPayload> = {},
+          spcAccount: typeof account | undefined = account
+        ) {
+          const grantRepo = new MockGrantRepo();
+          const wallets = new MockWalletAddressService();
+          const accounts = new MockSpcAccountService();
+          if (spcAccount) accounts.setAccount(ALICE, spcAccount);
+          const spcAggregate = new GrantAggregate(
+            grantRepo,
+            wallets,
+            new NullLogger(),
+            undefined,
+            undefined,
+            accounts,
+            'https://wallet.example/icon.png'
+          );
+          const cmd = await makeInteractiveGrantCmd(wallets, {
+            access: [access],
+            interact: { start: ['spc'] },
+            ...overrides
+          });
+          const { events } = await spcAggregate.handleBatch([cmd]);
+          await spcAggregate.flush();
+          return {
+            event: events[0],
+            stored: await grantRepo.fetchById(cmd.payload.id)
+          };
+        }
+
+        it('offers the payment details with a challenge and stores them on the grant', async () => {
+          const { event, stored } = await createSpcGrant();
+
+          assert.equal(event.msgName, GrantCreatedEvent.name);
+          const { spc } = (event as GrantCreatedEvent).payload;
+          assert.ok(spc);
+          const { challenge, expiresAt, ...details } = spc;
+          assert.deepEqual(details, {
+            rpId: 'wallet.example',
+            credentialIds: ['cred-1', 'cred-3'],
+            instrument: {
+              displayName: 'Alice',
+              icon: 'https://wallet.example/icon.png'
+            },
+            payeeName: 'Test Client',
+            total: { currency: 'USD', value: '5.00' }
+          });
+          assert.equal(Buffer.from(challenge, 'base64url').length, 32);
+          assert.ok(expiresAt.getTime() > Date.now());
+          assert.deepEqual(stored?.spc, spc);
+          assert.equal(stored?.state, GrantState.PENDING);
+        });
+
+        it('creates a new challenge for every grant', async () => {
+          const [first, second] = await Promise.all([
+            createSpcGrant(),
+            createSpcGrant()
+          ]);
+
+          assert.notEqual(
+            first.stored?.spc?.challenge,
+            second.stored?.spc?.challenge
+          );
+        });
+
+        it('does not offer SPC when only the redirect is requested', async () => {
+          const { stored } = await createSpcGrant({
+            interact: { start: ['redirect'] }
+          });
+
+          assert.ok(stored);
+          assert.equal(stored.spc, undefined);
+        });
+
+        const { debitAmount, ...noAmount } = access.limits;
+        const withLimits = (limits: object) => ({
+          access: [{ ...access, limits: { ...noAmount, ...limits } as never }]
+        });
+        const refused: [
+          string,
+          Partial<CreateGrantCmdPayload>,
+          typeof account?
+        ][] = [
+          [
+            'the grant has another access item',
+            {
+              access: [
+                access,
+                {
+                  type: AccessType.INCOMING_PAYMENT,
+                  actions: [AccessAction.READ_ALL]
+                }
+              ]
+            }
+          ],
+          [
+            'the grant asks for a subject',
+            { subjectIds: [{ format: 'uri', id: ALICE }] }
+          ],
+          [
+            'the grant is not for an outgoing payment',
+            {
+              access: [
+                {
+                  type: AccessType.INCOMING_PAYMENT,
+                  actions: [AccessAction.CREATE]
+                }
+              ]
+            }
+          ],
+          ['the grant has no amount limit', withLimits({})],
+          [
+            'the grant only limits the receive amount',
+            withLimits({ receiveAmount: 500n })
+          ],
+          [
+            'the grant is recurring',
+            withLimits({ debitAmount, interval: 'R/2026-01-01T00:00:00Z/P1M' })
+          ],
+          [
+            'the asset is not a 3-letter currency',
+            withLimits({ debitAmount, assetCode: 'USDC' })
+          ],
+          [
+            'the payer has no active passkeys',
+            {},
+            { displayName: 'Alice', passkeys: [] }
+          ]
+        ];
+
+        for (const [reason, overrides, spcAccount] of refused) {
+          it(`falls back to the redirect when ${reason}`, async () => {
+            const { event, stored } = await createSpcGrant(
+              { ...overrides, interact: { start: ['spc', 'redirect'] } },
+              spcAccount
+            );
+
+            assert.equal(event.msgName, GrantCreatedEvent.name);
+            assert.ok(stored);
+            assert.equal(stored.spc, undefined);
+          });
+
+          it(`fails an SPC-only request when ${reason}`, async () => {
+            const { event, stored } = await createSpcGrant(
+              overrides,
+              spcAccount
+            );
+
+            assert.equal(event.msgName, GrantCreateFailedEvent.name);
+            assert.equal(
+              (event as GrantCreateFailedEvent).payload.errorName,
+              'InvalidInteractionError'
+            );
+            assert.equal(stored, undefined);
+          });
+        }
+
+        it('does not let an SPC-only grant start a redirect interaction', async () => {
+          const { stored } = await createSpcGrant();
+          assert.ok(stored);
+
+          assert.throws(
+            () => GrantEntity.fromObject(stored).startInteraction(),
+            {
+              name: 'InvalidInteractionError'
+            }
+          );
+        });
       });
 
       it('carries subjectIds through to the created grant event', async () => {

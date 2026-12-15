@@ -7,6 +7,7 @@ import {
 } from 'implementations-lib';
 import {
   MongoDbGrantRepo,
+  PalSpcAccountAdapter,
   WalletAddressAdapter
 } from 'auth-implementations-lib';
 import {
@@ -14,6 +15,7 @@ import {
   DEFAULT_GRANT_CONTINUE_WAIT_SECONDS,
   GrantAggregate
 } from 'auth-domain-lib';
+import { PalClient } from 'pal-client-lib';
 import { AuthCommandHandler } from './cmd-handler';
 import process from 'process';
 import crypto from 'crypto';
@@ -25,6 +27,8 @@ const INSTANCE_ID = `${APP_NAME}_${crypto.randomUUID()}`;
 
 const KAFKA_URL = process.env['KAFKA_URL'] || 'localhost:9092';
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
+const PAL_GRPC_URL = process.env['PAL_GRPC_URL'] || 'localhost:50051';
+const SPC_INSTRUMENT_ICON = process.env['SPC_INSTRUMENT_ICON'] || undefined;
 const CONSUMER_BATCH_SIZE =
   (process.env['CONSUMER_BATCH_SIZE'] &&
     parseInt(process.env['CONSUMER_BATCH_SIZE'])) ||
@@ -48,6 +52,7 @@ export class AuthCommandHandlerService {
   private static msgProducer: KafkaProducer;
   private static msgConsumer: KafkaConsumer;
   private static repo: MongoDbGrantRepo;
+  private static palClient: PalClient;
 
   static async start(): Promise<void> {
     this._logger = new PinoLogger({
@@ -70,12 +75,20 @@ export class AuthCommandHandlerService {
 
     const walletAddressAdapter = new WalletAddressAdapter();
 
+    // Only used to offer SPC, so don't wait for PAL to be up.
+    this.palClient = new PalClient(PAL_GRPC_URL);
+
     const aggregate = new GrantAggregate(
       this.repo,
       walletAddressAdapter,
       this._logger,
       ACCESS_TOKEN_EXPIRY_SECONDS,
-      GRANT_CONTINUE_WAIT_SECONDS
+      GRANT_CONTINUE_WAIT_SECONDS,
+      new PalSpcAccountAdapter(
+        this.palClient,
+        this._logger.child('spc-account-adapter')
+      ),
+      SPC_INSTRUMENT_ICON
     );
 
     this.msgProducer = kafkaBuilder.buildProducer({});
@@ -100,5 +113,6 @@ export class AuthCommandHandlerService {
     await this.commandHandler.stop();
     await this.msgProducer.disconnect();
     await this.repo.destroy();
+    await this.palClient.disconnect();
   }
 }

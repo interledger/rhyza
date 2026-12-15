@@ -11,6 +11,7 @@ import {
   Interaction as PbInteraction,
   GrantRequestFinish as PbGrantRequestFinish,
   SignatureData as PbSignatureData,
+  SpcInteraction as PbSpcInteraction,
   RevokeGrantResponse as PbRevokeGrantResponse,
   ContinueGrantResponse as PbContinueGrantResponse,
   RotateTokenResponse as PbRotateTokenResponse,
@@ -53,6 +54,7 @@ import {
   RotateTokenResult,
   SignatureRequestData,
   StartInteractionResult,
+  SpcInteractionResult,
   SubjectId,
   IPageResult,
   IPageQuery
@@ -644,14 +646,30 @@ function fromPbGrant(grant: PbGrant): GetGrantResult {
   };
 }
 
+function fromPbSpcInteraction(spc: PbSpcInteraction): SpcInteractionResult {
+  return {
+    challenge: spc.getChallenge(),
+    rpId: spc.getRpId(),
+    credentialIds: spc.getCredentialIdsList(),
+    instrument: {
+      displayName: spc.getInstrumentDisplayName(),
+      icon: spc.getInstrumentIcon()
+    },
+    payeeName: spc.getPayeeName(),
+    total: { currency: spc.getTotalCurrency(), value: spc.getTotalValue() }
+  };
+}
+
 function fromPbCreateGrantResponse(
   response: PbCreateGrantResponse
 ): CreateGrantResult {
+  const spc = response.getSpc();
   return {
     id: response.getId(),
     continueId: response.getContinueId(),
     continueToken: response.getContinueToken(),
     interactionNonce: response.getInteractionNonce() || undefined,
+    spc: spc && fromPbSpcInteraction(spc),
     accessTokenValue: response.getAccessTokenValue() || undefined,
     accessTokenManagementId: response.getAccessTokenManagementId() || undefined,
     accessTokenExpiresIn: response.hasAccessTokenExpiresInSeconds()

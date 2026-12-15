@@ -383,6 +383,7 @@ services:
       KAFKA_URL: kafka:19092
       MONGODB_URL: mongodb://root:mongoPass@mongodb:27017
       GRANT_CONTINUE_WAIT_SECONDS: 5
+      PAL_GRPC_URL: pal-api-service:50051
     depends_on:
       mongodb:
         condition: service_healthy
