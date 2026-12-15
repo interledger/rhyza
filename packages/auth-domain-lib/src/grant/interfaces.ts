@@ -172,10 +172,27 @@ export interface ISpcInteraction {
   };
 }
 
+export interface ISpcPasskey {
+  credentialId: string;
+  rpId: string;
+  /** COSE public key, base64url-encoded. */
+  publicKey: string;
+}
+
 export interface ISpcAccount {
   displayName: string;
   /** Active passkeys only. */
-  passkeys: { credentialId: string; rpId: string }[];
+  passkeys: ISpcPasskey[];
+}
+
+/** The parts of the WebAuthn assertion that are needed to verify it. */
+export interface ISpcAssertion {
+  id: string;
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+  };
 }
 
 export interface ISpcAccountService {
@@ -286,6 +303,8 @@ export interface IGrantRepository {
   storeMany(grants: IGrant[]): Promise<void>;
   storeRotatedGrants(updates: IRotatedGrantUpdate[]): Promise<void>;
   storeContinuedGrants(grants: IContinuedGrantUpdate[]): Promise<void>;
+  /** Removes the SPC challenges of these grants, so they cannot be used again. */
+  removeSpcInteractions(grantIds: string[]): Promise<void>;
   storeFinishedInteractiveGrants(
     grants: IFinishedInteractiveGrantUpdate[]
   ): Promise<void>;

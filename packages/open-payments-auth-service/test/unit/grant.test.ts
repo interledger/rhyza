@@ -219,7 +219,10 @@ describe('SPC', () => {
   };
 
   // Validates request bodies against the Open Payments spec, as service.ts does.
-  async function setupSpc(offered: typeof spc | undefined) {
+  async function setupSpc(
+    offered: typeof spc | undefined,
+    continueGrant?: (...args: unknown[]) => Promise<unknown>
+  ) {
     const app = Fastify();
     const validator = new FastifyOpenApiValidator(authServerOpenApiJsonSchema);
     validator.addFormat('uint64', { validate: () => true });
@@ -235,7 +238,8 @@ describe('SPC', () => {
           subjectIds: [],
           interactionNonce: 'nonce',
           spc: offered
-        })
+        }),
+        continueGrant
       } as unknown as AuthClient,
       openPaymentsAuthServerUrl: AUTH_SERVER_URL
     });
@@ -282,25 +286,74 @@ describe('SPC', () => {
     });
   }
 
-  test('rejects an SPC assertion instead of treating it as a poll', async () => {
+  const assertion = {
+    id: 'cred-1',
+    response: {
+      clientDataJSON: 'e30',
+      authenticatorData: 'AA',
+      signature: 'AA'
+    }
+  };
+  // What `response.details.toJSON()` returns in the browser.
+  const browserAssertion = {
+    ...assertion,
+    rawId: 'cred-1',
+    type: 'public-key',
+    clientExtensionResults: {}
+  };
+
+  test('continues the grant with the SPC assertion', async () => {
+    const calls: unknown[][] = [];
+    const app = await setupSpc(spc, async (...args) => {
+      calls.push(args);
+      return {
+        id: 'grant-1',
+        continueId: 'continue-2',
+        continueToken: 'continue-token-2',
+        accessTokenValue: 'token',
+        accessTokenManagementId: 'management-1',
+        accessTokenExpiresIn: 600,
+        access: []
+      };
+    });
+
+    const response = await app.inject({
+      ...continueRequest('POST'),
+      payload: { spc: browserAssertion }
+    });
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.ok(response.json().access_token.value);
+    assert.deepEqual(calls[0].slice(4), [undefined, browserAssertion]);
+  });
+
+  test('answers 400 invalid_interaction when the assertion is rejected', async () => {
+    const app = await setupSpc(spc, async () => {
+      throw new AuthClientInvalidInteractionError('SPC signature is invalid');
+    });
+
+    const response = await app.inject({
+      ...continueRequest('POST'),
+      payload: { spc: assertion }
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(response.json().error, {
+      code: 'invalid_interaction',
+      description: 'SPC signature is invalid'
+    });
+  });
+
+  test('rejects an SPC assertion together with an interact_ref', async () => {
     const app = await setupSpc(spc);
 
     const response = await app.inject({
       ...continueRequest('POST'),
-      payload: {
-        spc: {
-          id: 'cred-1',
-          response: {
-            clientDataJSON: 'e30',
-            authenticatorData: 'AA',
-            signature: 'AA'
-          }
-        }
-      }
+      payload: { spc: assertion, interact_ref: 'ref' }
     });
 
     assert.equal(response.statusCode, 400);
-    assert.equal(response.json().error.code, 'invalid_interaction');
+    assert.equal(response.json().error.code, 'invalid_request');
   });
 });
 

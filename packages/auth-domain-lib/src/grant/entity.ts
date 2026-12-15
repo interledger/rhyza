@@ -466,6 +466,37 @@ export class GrantEntity implements IGrant {
     }
   }
 
+  // Takes the SPC challenge off the grant, so that it can only be used once.
+  takeSpcInteraction(
+    continueToken: string,
+    continueId: string
+  ): ISpcInteraction {
+    this.assertContinueCredentials(continueToken, continueId);
+
+    const spc = this._spc;
+    if (
+      !spc ||
+      this._state !== GrantState.PENDING ||
+      Date.now() > spc.expiresAt.getTime()
+    ) {
+      throw new InvalidInteractionError(
+        'SPC challenge is unknown, expired or already used'
+      );
+    }
+
+    this._spc = undefined;
+    return spc;
+  }
+
+  // Issues the access token, once the SPC assertion is verified.
+  continueWithSpc(
+    accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS
+  ): IAccessToken {
+    this.stateTransition(GrantState.ISSUED);
+    this.issueContinueCredentials();
+    return this.createAccessToken(accessTokenExpirySeconds);
+  }
+
   revokeAccessTokens(): IAccessToken[] {
     const revokedTokens: IAccessToken[] = [];
     const now = new Date();

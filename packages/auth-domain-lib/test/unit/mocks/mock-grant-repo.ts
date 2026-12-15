@@ -59,6 +59,13 @@ export class MockGrantRepo implements IGrantRepository {
     }
   }
 
+  async removeSpcInteractions(grantIds: string[]): Promise<void> {
+    for (const id of grantIds) {
+      const existing = this._store.get(id);
+      if (existing) this._store.set(id, { ...existing, spc: undefined });
+    }
+  }
+
   async storeFinishedInteractiveGrants(
     grants: IFinishedInteractiveGrantUpdate[]
   ): Promise<void> {

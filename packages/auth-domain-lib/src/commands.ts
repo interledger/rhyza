@@ -1,5 +1,5 @@
 import { CommandMsg, CommandTopics } from 'common-types-lib';
-import { IAccessItem } from './grant/interfaces';
+import { IAccessItem, ISpcAssertion } from './grant/interfaces';
 
 const BOUNDED_CONTEXT_NAME = 'auth';
 const GRANT_AGGREGATE_NAME = 'grant';
@@ -116,6 +116,7 @@ export interface ContinueGrantCmdPayload
   continueId: string;
   continueToken: string;
   interactRef?: string;
+  spcAssertion?: ISpcAssertion;
 }
 
 export class ContinueGrantCmd extends AuthCmd {

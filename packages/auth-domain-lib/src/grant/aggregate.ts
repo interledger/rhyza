@@ -68,6 +68,7 @@ import {
   ISpentAmounts,
   ISerializedSpentAmounts,
   ISpcAccountService,
+  ISpcAssertion,
   ISpcInteraction
 } from './interfaces';
 import {
@@ -81,6 +82,7 @@ import {
   getSpcPayer,
   hasStartMethod
 } from './spc';
+import { verifySpcAssertion } from './spc-assertion';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
 
 export interface IGrantService {
@@ -97,6 +99,7 @@ export class GrantAggregate {
   }[] = [];
   private continuedGrantIds = new Set<string>();
   private continuedGrantAccessTokens = new Map<string, IAccessToken>();
+  private usedSpcGrantIds = new Set<string>();
   private revokedTokens = new Map<string, IAccessToken>();
   private revokedGrantIds = new Set<string>();
   private grantMap = new Map<string, GrantEntity>();
@@ -509,7 +512,8 @@ export class GrantAggregate {
   }
 
   private async handleContinueGrantCommand(cmd: ContinueGrantCmd) {
-    const { id, continueId, continueToken, interactRef } = cmd.payload;
+    const { id, continueId, continueToken, interactRef, spcAssertion } =
+      cmd.payload;
     try {
       const grant = this.grantMap.get(id);
       if (!grant) {
@@ -536,13 +540,20 @@ export class GrantAggregate {
         throw new UnauthorizedRequestError();
       }
 
-      const accessToken = grant.continue(
-        continueToken,
-        continueId,
-        interactRef,
-        this._accessTokenExpirySeconds,
-        this._continueWaitSeconds
-      );
+      const accessToken = spcAssertion
+        ? await this.continueWithSpc(
+            grant,
+            continueToken,
+            continueId,
+            spcAssertion
+          )
+        : grant.continue(
+            continueToken,
+            continueId,
+            interactRef,
+            this._accessTokenExpirySeconds,
+            this._continueWaitSeconds
+          );
 
       this.grantMap.set(id, grant);
       this.continuedGrantIds.add(id);
@@ -574,6 +585,36 @@ export class GrantAggregate {
         cmd.requestId
       );
     }
+  }
+
+  private async continueWithSpc(
+    grant: GrantEntity,
+    continueToken: string,
+    continueId: string,
+    assertion: ISpcAssertion
+  ): Promise<IAccessToken> {
+    // Get the passkeys first, so that the client can try again if this fails.
+    const payer = getSpcPayer(grant);
+    const account = payer
+      ? await this._spcAccountService?.getSpcAccount(payer)
+      : undefined;
+    if (!account) {
+      throw new InvalidInteractionError('SPC is not available for this grant');
+    }
+
+    // A failed attempt also uses up the challenge. The grant stays pending, so
+    // the client can still use the redirect if it was offered.
+    const spc = grant.takeSpcInteraction(continueToken, continueId);
+    this.usedSpcGrantIds.add(grant.id);
+
+    await verifySpcAssertion(
+      assertion,
+      spc,
+      account.passkeys,
+      grant.finishUri && new URL(grant.finishUri).origin
+    );
+
+    return grant.continueWithSpc(this._accessTokenExpirySeconds);
   }
 
   private async handleRevokeGrantCommand(cmd: RevokeGrantCmd) {
@@ -1105,6 +1146,12 @@ export class GrantAggregate {
       promises.push(this._repo.storeContinuedGrants(continuedEntities));
     }
 
+    if (this.usedSpcGrantIds.size > 0) {
+      promises.push(
+        this._repo.removeSpcInteractions([...this.usedSpcGrantIds])
+      );
+    }
+
     if (this.finishedInteractiveGrantIds.size > 0) {
       const finishedEntities = [];
       for (const id of this.finishedInteractiveGrantIds) {
@@ -1213,6 +1260,7 @@ export class GrantAggregate {
       this.newGrantIds = [];
       this.continuedGrantIds.clear();
       this.continuedGrantAccessTokens.clear();
+      this.usedSpcGrantIds.clear();
       this.revokedTokens.clear();
       this.revokedGrantIds.clear();
       this.grantMap.clear();

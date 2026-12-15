@@ -314,6 +314,24 @@ export class MongoDbGrantRepo implements IGrantRepository {
     }
   }
 
+  async removeSpcInteractions(grantIds: string[]): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    if (grantIds.length === 0) return;
+
+    try {
+      await this._grantCollection.updateMany(
+        { id: { $in: grantIds } },
+        { $unset: { spc: '' } }
+      );
+    } catch (err) {
+      this._logger.error(err);
+      throw new Error(
+        `Unable to remove SPC interactions - error: ${(err as Error).message}`
+      );
+    }
+  }
+
   async storeFinishedInteractiveGrants(
     grants: IFinishedInteractiveGrantUpdate[]
   ): Promise<void> {

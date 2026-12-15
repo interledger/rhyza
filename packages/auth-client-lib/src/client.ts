@@ -11,6 +11,7 @@ import {
   Interaction as PbInteraction,
   GrantRequestFinish as PbGrantRequestFinish,
   SignatureData as PbSignatureData,
+  SpcAssertion as PbSpcAssertion,
   SpcInteraction as PbSpcInteraction,
   RevokeGrantResponse as PbRevokeGrantResponse,
   ContinueGrantResponse as PbContinueGrantResponse,
@@ -54,6 +55,7 @@ import {
   RotateTokenResult,
   SignatureRequestData,
   StartInteractionResult,
+  SpcAssertion,
   SpcInteractionResult,
   SubjectId,
   IPageResult,
@@ -191,13 +193,23 @@ export class AuthClient {
     signatureData: SignatureRequestData,
     continueId: string,
     continueToken: string,
-    interactRef?: string
+    interactRef?: string,
+    spcAssertion?: SpcAssertion
   ): Promise<ContinueGrantResult> {
     const request = new PbContinueGrantRequest();
     request.setId(id);
     request.setContinueId(continueId);
     request.setContinueToken(continueToken);
     if (interactRef) request.setInteractRef(interactRef);
+    if (spcAssertion) {
+      request.setSpcAssertion(
+        new PbSpcAssertion()
+          .setId(spcAssertion.id)
+          .setClientDataJson(spcAssertion.response.clientDataJSON)
+          .setAuthenticatorData(spcAssertion.response.authenticatorData)
+          .setSignature(spcAssertion.response.signature)
+      );
+    }
     request.setSignatureData(this.toSignatureData(signatureData));
 
     return new Promise((resolve, reject) => {

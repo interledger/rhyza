@@ -99,7 +99,7 @@ describe('MongoDbGrantRepo grant page filters', () => {
 
   const pageIds = (p: { items: IGrant[] }) => p.items.map((g) => g.id);
 
-  test('stores the SPC payment details of a grant', async () => {
+  test('stores and removes the SPC payment details of a grant', async () => {
     const id = randomUUID();
     const spc = {
       challenge: 'Y2hhbGxlbmdl',
@@ -116,6 +116,12 @@ describe('MongoDbGrantRepo grant page filters', () => {
     ]);
 
     assert.deepEqual((await repo.fetchById(id))?.spc, spc);
+
+    await repo.removeSpcInteractions([id]);
+
+    const grant = await repo.fetchById(id);
+    assert.ok(grant);
+    assert.equal(grant.spc, undefined);
   });
 
   test('filters by state', async () => {
