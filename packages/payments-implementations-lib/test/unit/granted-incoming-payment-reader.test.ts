@@ -155,23 +155,21 @@ describe('GrantedIncomingPaymentReader.read', () => {
   });
 
   for (const status of [401, 403]) {
-    test(`gets a new grant once when the token is refused with ${status}`, async () => {
+    test(`replaces a kept token once when it is refused with ${status}`, async () => {
       const { client, grants, gets } = fakeClient({
         onGet: (call) => {
-          if (call === 1) throw clientError(status);
+          if (call === 2) throw clientError(status);
         }
       });
+      const reader = new GrantedIncomingPaymentReader(client);
 
-      const payment = await new GrantedIncomingPaymentReader(client).read(
-        URL,
-        AUTH
-      );
+      await reader.read(URL, AUTH);
+      assert.equal(await reader.read(URL, AUTH), PAYMENT);
 
-      assert.equal(payment, PAYMENT);
       assert.equal(grants.length, 2);
       assert.deepEqual(
         gets.map((call) => call.accessToken),
-        ['t1', 't2']
+        ['t1', 't1', 't2']
       );
     });
   }
@@ -179,17 +177,18 @@ describe('GrantedIncomingPaymentReader.read', () => {
   test('shares the new grant between reads whose token was refused', async () => {
     const { client, grants } = fakeClient({
       onGet: (call) => {
-        if (call <= 2) throw clientError(401);
+        if (call === 2 || call === 3) throw clientError(401);
       }
     });
     const reader = new GrantedIncomingPaymentReader(client);
 
+    await reader.read(URL, AUTH);
     await Promise.all([reader.read(URL, AUTH), reader.read(URL, AUTH)]);
 
     assert.equal(grants.length, 2);
   });
 
-  test('fails when a new token is refused too', async () => {
+  test('does not ask for another grant when a new token is refused', async () => {
     const { client, grants, gets } = fakeClient({
       onGet: () => {
         throw clientError(401);
@@ -198,10 +197,134 @@ describe('GrantedIncomingPaymentReader.read', () => {
 
     await assert.rejects(
       new GrantedIncomingPaymentReader(client).read(URL, AUTH),
-      OpenPaymentsClientError
+      /status 401/
     );
+    assert.equal(grants.length, 1);
+    assert.equal(gets.length, 1);
+  });
+
+  test('keeps the tokens of two resource servers apart', async () => {
+    const { client, grants, gets } = fakeClient({
+      onGet: (call) => {
+        if (call === 2) throw clientError(401);
+      }
+    });
+    const reader = new GrantedIncomingPaymentReader(client);
+
+    await reader.read(URL, AUTH);
+    // Another server names the same auth server, and refuses the token.
+    await assert.rejects(reader.read('https://other.example/ip', AUTH));
+    await reader.read(URL, AUTH);
+
     assert.equal(grants.length, 2);
-    assert.equal(gets.length, 2);
+    assert.deepEqual(
+      gets.map((call) => call.accessToken),
+      ['t1', 't2', 't1']
+    );
+  });
+
+  test('gives up on a grant request without an answer, and asks again', async () => {
+    const { client, grants } = fakeClient({
+      onGrant: (call) =>
+        call === 1
+          ? (new Promise(() => undefined) as unknown as GrantAnswer)
+          : undefined
+    });
+    const reader = new GrantedIncomingPaymentReader(client, Date.now, 20);
+
+    await assert.rejects(reader.read(URL, AUTH), /no answer within 20 ms/);
+    assert.equal(await reader.read(URL, AUTH), PAYMENT);
+    assert.equal(grants.length, 2);
+  });
+
+  test('gives up on a read without an answer', async () => {
+    const { client } = fakeClient();
+    client.incomingPayment.get = () => new Promise(() => undefined);
+
+    await assert.rejects(
+      new GrantedIncomingPaymentReader(client, Date.now, 20).read(URL, AUTH),
+      /no answer within 20 ms/
+    );
+  });
+
+  test('counts the expiry from the request, not the answer', async () => {
+    let now = 0;
+    const { client, grants } = fakeClient({
+      onGrant: () => {
+        now += 5_000;
+        return undefined;
+      }
+    });
+    const reader = new GrantedIncomingPaymentReader(client, () => now);
+
+    await reader.read(URL, AUTH);
+    now = 3_570_000;
+    await reader.read(URL, AUTH);
+
+    assert.equal(grants.length, 2);
+  });
+
+  test('forgets the oldest token when it keeps 1000', async () => {
+    const { client, grants } = fakeClient({ expiresIn: null });
+    const reader = new GrantedIncomingPaymentReader(client);
+    for (let i = 0; i < 1001; i++) {
+      await reader.read(URL, `https://auth-${i}.example/`);
+    }
+
+    await reader.read(URL, 'https://auth-1000.example/');
+    assert.equal(grants.length, 1001);
+    await reader.read(URL, 'https://auth-0.example/');
+    assert.equal(grants.length, 1002);
+  });
+
+  test('says which step failed, where and how, without the remote text', async () => {
+    const refusal = new OpenPaymentsClientError('refused', {
+      description: 'your token is t1',
+      status: 400,
+      code: 'invalid_client'
+    });
+    const noGrant = fakeClient({
+      onGrant: () => {
+        throw refusal;
+      }
+    });
+    const noRead = fakeClient({
+      onGet: () => {
+        throw refusal;
+      }
+    });
+
+    await assert.rejects(
+      new GrantedIncomingPaymentReader(noGrant.client).read(URL, AUTH),
+      {
+        message: `Grant request to ${AUTH} failed: status 400 (invalid_client)`,
+        cause: refusal
+      }
+    );
+    await assert.rejects(
+      new GrantedIncomingPaymentReader(noRead.client).read(URL, AUTH),
+      {
+        message: `Granted read of ${URL} failed: status 400 (invalid_client)`,
+        cause: refusal
+      }
+    );
+  });
+
+  test('leaves out a code that is not a plain word', async () => {
+    const { client } = fakeClient({
+      onGet: () => {
+        throw new OpenPaymentsClientError('refused', {
+          description: 'd',
+          status: 500,
+          code: 'token t1'
+        });
+      }
+    });
+
+    await assert.rejects(
+      new GrantedIncomingPaymentReader(client).read(URL, AUTH),
+      { message: `Granted read of ${URL} failed: status 500` }
+    );
   });
 
   test('does not retry other failures', async () => {
@@ -213,7 +336,7 @@ describe('GrantedIncomingPaymentReader.read', () => {
 
     await assert.rejects(
       new GrantedIncomingPaymentReader(client).read(URL, AUTH),
-      OpenPaymentsClientError
+      /status 404/
     );
     assert.equal(grants.length, 1);
     assert.equal(gets.length, 1);
@@ -243,7 +366,7 @@ describe('GrantedIncomingPaymentReader.read', () => {
     });
     const reader = new GrantedIncomingPaymentReader(client);
 
-    await assert.rejects(reader.read(URL, AUTH), OpenPaymentsClientError);
+    await assert.rejects(reader.read(URL, AUTH), /status 400/);
     assert.equal(await reader.read(URL, AUTH), PAYMENT);
     assert.equal(grants.length, 2);
   });

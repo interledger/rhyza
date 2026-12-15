@@ -38,18 +38,23 @@ type PublicIncomingPayment =
   | (IncomingPayment & { authServer?: string })
   | { authServer?: string; methods?: undefined };
 
+/** How long the read without a token may take, its body included. */
+const PUBLIC_READ_TIMEOUT_MS = 10_000;
+
 /**
  * Reads without a token first, and with a grant only when that answer has no
  * `methods`. Without a `grantedReader`, only the public read is possible.
  */
 export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
   constructor(
-    private readonly _grantedReader?: IGrantedIncomingPaymentReader
+    private readonly _grantedReader?: IGrantedIncomingPaymentReader,
+    private readonly _timeoutMs: number = PUBLIC_READ_TIMEOUT_MS
   ) {}
 
   async fetchPaymentIntent(url: string): Promise<IRemotePaymentIntentDetails> {
     const response = await fetch(url, {
-      headers: { Accept: 'application/json' }
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(this._timeoutMs)
     });
 
     if (!response.ok) {
@@ -120,6 +125,16 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
         `Remote incoming payment ${url} needs a grant, and no Open Payments client is configured`
       );
     }
+    // The remote server chooses where Rhyza sends the grant request.
+    if (isHttps(url) && !isHttps(authServer)) {
+      throw new Error(
+        `Remote incoming payment ${url} names an authServer that is not an https URL`
+      );
+    }
     return await this._grantedReader.read(url, authServer);
   }
+}
+
+function isHttps(url: string): boolean {
+  return URL.canParse(url) && new URL(url).protocol === 'https:';
 }

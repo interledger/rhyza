@@ -6,6 +6,10 @@ import { generateKeyPairSync } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
+  generateJwk,
+  validateSignature
+} from '@interledger/http-signature-utils';
+import {
   createGrantedReader,
   openPaymentsClientConfig
 } from '../../src/open-payments-client';
@@ -166,9 +170,20 @@ describe('createGrantedReader', () => {
     assert.equal(grantBody.client, 'https://rhyza.example/fsp');
     assert.ok(!('interact' in grantBody));
     assert.equal(read.request.headers.authorization, 'GNAP t1');
-    for (const { request } of [grant, read]) {
-      assert.ok(request.headers['signature']);
+    const jwk = generateJwk({
+      privateKey: config.privateKey,
+      keyId: config.keyId
+    });
+    for (const { request, body } of [grant, read]) {
       assert.match(String(request.headers['signature-input']), /keyid="key-1"/);
+      assert.ok(
+        await validateSignature(jwk, {
+          method: String(request.method),
+          url: `${base}${request.url}`,
+          headers: request.headers as Record<string, string>,
+          body: body || undefined
+        })
+      );
     }
   });
 });

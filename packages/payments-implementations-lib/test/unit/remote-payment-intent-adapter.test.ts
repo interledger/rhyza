@@ -1,5 +1,7 @@
 'use strict';
 
+import { createServer } from 'node:http';
+import { AddressInfo } from 'node:net';
 import { afterEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { IncomingPaymentWithPaymentMethods } from '@interledger/open-payments';
@@ -166,5 +168,68 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
       ).fetchPaymentIntent(INCOMING_PAYMENT_URL),
       /invalid ILP ilpAddress/
     );
+  });
+
+  test('imports a completed incoming payment as completed', async () => {
+    servePublicRead(PUBLIC_ANSWER);
+    const { reader } = grantedReader();
+
+    const details = await new RemotePaymentIntentAdapter({
+      read: async (url, authServer) => ({
+        ...(await reader.read(url, authServer)),
+        completed: true
+      })
+    }).fetchPaymentIntent(INCOMING_PAYMENT_URL);
+
+    assert.equal(details.state, PaymentIntentState.COMPLETED);
+  });
+
+  for (const authServer of ['http://10.0.0.1/', 'not a url']) {
+    test(`refuses the auth server ${authServer} for an https payment`, async () => {
+      servePublicRead({ ...PUBLIC_ANSWER, authServer });
+      const { reader, calls } = grantedReader();
+
+      await assert.rejects(
+        new RemotePaymentIntentAdapter(reader).fetchPaymentIntent(
+          INCOMING_PAYMENT_URL
+        ),
+        /authServer that is not an https URL/
+      );
+      assert.deepEqual(calls, []);
+    });
+  }
+
+  test('allows an http auth server for an http payment', async () => {
+    servePublicRead({ ...PUBLIC_ANSWER, authServer: 'http://auth.local/' });
+    const { reader, calls } = grantedReader();
+
+    await new RemotePaymentIntentAdapter(reader).fetchPaymentIntent(
+      'http://wallet.local/incoming-payments/ip-1'
+    );
+
+    assert.equal(calls.length, 1);
+  });
+
+  test('gives up on a public read whose body never ends', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{');
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve)
+    );
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      await assert.rejects(
+        new RemotePaymentIntentAdapter(undefined, 50).fetchPaymentIntent(
+          `http://127.0.0.1:${port}/ip-1`
+        ),
+        { name: 'TimeoutError' }
+      );
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
