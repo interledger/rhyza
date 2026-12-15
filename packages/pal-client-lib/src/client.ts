@@ -512,6 +512,9 @@ export class PalClient {
     });
   }
 
+  // Packet totals count the transactions between the clearing accounts in
+  // `ids`, so pass both of a peer's clearing accounts: passed alone, one has
+  // none.
   getLedgerAccountTotals(ids: string[]): Promise<ILedgerAccountTotalsDto[]> {
     const request = new PbGetLedgerAccountTotalsRequest();
     request.setAccountIdsList(ids);

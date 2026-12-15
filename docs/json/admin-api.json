@@ -256,7 +256,7 @@
     "/peers/{id}/late-fulfills": {
       "get": {
         "summary": "List Late Fulfills",
-        "description": "List the packets sent to a peer whose Fulfill was processed after the Prepare expired, oldest first. Rhyza counts such a packet as not delivered, while the peer may have paid it. Packets are deleted seven days after they expire, so read the list more often than that.",
+        "description": "List the packets sent to a peer whose Fulfill was processed after Rhyza had given up on the packet: after the Prepare expired, or after the peer rejected it. Oldest first. Rhyza counts such a packet as not delivered, while the peer may have paid it. Packets are deleted seven days after they expire, so read the list more often than that.",
         "tags": [
           "peers"
         ],
