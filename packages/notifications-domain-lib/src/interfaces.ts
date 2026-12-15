@@ -21,6 +21,7 @@ export enum NotificationStatus {
 export enum NotificationType {
   PaymentIntentCreated = 'payment_intent.created',
   PaymentIntentCompleted = 'payment_intent.completed',
+  PaymentIntentExpired = 'payment_intent.expired',
   PaymentCreated = 'payment.created',
   PaymentCompleted = 'payment.completed',
   PaymentFailed = 'payment.failed',
