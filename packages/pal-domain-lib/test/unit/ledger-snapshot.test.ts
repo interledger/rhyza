@@ -67,11 +67,19 @@ test('PAL Ledger - a ledger loads from a snapshot and events the snapshot alread
     ledger.getAccounts(['peerLiquidity', 'peerClearing'])
   );
 
-  // a missing event is still an error
-  const gap = Ledger.GetUnloadedLedger('USD', logger);
+  // a missing event is still an error, for both services
   await ledger.processCommand(deposit);
+  const [v5, v6] = ledger.uncommittedStateEvents.slice(-2);
+  for (const replayed of [false, true]) {
+    await assert.rejects(
+      Ledger.GetUnloadedLedger('USD', logger).load(snapshot, [v6], replayed),
+      /version mismatch/i
+    );
+  }
+
+  // so is an old event after a newer one
   await assert.rejects(
-    gap.load(snapshot, ledger.uncommittedStateEvents.slice(-1)),
+    Ledger.GetUnloadedLedger('USD', logger).load(snapshot, [v5, events[0], v6]),
     /version mismatch/i
   );
 });

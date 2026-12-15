@@ -18,6 +18,7 @@ import {
   ILedgerEventSourcingRepository,
   ILedgerReadSideRepository,
   LedgerAggregate,
+  LedgerSnapshotCheckTimerEvent,
   LedgerSnapshotEvent,
   LedgerStateEvent,
   ReserveTransferCmd
@@ -166,7 +167,7 @@ async function recordFirstEvents(commandSide: LedgerAggregate) {
  * The event handler gets its first batch, and more events are recorded before
  * it has loaded the ledger. The load then reads past the end of that batch.
  */
-async function runWithHandlerBehind(): Promise<InMemoryKafka> {
+async function handlerBehind() {
   const kafka = new InMemoryKafka();
   const commandSide = newCommandSide(kafka);
   await recordFirstEvents(commandSide);
@@ -174,35 +175,75 @@ async function runWithHandlerBehind(): Promise<InMemoryKafka> {
   await commandSide.processCommands([deposit(), deposit()]);
 
   const handler = await startEventHandler(kafka);
-  try {
-    await handler.deliver(firstBatch);
-    const rest = (await kafka.fetchStateEvents()).slice(firstBatch.length);
-    await handler.deliver(rest);
-  } finally {
-    await handler.stop();
-  }
-  await commandSide.processCommands(deposit());
-  return kafka;
+  await handler.deliver(firstBatch);
+  const rest = (await kafka.fetchStateEvents()).slice(firstBatch.length);
+  return { kafka, commandSide, handler, firstBatch, rest };
 }
 
-test('a snapshot taken while the event handler is behind gives the offset of its own last event', async () => {
-  const kafka = await runWithHandlerBehind();
-
+async function assertSnapshotAtItsLastEvent(kafka: InMemoryKafka) {
   const snapshot = await kafka.fetchLastSnapshot();
   assert.ok(snapshot, 'the handler took a snapshot');
   const lastEvent = (await kafka.fetchStateEvents()).find(
     (e) => e.msgOffset === snapshot.lastEventIndexOffset
   );
   assert.equal(lastEvent?.aggregateVersion, snapshot.aggregateVersion);
+}
+
+test('a snapshot taken after the event handler was behind gives the offset of its own last event', async () => {
+  const { kafka, handler, firstBatch, rest } = await handlerBehind();
+  try {
+    // neither a timer check nor the same batch again takes one too early
+    await handler.deliver([new LedgerSnapshotCheckTimerEvent(LEDGER_ID)]);
+    await handler.deliver(firstBatch);
+    assert.equal(await kafka.fetchLastSnapshot(), null);
+
+    await handler.deliver(rest);
+    await assertSnapshotAtItsLastEvent(kafka);
+  } finally {
+    await handler.stop();
+  }
 });
 
 test('the command handler reloads its ledger after a restart and takes the next payment', async () => {
-  const kafka = await runWithHandlerBehind();
+  const { kafka, commandSide, handler, rest } = await handlerBehind();
+  try {
+    await handler.deliver(rest);
+  } finally {
+    await handler.stop();
+  }
+  await commandSide.processCommands(deposit());
 
   await newCommandSide(kafka).processCommands(reserve());
 
   assert.equal(
     kafka.domainEventNames().at(-1),
     'LedgerIncomingTransferReservedEvent'
+  );
+});
+
+test('the command handler reloads from a snapshot stored with an older offset', async () => {
+  const { kafka, commandSide, handler, firstBatch, rest } =
+    await handlerBehind();
+  try {
+    await handler.deliver(rest);
+  } finally {
+    await handler.stop();
+  }
+  const snapshot = await kafka.fetchLastSnapshot();
+  assert.ok(snapshot);
+  snapshot.lastEventIndexOffset = firstBatch.at(-1)!.msgOffset!;
+  await kafka.publishSnapshotEvent([snapshot]);
+  await commandSide.processCommands(deposit());
+
+  const restarted = newCommandSide(kafka);
+  await restarted.processCommands(reserve());
+
+  assert.equal(
+    kafka.domainEventNames().at(-1),
+    'LedgerIncomingTransferReservedEvent'
+  );
+  assert.deepEqual(
+    restarted.getAccounts(['asset', 'aseLiquidity']),
+    commandSide.getAccounts(['asset', 'aseLiquidity'])
   );
 });

@@ -1152,8 +1152,17 @@ export class Ledger {
     if (snapshot) {
       this._applySnapshot(snapshot);
       // the snapshot's offset can be older than its version, so the events read
-      // from there can include some it already counts
-      events = events.filter((e) => BigInt(e.aggregateVersion) > this._version);
+      // from there can start with some it already counts
+      const firstNew = events.findIndex(
+        (e) => BigInt(e.aggregateVersion) > this._version
+      );
+      const skipped = events.slice(0, firstNew === -1 ? undefined : firstNew);
+      if (skipped.length) {
+        this._logger.info(
+          `Ledger ${this.id} - skipping ${skipped.length} event(s) already in the snapshot: v${skipped[0].aggregateVersion} to v${skipped[skipped.length - 1].aggregateVersion}, snapshot is v${this._version}`
+        );
+        events = events.slice(skipped.length);
+      }
     }
     if (events.length) {
       this.applyEvents(events, replayed);
