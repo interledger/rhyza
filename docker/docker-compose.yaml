@@ -423,7 +423,7 @@ services:
       - rhyza
 
   kafka:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     restart: unless-stopped
     environment:
       KAFKA_BROKER_ID: 1
@@ -470,7 +470,7 @@ services:
     profiles: [with-observability]
 
   init-kafka:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     depends_on:
       kafka:
         condition: service_healthy
