@@ -86,6 +86,7 @@ import {
   InboundPaymentFailedEvent,
   InboundPaymentFinalizedEvent,
   PaymentIntentCompletedPayload,
+  PaymentIntentExpiredPayload,
   PaymentCompleteFailedAdditionalData,
   PaymentIntentExpiredEvent,
   PaymentExpiredEvent,
@@ -2178,11 +2179,7 @@ export class PaymentIntentAggregate {
 
     return [
       new PaymentIntentExpiredEvent(
-        {
-          id: paymentIntent.id,
-          state: paymentIntent.state,
-          expiresAt: paymentIntent.expiresAt
-        },
+        this._toExpiredPayload(paymentIntent.toObject()),
         cmd.requestId
       )
     ];
@@ -2402,6 +2399,29 @@ export class PaymentIntentAggregate {
       assetCode: localPaymentIntent.assetCode,
       assetScale: localPaymentIntent.assetScale,
       metadata: localPaymentIntent.metadata
+    };
+  }
+
+  private _toExpiredPayload(
+    paymentIntent: IPaymentIntent
+  ): PaymentIntentExpiredPayload {
+    return {
+      id: paymentIntent.id,
+      createdAt: paymentIntent.createdAt,
+      expiresAt: paymentIntent.expiresAt,
+      receivedAmount: String(paymentIntent.receivedAmount),
+      incomingAmount:
+        paymentIntent.incomingAmount != null
+          ? String(paymentIntent.incomingAmount)
+          : null,
+      state: paymentIntent.state,
+      receiverWalletAddress: paymentIntent.receiverWalletAddress,
+      receiverWalletAddressId: paymentIntent.receiverWalletAddressId,
+      destination: paymentIntent.destination,
+      destinationIlpAddress: paymentIntent.destinationIlpAddress,
+      assetCode: paymentIntent.assetCode,
+      assetScale: paymentIntent.assetScale,
+      metadata: paymentIntent.metadata
     };
   }
 

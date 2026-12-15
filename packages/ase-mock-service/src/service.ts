@@ -71,6 +71,7 @@ export class MockWebhookIntegrationService {
         break;
       case NotificationType.PaymentIntentCreated:
       case NotificationType.PaymentIntentCompleted:
+      case NotificationType.PaymentIntentExpired:
       case NotificationType.PaymentCompleted:
       case NotificationType.PaymentFailed:
       case NotificationType.GrantRevoked:

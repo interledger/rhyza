@@ -14,8 +14,37 @@ import {
   PaymentCreatedEvent,
   PaymentFailedEvent,
   PaymentIntentCompletedEvent,
-  PaymentIntentCreatedEvent
+  PaymentIntentCreatedEvent,
+  PaymentIntentExpiredEvent,
+  PaymentIntentExpiredPayload
 } from 'payments-public-types-lib';
+
+const messageToNotificationType: Record<string, NotificationType> = {
+  [PaymentIntentCreatedEvent.name]: NotificationType.PaymentIntentCreated,
+  [PaymentIntentCompletedEvent.name]: NotificationType.PaymentIntentCompleted,
+  [PaymentCreatedEvent.name]: NotificationType.PaymentCreated,
+  [PaymentCompletedEvent.name]: NotificationType.PaymentCompleted,
+  [PaymentFailedEvent.name]: NotificationType.PaymentFailed,
+  [GrantRevokedEvent.name]: NotificationType.GrantRevoked
+};
+
+/**
+ * The notification to send for an integration event, or undefined for none.
+ * An expired incoming payment is notified only when it is LOCAL and received
+ * money: the receiver keeps that money, and the FSP has to credit it.
+ */
+export function notificationTypeFor(
+  message: IMessage
+): NotificationType | undefined {
+  if (message.msgName === PaymentIntentExpiredEvent.name) {
+    const payload = message.payload as PaymentIntentExpiredPayload;
+    return payload.destination === 'LOCAL' &&
+      BigInt(payload.receivedAmount ?? '0') > 0n
+      ? NotificationType.PaymentIntentExpired
+      : undefined;
+  }
+  return messageToNotificationType[message.msgName];
+}
 
 export class IntegrationEventHandler {
   private _msgConsumer: IMessageConsumer;
@@ -45,19 +74,8 @@ export class IntegrationEventHandler {
     await this._msgConsumer.disconnect(true);
   }
 
-  private readonly messageToNotificationType: Record<string, NotificationType> =
-    {
-      [PaymentIntentCreatedEvent.name]: NotificationType.PaymentIntentCreated,
-      [PaymentIntentCompletedEvent.name]:
-        NotificationType.PaymentIntentCompleted,
-      [PaymentCreatedEvent.name]: NotificationType.PaymentCreated,
-      [PaymentCompletedEvent.name]: NotificationType.PaymentCompleted,
-      [PaymentFailedEvent.name]: NotificationType.PaymentFailed,
-      [GrantRevokedEvent.name]: NotificationType.GrantRevoked
-    };
-
   private async _handleEvent(message: IMessage) {
-    const type = this.messageToNotificationType[message.msgName];
+    const type = notificationTypeFor(message);
 
     if (!type) {
       return;

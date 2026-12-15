@@ -3886,9 +3886,15 @@ describe('PaymentIntentAggregate.handleBatch', () => {
       });
 
       describe('payment intents', () => {
+        const CREATED_AT = new Date('2026-01-01T00:00:00.000Z');
+
         async function storeLocalIntent(
           state: 'CREATED' | 'COMPLETED',
-          expiresAt: Date
+          expiresAt: Date,
+          amounts: { received: bigint; incoming: bigint | null } = {
+            received: 0n,
+            incoming: null
+          }
         ): Promise<string> {
           const id = crypto.randomUUID();
           await repo.storeMany([
@@ -3896,14 +3902,14 @@ describe('PaymentIntentAggregate.handleBatch', () => {
               id,
               receiverWalletAddressId: 'wallet-1',
               receiverWalletAddress: 'domain.com/alice',
-              receivedAmount: 0n,
+              receivedAmount: amounts.received,
               assetCode: 'USD',
               assetScale: 2,
               state,
               destination: 'LOCAL',
-              createdAt: new Date(),
+              createdAt: CREATED_AT,
               expiresAt,
-              incomingAmount: null,
+              incomingAmount: amounts.incoming,
               quotes: [],
               sentPayments: [],
               inboundPayments: []
@@ -3932,13 +3938,41 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(events[0].requestId, cmd.requestId);
           assert.deepEqual((events[0] as PaymentIntentExpiredEvent).payload, {
             id,
+            createdAt: CREATED_AT,
+            expiresAt,
+            incomingAmount: null,
+            receivedAmount: '0',
             state: 'EXPIRED',
-            expiresAt
+            receiverWalletAddress: 'domain.com/alice',
+            receiverWalletAddressId: 'wallet-1',
+            destination: 'LOCAL',
+            destinationIlpAddress: undefined,
+            assetCode: 'USD',
+            assetScale: 2,
+            metadata: undefined
           });
           assert.equal(
             repo.getAll().find((i) => i.id === id)?.state,
             'EXPIRED'
           );
+        });
+
+        it('carries what an intent received before it expired', async () => {
+          const id = await storeLocalIntent('CREATED', PAST(), {
+            received: 400n,
+            incoming: 1000n
+          });
+
+          const { events } = await aggregate.handleBatch([expireIntent(id)]);
+          await aggregate.flush();
+
+          assert.equal(events.length, 1);
+          const payload = (events[0] as PaymentIntentExpiredEvent).payload;
+          assert.equal(payload.state, 'EXPIRED');
+          assert.equal(payload.receivedAmount, '400');
+          assert.equal(payload.incomingAmount, '1000');
+          assert.equal(payload.destination, 'LOCAL');
+          assert.equal(payload.receiverWalletAddressId, 'wallet-1');
         });
 
         it('does nothing for a COMPLETED intent', async () => {

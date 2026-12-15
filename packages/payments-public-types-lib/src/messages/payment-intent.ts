@@ -252,10 +252,25 @@ export class PaymentIntentCompleteFailedEvent extends PaymentIntentDomainEvent {
   }
 }
 
+/**
+ * The intent as it stood when it expired. `receivedAmount` is what it had
+ * received by then: a non-zero amount on a LOCAL intent is money the receiver
+ * keeps, so the FSP is told about it.
+ */
 export type PaymentIntentExpiredPayload = {
   id: string;
-  state: PaymentIntentState;
+  createdAt: Date;
   expiresAt: Date;
+  incomingAmount: string | null;
+  receivedAmount: string;
+  state: PaymentIntentState;
+  receiverWalletAddress?: string;
+  receiverWalletAddressId?: string;
+  destination: string;
+  destinationIlpAddress?: string;
+  assetCode: string;
+  assetScale: number;
+  metadata?: Record<string, unknown>;
 };
 
 export class PaymentIntentExpiredEvent extends PaymentIntentDomainEvent {
