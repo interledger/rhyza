@@ -45,7 +45,8 @@ import {
   FinishInteractionResponse,
   HandleInteractionChoiceResponse,
   ValidateOutgoingPaymentGrantLimitRequest,
-  GrantSpentAmounts
+  GrantSpentAmounts,
+  JsonWebKey
 } from 'auth-public-types-lib';
 
 import {
@@ -54,7 +55,9 @@ import {
   IMessageProducer,
   InvalidArgument,
   DEFAULT_SORT_ORDER,
-  SortOrder
+  SortOrder,
+  IJsonWebKey,
+  isJWK
 } from 'common-types-lib';
 import { decodeCursor, encodeCursor } from 'implementations-lib';
 import { CursorContext } from './cursor';
@@ -894,10 +897,16 @@ export class AuthServiceServer {
     } else if (AuthDomainEvent.isTokenIntrospectedEvent(event)) {
       const response = new IntrospectTokenResponse();
       const payload: TokenIntrospectedEvent['payload'] = event.payload;
+      const client = this._introspectedClient(payload.client);
       response.setGrantId(payload.id);
       response.setActive(payload.active);
       for (const access of payload.access || []) {
         response.addAccess(this.getAccessListResponse(access));
+      }
+      if (isJWK(client)) {
+        response.setJwk(this._toPbJsonWebKey(client));
+      } else {
+        response.setWalletAddress(client as string);
       }
       if (payload.spentAmounts) {
         response.setSpentAmounts(
@@ -976,6 +985,36 @@ export class AuthServiceServer {
         `Unknown response event — msgName: ${message.msgName}, requestId: ${requestId}`
       );
     }
+  }
+
+  /**
+   * Directed-identity grants store the client as JSON text. A wallet address
+   * stays a string, including when it is not valid key JSON.
+   */
+  private _introspectedClient(
+    client: TokenIntrospectedEvent['payload']['client']
+  ): string | IJsonWebKey | undefined {
+    if (isJWK(client) || typeof client !== 'string') return client;
+    try {
+      const parsed: unknown = JSON.parse(client);
+      if (isJWK(parsed)) return parsed;
+    } catch {
+      // A wallet address is not JSON.
+    }
+    return client;
+  }
+
+  private _toPbJsonWebKey(jwk: IJsonWebKey): JsonWebKey {
+    const response = new JsonWebKey();
+    response.setKty(jwk.kty);
+    response.setKid(jwk.kid);
+    response.setAlg(jwk.alg);
+    response.setCrv(jwk.crv);
+    response.setX(jwk.x);
+    if (jwk.use) {
+      response.setUse(jwk.use);
+    }
+    return response;
   }
 
   private _toPbGrantSpentAmounts(

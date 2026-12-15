@@ -14,6 +14,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "auth-public-types-lib": "workspace: *",
+    "common-types-lib": "workspace:*",
     "@grpc/grpc-js": "~1.14.3"
   },
   "devDependencies": {
