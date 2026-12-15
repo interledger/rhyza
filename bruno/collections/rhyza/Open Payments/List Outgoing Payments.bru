@@ -1,7 +1,7 @@
 meta {
   name: List Outgoing Payments
   type: http
-  seq: 8
+  seq: 9
 }
 
 get {
@@ -10,7 +10,7 @@ get {
   auth: none
 }
 
-query {
+params:query {
   wallet-address: https://test.com/sender
   first: 20
 }

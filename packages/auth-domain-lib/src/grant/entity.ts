@@ -192,11 +192,12 @@ export class GrantEntity implements IGrant {
     const createdAt = new Date();
 
     let hasOutgoingPaymentAccess = false;
-    const isInteractiveGrant = input.accesses?.some((access) => {
-      if (access.type === AccessType.OUTGOING_PAYMENT)
-        hasOutgoingPaymentAccess = true;
-      return InteractiveAccessType.includes(access.type);
-    });
+    const isInteractiveGrant =
+      input.accesses?.some((access) => {
+        if (access.type === AccessType.OUTGOING_PAYMENT)
+          hasOutgoingPaymentAccess = true;
+        return InteractiveAccessType.includes(access.type);
+      }) || !!input.subjectIds?.length;
 
     if (
       isInteractiveGrant &&
@@ -406,7 +407,7 @@ export class GrantEntity implements IGrant {
     interactRef?: string,
     accessTokenExpirySeconds = DEFAULT_ACCESS_TOKEN_EXPIRY_SECONDS,
     waitSeconds = DEFAULT_GRANT_CONTINUE_WAIT_SECONDS
-  ): IAccessToken | undefined {
+  ): { accessToken?: IAccessToken; subjectIds?: ISubjectId[] } {
     this.assertContinueCredentials(continueToken, continueId);
 
     if (this.isStillWaiting(waitSeconds)) {
@@ -425,13 +426,18 @@ export class GrantEntity implements IGrant {
         this._state === GrantState.ISSUED
       ) {
         this.issueContinueCredentials();
-        return;
+        return {};
       }
 
       if (this._state === GrantState.APPROVED) {
         this.stateTransition(GrantState.ISSUED);
         this.issueContinueCredentials();
-        return this.createAccessToken(accessTokenExpirySeconds);
+        return {
+          accessToken: this._accesses?.length
+            ? this.createAccessToken(accessTokenExpirySeconds)
+            : undefined,
+          subjectIds: this._subjectIds
+        };
       }
 
       throw new InvalidGrantError(
@@ -454,7 +460,12 @@ export class GrantEntity implements IGrant {
 
       this.stateTransition(GrantState.ISSUED);
       this.issueContinueCredentials();
-      return this.createAccessToken(accessTokenExpirySeconds);
+      return {
+        accessToken: this._accesses?.length
+          ? this.createAccessToken(accessTokenExpirySeconds)
+          : undefined,
+        subjectIds: this._subjectIds
+      };
     }
   }
 

@@ -864,6 +864,15 @@ export class AuthServiceServer {
       if (payload.continueWaitSeconds !== undefined) {
         response.setContinueWaitSeconds(payload.continueWaitSeconds);
       }
+
+      if (payload.subjectIds) {
+        for (const sub of payload.subjectIds) {
+          const subItem = new SubjectId();
+          subItem.setId(sub.id);
+          subItem.setFormat(sub.format);
+          response.addSubjectIds(subItem);
+        }
+      }
       this._resolvePendingResponse(pending, requestId, null, response);
     } else if (AuthDomainEvent.isGrantContinueFailedEvent(event)) {
       const payload: GrantContinueFailedEvent['payload'] = event.payload;

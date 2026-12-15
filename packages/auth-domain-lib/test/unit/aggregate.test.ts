@@ -506,7 +506,9 @@ describe('GrantAggregate.handleBatch', () => {
 
       it('carries subjectIds through to the created grant event', async () => {
         const subjectIds = [{ format: 'email', id: 'alice@example.com' }];
-        const cmd = await makeCreateGrantCmd({ subjectIds });
+        const cmd = await makeInteractiveGrantCmd(walletAddressService, {
+          subjectIds
+        });
         const { events } = await aggregate.handleBatch([cmd]);
 
         assert.equal(events[0].msgName, GrantCreatedEvent.name);
@@ -516,7 +518,9 @@ describe('GrantAggregate.handleBatch', () => {
     });
 
     describe('handleContinueGrantCommand', () => {
-      async function createContinuableInteractiveGrant() {
+      async function createContinuableInteractiveGrant(
+        overrides: Partial<CreateGrantCmdPayload> = {}
+      ) {
         const keys = generateTestKeys();
         const walletAddress = `https://wallet.example/${randomUUID()}`;
         walletAddressService.setKeys(walletAddress, [keys.publicKey]);
@@ -534,7 +538,8 @@ describe('GrantAggregate.handleBatch', () => {
               actions: [AccessAction.CREATE]
             }
           ],
-          interact: { start: ['REDIRECT'] }
+          interact: { start: ['REDIRECT'] },
+          ...overrides
         });
         const { events } = await aggregate.handleBatch([createCmd]);
         await aggregate.flush();
@@ -650,6 +655,40 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(events[0].msgName, GrantContinuedEvent.name);
         const payload = (events[0] as GrantContinuedEvent).payload;
         assert.equal(payload.accessTokenExpiresInSeconds, 30);
+      });
+
+      it('carries subjectIds through to the continued grant event', async (context) => {
+        context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+
+        const subjectIds = [{ format: 'email', id: 'alice@example.com' }];
+        const { keys, grantId, continueToken, continueId } =
+          await createContinuableInteractiveGrant({ subjectIds });
+        const interactRef = await approveInteraction(grantId);
+
+        context.mock.timers.tick(
+          DEFAULT_GRANT_CONTINUE_WAIT_SECONDS * 1000 + 1
+        );
+
+        const { events } = await aggregate.handleBatch([
+          new ContinueGrantCmd(
+            {
+              id: grantId,
+              continueToken,
+              continueId,
+              interactRef,
+              signatureData: await signedSignatureData(
+                keys.privateKey,
+                keys.publicKey.kid
+              )
+            },
+            randomUUID()
+          )
+        ]);
+
+        assert.equal(events.length, 1);
+        assert.equal(events[0].msgName, GrantContinuedEvent.name);
+        const payload = (events[0] as GrantContinuedEvent).payload;
+        assert.deepEqual(payload.subjectIds, subjectIds);
       });
 
       it('rotates the continue token and issues no access token when polled without an interact ref', async (context) => {

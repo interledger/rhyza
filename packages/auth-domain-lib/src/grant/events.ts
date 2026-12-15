@@ -189,6 +189,7 @@ export interface GrantContinuedPayload {
   continueId?: string;
   continueToken?: string;
   continueWaitSeconds?: number;
+  subjectIds?: ISubjectId[];
 }
 
 export class GrantContinuedEvent extends AuthDomainEvent {
