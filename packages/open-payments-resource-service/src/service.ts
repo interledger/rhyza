@@ -20,6 +20,11 @@ import crypto from 'crypto';
 import { ILogger } from 'common-types-lib';
 import { isValidIlpAddress } from 'ilp-public-types-lib';
 import { PinoLogger } from 'implementations-lib';
+import {
+  addressExchangeConfig,
+  AddressExchangeConfig,
+  createAddressExchange
+} from './address-exchange.js';
 
 const BC_NAME = 'OPEN_PAYMENTS';
 const APP_NAME = `${BC_NAME}_API_SVC`;
@@ -55,6 +60,19 @@ export class OpenPaymentsResourceServer {
       const message = `ILP_ADDRESS is not a valid ILP address: ${ILP_ADDRESS}`;
       this.logger.error(message);
       throw new Error(message);
+    }
+
+    let exchangeConfig: AddressExchangeConfig | null;
+    try {
+      exchangeConfig = addressExchangeConfig();
+    } catch (err) {
+      this.logger.error((err as Error).message);
+      throw err;
+    }
+    if (exchangeConfig) {
+      this.logger.info(
+        `the address-exchange hook is on, with a ${exchangeConfig.timeoutMs} ms timeout`
+      );
     }
 
     let serverSecret: Buffer;
@@ -110,6 +128,7 @@ export class OpenPaymentsResourceServer {
     this.server.decorateRequest('grantAccess', null);
     this.server.decorateRequest('grantId', null);
     this.server.decorateRequest('grantSpentAmounts', null);
+    this.server.decorateRequest('grantClient', null);
 
     allowEmptyJsonBody(this.server);
 
@@ -122,7 +141,10 @@ export class OpenPaymentsResourceServer {
       streamServer: createStreamServer({
         serverSecret,
         serverAddress: ILP_ADDRESS
-      })
+      }),
+      addressExchange: exchangeConfig
+        ? createAddressExchange(exchangeConfig, this.logger)
+        : null
     });
 
     this.server.register(outgoingPaymentRoutes, {

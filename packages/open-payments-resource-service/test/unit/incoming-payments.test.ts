@@ -20,6 +20,10 @@ import {
   signedAuthHeaders,
   stubAuthClient
 } from './helpers';
+import {
+  AddressExchange,
+  AddressExchangeRequest
+} from '../../src/address-exchange';
 
 // grpc status codes, inlined to avoid depending on @grpc/grpc-js here
 const GRPC_INVALID_ARGUMENT = 3;
@@ -67,7 +71,8 @@ function mockPalClient(): PalClient {
 
 async function createTestApp(
   authClient: AuthClient,
-  overrides: Partial<PaymentsClient> = {}
+  overrides: Partial<PaymentsClient> = {},
+  addressExchange: AddressExchange | null = null
 ): Promise<ReturnType<typeof Fastify>> {
   const app = Fastify();
   const validator = new FastifyOpenApiValidator(
@@ -78,6 +83,7 @@ async function createTestApp(
   app.setErrorHandler(createErrorHandler(new NullLogger()));
   app.decorateRequest('grantAccess', null);
   app.decorateRequest('grantId', null);
+  app.decorateRequest('grantClient', null);
   await app.register(incomingPaymentRoutes, {
     palClient: mockPalClient(),
     paymentsClient: Object.assign(mockPaymentsClient(), overrides),
@@ -87,7 +93,8 @@ async function createTestApp(
       serverAddress: 'test.rhyza'
     }),
     openPaymentsUrl: OPEN_PAYMENTS_URL,
-    openPaymentsAuthServiceUrl: AUTH_SERVER_URL
+    openPaymentsAuthServiceUrl: AUTH_SERVER_URL,
+    addressExchange
   });
   return app;
 }
@@ -417,5 +424,172 @@ describe('POST /incoming-payments/{id}/complete', () => {
       code: 'internal_server_error',
       description: 'Could not complete incoming payment'
     });
+  });
+});
+
+describe('the address-exchange hook (RZB-6)', () => {
+  const DASSIE_NODE = 'https://node1.dassiepay.net/.well-known/pay';
+
+  /** A hook that answers with the minted address's token below `prefix`. */
+  function recordingExchange(prefix: string | null): {
+    exchange: AddressExchange;
+    calls: AddressExchangeRequest[];
+  } {
+    const calls: AddressExchangeRequest[] = [];
+    const exchange: AddressExchange = async (request) => {
+      calls.push(request);
+      if (prefix === null) return request.ilpAddress;
+      const token = request.ilpAddress.split('.').pop();
+      return `${prefix}.${token}`;
+    };
+    return { exchange, calls };
+  }
+
+  const tokenFor = (actions: string[], client: string) => ({
+    ...tokenWith(actions, ALICE),
+    client
+  });
+
+  test("on create, offers the client and the minted address, and hands out the answer with Rhyza's own secret", async () => {
+    const { exchange, calls } = recordingExchange('test.das.node1.seg1');
+    const created = {
+      ...paymentIntent,
+      id: 'intent-2'
+    };
+    const app = await createTestApp(
+      stubAuthClient(tokenFor(['CREATE'], DASSIE_NODE)),
+      {
+        createPaymentIntent: async () => created
+      } as unknown as Partial<PaymentsClient>,
+      exchange
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/incoming-payments',
+      headers: signedAuthHeaders(),
+      payload: { walletAddress: ALICE }
+    });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    assert.equal(call!.client, DASSIE_NODE);
+    assert.match(call!.ilpAddress, /^test\.rhyza\./);
+    assert.equal(call!.assetCode, 'USD');
+    assert.equal(call!.assetScale, 2);
+    const [method] = response.json().methods;
+    const token = call!.ilpAddress.split('.').pop();
+    assert.equal(method.ilpAddress, `test.das.node1.seg1.${token}`);
+    // The hook is offered only the address: the secret stays Rhyza's own.
+    assert.deepEqual(Object.keys(call!).sort(), [
+      'assetCode',
+      'assetScale',
+      'client',
+      'ilpAddress'
+    ]);
+    assert.equal(Buffer.from(method.sharedSecret, 'base64url').length, 32);
+  });
+
+  test('on a read with a token, offers the client, and hands out the answer', async () => {
+    const { exchange, calls } = recordingExchange('test.das.node1.seg1');
+    const app = await createTestApp(
+      stubAuthClient(tokenFor(['READ'], DASSIE_NODE)),
+      {},
+      exchange
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.client, DASSIE_NODE);
+    const token = calls[0]!.ilpAddress.split('.').pop();
+    assert.equal(
+      response.json().methods[0].ilpAddress,
+      `test.das.node1.seg1.${token}`
+    );
+  });
+
+  test('a key client is offered as it is', async () => {
+    const { exchange, calls } = recordingExchange(null);
+    const key = {
+      kty: 'OKP',
+      kid: 'key-1',
+      alg: 'EdDSA',
+      crv: 'Ed25519',
+      x: 'abc'
+    };
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ'], ALICE), client: key }),
+      {},
+      exchange
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(calls[0]!.client, key);
+    assert.equal(response.json().methods[0].ilpAddress, calls[0]!.ilpAddress);
+  });
+
+  test('a read without a token calls nothing, and hands out the minted address', async () => {
+    const { exchange, calls } = recordingExchange('test.das.node1.seg1');
+    const app = await createTestApp(
+      stubAuthClient(new Error('not called')),
+      {},
+      exchange
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(calls.length, 0);
+    assert.match(response.json().methods[0].ilpAddress, /^test\.rhyza\./);
+  });
+
+  test('with the hook off, a read with a token hands out the minted address', async () => {
+    const app = await createTestApp(
+      stubAuthClient(tokenFor(['READ'], DASSIE_NODE))
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.match(response.json().methods[0].ilpAddress, /^test\.rhyza\./);
+  });
+
+  test('a grant whose introspection names no client calls nothing', async () => {
+    const { exchange, calls } = recordingExchange('test.das.node1.seg1');
+    const app = await createTestApp(
+      stubAuthClient(tokenWith(['READ'], ALICE)),
+      {},
+      exchange
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${PAYMENT_INTENT_ID}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(calls.length, 0);
+    assert.match(response.json().methods[0].ilpAddress, /^test\.rhyza\./);
   });
 });
