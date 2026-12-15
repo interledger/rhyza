@@ -25,7 +25,10 @@ import {
   LedgerWithdrawFromPeerSucceededEvent,
   PbGetLedgerAccountsRequest,
   PbGetLedgerAccountsResponse,
+  PbGetLedgerAccountTotalsRequest,
+  PbGetLedgerAccountTotalsResponse,
   PbLedgerAccount,
+  PbLedgerAccountTotals,
   PbLedgerLiquidityManagementFailureResponse,
   PbLedgerLiquidityManagementRequest,
   PbLedgerLiquidityManagementResponse
@@ -124,6 +127,51 @@ export class LedgerGrpcHandler {
 
     resp.setAccountsList(pbList);
     return { resp: resp };
+  }
+
+  // Unlike handleGetLedgerAccountsRequest, this answers at the ledger's own
+  // scale: the display scale can't hold amounts below a cent.
+  async handleGetLedgerAccountTotalsRequest(
+    call: ServerUnaryCall<
+      PbGetLedgerAccountTotalsRequest,
+      PbGetLedgerAccountTotalsResponse
+    >
+  ): Promise<UnaryResponse<PbGetLedgerAccountTotalsResponse>> {
+    const accounts = await this._ledgerReadSideRepo.fetchLedgerAccounts(
+      call.request.getAccountIdsList()
+    );
+    const packetTotals = await this._ledgerReadSideRepo.fetchPacketTotals(
+      accounts
+        .filter(
+          (account) =>
+            account.type === 'PEER_CLEARING_ACCOUNT' ||
+            account.type === 'ASE_CLEARING_ACCOUNT'
+        )
+        .map((account) => account.id)
+    );
+
+    const pbList: PbLedgerAccountTotals[] = [];
+    for (const account of accounts) {
+      const packets = packetTotals.find((t) => t.accountId === account.id);
+      const balance =
+        BigInt(account.creditedAmount) - BigInt(account.debitedAmount);
+      pbList.push(
+        new PbLedgerAccountTotals()
+          .setAccountId(account.id)
+          .setType(account.type)
+          .setAssetCode(account.assetCode)
+          .setAmountScale(
+            await this._getLedgerInternalAssetScale(account.assetCode)
+          )
+          .setBalance(balance.toString())
+          .setPacketsIn(packets?.packetsIn ?? '0')
+          .setPacketsOut(packets?.packetsOut ?? '0')
+      );
+    }
+
+    return {
+      resp: new PbGetLedgerAccountTotalsResponse().setTotalsList(pbList)
+    };
   }
 
   async handleLiquidityRequest(

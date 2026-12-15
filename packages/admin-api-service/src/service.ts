@@ -8,6 +8,7 @@ import { AuthClient } from 'auth-client-lib';
 import { assetRoutes } from './routes/assets.js';
 import { walletAddressRoutes } from './routes/wallet-addresses.js';
 import { peerRoutes } from './routes/peers.js';
+import { peerReadingRoutes } from './routes/peer-readings.js';
 import { paymentIntentRoutes } from './routes/payment-intents.js';
 import { quoteRoutes } from './routes/quotes.js';
 import { paymentRoutes } from './routes/payments.js';
@@ -117,6 +118,10 @@ export class AdminApiService {
       openPaymentsUrl: OPEN_PAYMENTS_URL
     });
     this.server.register(peerRoutes, {
+      palClient: this.palClient,
+      ilpClient: this.ilpClient
+    });
+    this.server.register(peerReadingRoutes, {
       palClient: this.palClient,
       ilpClient: this.ilpClient
     });

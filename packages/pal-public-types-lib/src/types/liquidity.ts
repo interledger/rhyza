@@ -24,6 +24,19 @@ export interface ILedgerAccountDto {
   peerId?: string;
 }
 
+// Amounts are exact, at amountScale (the ledger's own scale)
+export interface ILedgerAccountTotalsDto {
+  accountId: string;
+  type: ILedgerAccountDto['type'];
+  assetCode: string;
+  amountScale: number;
+  // credited less debited, pending reservations included
+  balance: string;
+  // delivered packets only
+  packetsIn: string;
+  packetsOut: string;
+}
+
 // must align with ILedgerTransaction in domain
 export interface ILedgerTransactionDto {
   id: string;

@@ -1,3 +1,22 @@
+# API Changelog 0.0.25 vs. 0.0.26
+
+
+## API Changes
+
+### GET /peers/{id}/balances
+-  endpoint added
+
+
+### GET /peers/{id}/late-fulfills
+-  endpoint added
+
+
+
+
+## Info
+-  the API version changed from `0.0.25` to `0.0.26`
+
+
 # API Changelog 0.0.24 vs. 0.0.25
 
 

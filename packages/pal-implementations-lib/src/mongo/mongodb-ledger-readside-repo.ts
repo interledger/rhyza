@@ -1,5 +1,8 @@
 import { Collection, CollectionInfo, Db, MongoClient } from 'mongodb';
-import { ILedgerReadSideRepository } from 'pal-domain-lib';
+import {
+  ILedgerAccountPacketTotals,
+  ILedgerReadSideRepository
+} from 'pal-domain-lib';
 import {
   ILedgerDto,
   ILedgerAccountDto,
@@ -88,6 +91,10 @@ export class MongoDbLedgerReadSideRepo implements ILedgerReadSideRepository {
           );
         await this._transactionsCol.createIndex({ id: 1 }, { unique: true });
       }
+      await this._transactionsCol.createIndex({
+        debitedAccountId: 1,
+        creditedAccountId: 1
+      });
     } catch (e: unknown) {
       if (e instanceof Error) {
         this._logger.error(e);
@@ -244,5 +251,59 @@ export class MongoDbLedgerReadSideRepo implements ILedgerReadSideRepository {
     }
 
     return;
+  }
+
+  async fetchPacketTotals(
+    clearingAccountIds: string[]
+  ): Promise<ILedgerAccountPacketTotals[]> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      const moves = await this._transactionsCol
+        .aggregate<{
+          _id: { debitedAccountId: string; creditedAccountId: string };
+          amount: string;
+        }>([
+          {
+            $match: {
+              debitedAccountId: { $in: clearingAccountIds },
+              creditedAccountId: { $in: clearingAccountIds }
+            }
+          },
+          {
+            $group: {
+              _id: {
+                debitedAccountId: '$debitedAccountId',
+                creditedAccountId: '$creditedAccountId'
+              },
+              // amounts are stored as strings; a decimal sums them exactly
+              // up to 34 digits
+              amount: { $sum: { $toDecimal: '$amount' } }
+            }
+          },
+          { $project: { amount: { $toString: '$amount' } } }
+        ])
+        .toArray();
+
+      const sumWhere = (
+        side: 'debitedAccountId' | 'creditedAccountId',
+        accountId: string
+      ): string =>
+        moves
+          .filter((move) => move._id[side] === accountId)
+          .reduce((sum, move) => sum + BigInt(move.amount), 0n)
+          .toString();
+
+      return clearingAccountIds.map((accountId) => ({
+        accountId,
+        packetsIn: sumWhere('creditedAccountId', accountId),
+        packetsOut: sumWhere('debitedAccountId', accountId)
+      }));
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to get packet totals - error: ${(e as Error).message}`
+      );
+    }
   }
 }
