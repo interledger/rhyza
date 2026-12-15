@@ -8,6 +8,7 @@ import {
   IPaymentIntent,
   IPaymentIntentRepository,
   IInboundPayment,
+  IQuote,
   PaymentIntentState,
   SentPaymentState,
   InboundPaymentState
@@ -21,6 +22,42 @@ const SENT_PAYMENTS_COLLECTION_NAME = 'sentPayments';
 const INBOUND_PAYMENTS_COLLECTION_NAME = 'inboundPayments';
 const TIMEOUT_MS = 5_000;
 
+// The driver hands back a stored bigint as a number, or as a Long past 2^53,
+// whatever the collection's type says. The domain calculates with bigints, and
+// JavaScript throws when the two are mixed, so reads convert every amount.
+
+// Spreads whatever the entity persisted rather than re-projecting by state,
+// which would silently drop fields (e.g. a pending remote quote's route).
+function toQuote(stored: IQuote): IQuote {
+  const route = stored.route && {
+    ...stored.route,
+    sourceAmount: BigInt(stored.route.sourceAmount)
+  };
+  switch (stored.state) {
+    case 'PENDING':
+      // A pending quote fixes only one side; the other is stored as null.
+      return {
+        ...stored,
+        route,
+        debitAmount:
+          stored.debitAmount == null ? undefined : BigInt(stored.debitAmount),
+        receiveAmount:
+          stored.receiveAmount == null
+            ? undefined
+            : BigInt(stored.receiveAmount)
+      };
+    case 'COMPLETED':
+      return {
+        ...stored,
+        route,
+        debitAmount: BigInt(stored.debitAmount),
+        receiveAmount: BigInt(stored.receiveAmount)
+      };
+    case 'FAILED':
+      return { ...stored, route };
+  }
+}
+
 /**
  * Turns a stored row into the domain object by supplying the parent intent's
  * destination, which rows do not carry, and asserting what each arm needs.
@@ -30,14 +67,14 @@ function toSentPayment(
   row: IStoredSentPayment,
   destination: PaymentIntentDestination
 ): ISentPayment {
-  const {
-    peerId,
-    ledgerTransferId,
-    expiresAt,
-    failReason,
-    receiveAmount,
-    ...base
-  } = row;
+  const { peerId, ledgerTransferId, expiresAt, failReason, ...rest } = row;
+  const receiveAmount =
+    row.receiveAmount == null ? null : BigInt(row.receiveAmount);
+  const base = {
+    ...rest,
+    debitAmount: BigInt(row.debitAmount),
+    sentAmount: BigInt(row.sentAmount)
+  };
 
   if (destination === 'REMOTE') {
     if (!peerId) {
@@ -347,14 +384,12 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         assetScale: doc.assetScale,
         createdAt: doc.createdAt,
         expiresAt: doc.expiresAt,
-        incomingAmount: doc.incomingAmount,
-        receivedAmount: doc.receivedAmount,
+        incomingAmount:
+          doc.incomingAmount == null ? null : BigInt(doc.incomingAmount),
+        receivedAmount: BigInt(doc.receivedAmount),
         destinationIlpAddress: doc.destinationIlpAddress,
         remoteUrl: doc.remoteUrl,
-        // Faithfully round-trip whatever the entity persisted for each quote.
-        // Do NOT re-project by state — that silently drops fields (e.g. a
-        // pending remote quote's peer/source/sender fields).
-        quotes: doc.quotes.map((quote) => ({ ...quote })),
+        quotes: doc.quotes.map(toQuote),
         metadata: doc.metadata,
         sentPayments: paymentDocs
           .filter((p) => p.paymentIntentId === doc.id)
@@ -370,8 +405,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
             peerId: inboundPayment.peerId,
             peerAssetCode: inboundPayment.peerAssetCode,
             peerAssetScale: inboundPayment.peerAssetScale,
-            sourceAmount: inboundPayment.sourceAmount,
-            receiveAmount: inboundPayment.receiveAmount,
+            sourceAmount: BigInt(inboundPayment.sourceAmount),
+            receiveAmount: BigInt(inboundPayment.receiveAmount),
             expiresAt: inboundPayment.expiresAt,
             ledgerTransferId: inboundPayment.ledgerTransferId,
             failReason: inboundPayment.failReason,

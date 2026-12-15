@@ -856,6 +856,14 @@ class InboundPayment {
     return this._receiveAmount;
   }
 
+  get packetId(): string {
+    return this._packetId;
+  }
+
+  get peerId(): string {
+    return this._peerId;
+  }
+
   get streamRef(): string | undefined {
     return this._streamRef;
   }
@@ -1800,6 +1808,18 @@ export class PaymentIntent implements IPaymentIntent {
     if (this._inboundPayments.find((rp) => rp.id === id)) {
       throw new DuplicatePaymentIdError(
         `Duplicate inbound payment id ${id} exists for ${this.id} payment intent`
+      );
+    }
+
+    // A redelivered packet comes with a new payment id, and must not be
+    // refused for the room its own first delivery took.
+    if (
+      this._inboundPayments.find(
+        (rp) => rp.peerId === peerId && rp.packetId === packetId
+      )
+    ) {
+      throw new DuplicatePaymentIdError(
+        `Packet ${packetId} from peer ${peerId} already has an inbound payment for ${this.id} payment intent`
       );
     }
 

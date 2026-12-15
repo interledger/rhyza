@@ -255,6 +255,40 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
   });
 
   describe('cap', () => {
+    it('a replayed packet is a duplicate, not one over the cap', async () => {
+      const intentId = await storeIntent();
+      const first = validate(intentId, 'a', '600', STREAM_A);
+      // Every delivery of the packet's event gives its payment a new id.
+      const replay = new ValidateInboundPaymentCmd(
+        { ...first.payload, id: 'a-replayed' },
+        crypto.randomUUID()
+      );
+      await run(first);
+
+      const [event] = await run(replay);
+
+      assert.equal(event.msgName, InboundPaymentValidationFailedEvent.name);
+      const { payload } = event as InboundPaymentValidationFailedEvent;
+      assert.equal(payload.errorName, 'DuplicatePaymentIdError');
+      assert.equal(payload.overIncomingAmount, undefined);
+    });
+
+    it('a replayed packet that still fits is not counted twice', async () => {
+      const intentId = await storeIntent();
+      const first = validate(intentId, 'a', '400', STREAM_A);
+      await run(first);
+      await run(
+        new ValidateInboundPaymentCmd(
+          { ...first.payload, id: 'a-replayed' },
+          crypto.randomUUID()
+        )
+      );
+
+      const [event] = await run(validate(intentId, 'b', '600', STREAM_A));
+
+      assert.equal(event.msgName, InboundPaymentValidatedEvent.name);
+    });
+
     it('refuses one packet larger than what is lacking, and adds nothing', async () => {
       const intentId = await storeIntent();
 
