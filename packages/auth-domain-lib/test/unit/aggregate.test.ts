@@ -755,7 +755,8 @@ describe('GrantAggregate.handleBatch', () => {
 
       async function setup(
         start: string[] = ['spc', 'redirect'],
-        finishUri: string | undefined = 'https://shop.example/return'
+        finishUri: string | undefined = 'https://shop.example/return',
+        continueWaitSeconds?: number
       ) {
         const authenticator = new SpcAuthenticator('cred1', 'wallet.example');
         const accounts = new MockSpcAccountService();
@@ -769,12 +770,16 @@ describe('GrantAggregate.handleBatch', () => {
         const client = 'https://wallet.example/shop';
         wallets.setKeys(client, [keys.publicKey]);
         wallets.setPublicName(client, 'Shop');
+        accounts.setPayeeName(
+          'https://wallet.example/incoming-payments/1',
+          'Bob'
+        );
         const spcAggregate = new GrantAggregate(
           grants,
           wallets,
           new NullLogger(),
           undefined,
-          undefined,
+          continueWaitSeconds,
           accounts
         );
         const signatureData = await signedSignatureData(
@@ -817,6 +822,16 @@ describe('GrantAggregate.handleBatch', () => {
           passkey: authenticator.passkey,
           aggregate: spcAggregate,
           stored: () => grants.fetchById(created.id),
+          pollCmd: () =>
+            new ContinueGrantCmd(
+              {
+                id: created.id,
+                continueId: created.continueId!,
+                continueToken: created.continueToken!,
+                signatureData
+              },
+              randomUUID()
+            ),
           continueCmd: (options: SignOptions = {}, continueToken?: string) =>
             new ContinueGrantCmd(
               {
@@ -858,7 +873,6 @@ describe('GrantAggregate.handleBatch', () => {
           const grant = await spc.stored();
           assert.equal(grant?.state, GrantState.ISSUED);
           assert.equal(grant?.accessTokens.length, 1);
-          assert.equal(grant?.spc, undefined);
         });
       }
 
@@ -895,6 +909,23 @@ describe('GrantAggregate.handleBatch', () => {
           [GrantContinuedEvent.name, GrantContinueFailedEvent.name]
         );
         assert.equal((await spc.stored())?.accessTokens.length, 1);
+      });
+
+      it('keeps the challenge when the client polls first', async () => {
+        const spc = await setup(['spc'], '', 0);
+
+        const polled = await spc.aggregate.handleBatch([spc.pollCmd()]);
+        await spc.aggregate.flush();
+        assert.equal(polled.events[0].msgName, GrantContinuedEvent.name);
+        const { continueId, continueToken } = (
+          polled.events[0] as GrantContinuedEvent
+        ).payload;
+        const cmd = spc.continueCmd();
+        Object.assign(cmd.payload, { continueId, continueToken });
+        const { events } = await spc.aggregate.handleBatch([cmd]);
+
+        assert.equal(events[0].msgName, GrantContinuedEvent.name);
+        assert.ok((events[0] as GrantContinuedEvent).payload.accessTokenValue);
       });
 
       it('rejects an expired challenge', async (context) => {

@@ -24,7 +24,8 @@ function parseClientData(clientDataJSON: string): SpcClientData {
     const data = JSON.parse(
       Buffer.from(clientDataJSON, 'base64url').toString('utf8')
     );
-    if (data?.payment?.total && data.payment.instrument) return data;
+    const { total, instrument } = data?.payment ?? {};
+    if (total && typeof instrument?.icon === 'string') return data;
   } catch {
     // Not JSON, handled below.
   }

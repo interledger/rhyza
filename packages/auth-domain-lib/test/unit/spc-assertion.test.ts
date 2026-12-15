@@ -108,6 +108,15 @@ describe('verifySpcAssertion', () => {
       { payment: { instrument: { ...SPC.instrument, details: 'Free' } } },
       payment
     ],
+    [
+      'icon type',
+      {
+        payment: {
+          instrument: { ...SPC.instrument, icon: { toString: null } }
+        }
+      },
+      payment
+    ],
     ['payment', { clientData: { payment: undefined } }, payment],
     ['type', { clientData: { type: 'webauthn.get' } }, /type/],
     ['challenge', { clientData: { challenge: 'b3RoZXI' } }, /challenge/],
