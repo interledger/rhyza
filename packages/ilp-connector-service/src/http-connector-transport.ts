@@ -354,7 +354,7 @@ export class HttpConnectorTransport implements IConnectorTransport {
     this._readBody(req, (body) => {
       let response: WireResponse;
       try {
-        response = deserializeWireResponse(body, requestId);
+        response = deserializeWireResponse(body, requestId, peerId);
       } catch {
         res.writeHead(400).end();
         return;
@@ -452,12 +452,17 @@ function serializeWireResponse(response: WireResponse): Buffer {
   });
 }
 
-function deserializeWireResponse(body: Buffer, packetId: string): WireResponse {
+function deserializeWireResponse(
+  body: Buffer,
+  packetId: string,
+  peerId: string
+): WireResponse {
   const reply = deserializeIlpReply(body);
   if (isFulfill(reply)) {
     return {
       kind: 'FULFILL',
       packetId,
+      peerId,
       fulfillment: reply.fulfillment.toString('base64'),
       data: optionalDataBase64(reply.data)
     };

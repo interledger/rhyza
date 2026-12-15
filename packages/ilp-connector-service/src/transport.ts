@@ -15,6 +15,8 @@ export interface WireFulfill {
   packetId: string;
   fulfillment: string;
   data?: string;
+  // The peer that sent it, on a Fulfill received as a callback.
+  peerId?: string;
 }
 
 export interface WireReject {

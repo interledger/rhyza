@@ -33,6 +33,13 @@ interface PaymentPacketCorrelation extends BasePacketCorrelation {
   // Outbound prepares store the base64 execution condition so a later
   // fulfill can be hashed against it.
   executionCondition?: string;
+  // Outbound prepares store the amount sent, so a late Fulfill is listed
+  // with it (RZB-4).
+  amount?: string;
+  // A Fulfill that matched the condition but was processed after the
+  // Prepare expired. The packet stays not delivered: the payment was failed
+  // and its reservation released, while the peer may have paid it (RZB-4).
+  lateFulfilledAt?: Date;
 }
 
 export type IPacketCorrelation =

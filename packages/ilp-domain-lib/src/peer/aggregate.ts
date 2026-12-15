@@ -7,6 +7,7 @@ import {
   ExpirePacketCmd,
   FulfillInboundPaymentCmd,
   ProcessFulfillPacketCmd,
+  ProcessLateFulfillPacketCmd,
   ProcessPreparePacketCmd,
   ProcessRejectPacketCmd,
   RejectInboundPaymentCmd,
@@ -82,6 +83,30 @@ function isIncomingMoney(
 
 function isFinalRejectCode(rejectCode: string | undefined): boolean {
   return rejectCode?.startsWith('F') === true;
+}
+
+function fulfillmentMatches(
+  fulfillment: string | undefined,
+  executionCondition: string | undefined
+): boolean {
+  const preimage = fulfillment
+    ? Buffer.from(fulfillment, 'base64')
+    : Buffer.alloc(0);
+  const condition = executionCondition
+    ? Buffer.from(executionCondition, 'base64')
+    : Buffer.alloc(0);
+  return (
+    preimage.length > 0 &&
+    condition.length > 0 &&
+    sha256(preimage).equals(condition)
+  );
+}
+
+// The time a reply was received, as the connector stamped it; now if that
+// isn't a time.
+function timeOf(iso: string): Date {
+  const at = new Date(iso);
+  return Number.isFinite(at.getTime()) ? at : new Date();
 }
 
 function packetHasExpired(expiresAt: Date | string): boolean {
@@ -291,6 +316,10 @@ export class IlpPeerAggregate {
         return this.handleRejectInboundPayment(cmd as RejectInboundPaymentCmd);
       case ProcessFulfillPacketCmd.name:
         return this.handleProcessFulfillPacket(cmd as ProcessFulfillPacketCmd);
+      case ProcessLateFulfillPacketCmd.name:
+        return this.handleProcessLateFulfillPacket(
+          cmd as ProcessLateFulfillPacketCmd
+        );
       case ProcessRejectPacketCmd.name:
         return this.handleProcessRejectPacket(cmd as ProcessRejectPacketCmd);
       case ExpirePacketCmd.name:
@@ -429,7 +458,8 @@ export class IlpPeerAggregate {
       paymentId: payload.paymentId,
       requestId: cmd.requestId,
       executionCondition: encoded.executionCondition.toString('base64'),
-      sharedSecret: payload.sharedSecret
+      sharedSecret: payload.sharedSecret,
+      amount: payload.amount
     });
     await this.peerRepo.storePacket(correlation.toObject());
 
@@ -880,10 +910,16 @@ export class IlpPeerAggregate {
 
     if (stored.kind === 'PAYMENT') {
       if (packetHasExpired(stored.expiresAt)) {
-        const expired = PacketCorrelation.fromObject(stored)
-          .expire()
-          .toObject();
-        await this.peerRepo.updatePacket(expired);
+        // Too late to deliver: the packet fails, and only this packet
+        // (RZB-4). A Fulfill that matches is kept, since the peer may have
+        // paid it.
+        let expired = PacketCorrelation.fromObject(stored).expire();
+        if (
+          fulfillmentMatches(payload.fulfillment, stored.executionCondition)
+        ) {
+          expired = expired.recordLateFulfill(timeOf(payload.fulfilledAt));
+        }
+        await this.peerRepo.updatePacket(expired.toObject());
         return [
           new ILPPaymentFailedEvent(
             {
@@ -898,18 +934,7 @@ export class IlpPeerAggregate {
         ];
       }
 
-      const fulfillment = payload.fulfillment
-        ? Buffer.from(payload.fulfillment, 'base64')
-        : Buffer.alloc(0);
-      const condition = stored.executionCondition
-        ? Buffer.from(stored.executionCondition, 'base64')
-        : Buffer.alloc(0);
-      const hashMatches =
-        fulfillment.length > 0 &&
-        condition.length > 0 &&
-        sha256(fulfillment).equals(condition);
-
-      if (!hashMatches) {
+      if (!fulfillmentMatches(payload.fulfillment, stored.executionCondition)) {
         const rejected = PacketCorrelation.fromObject(stored)
           .reject()
           .toObject();
@@ -966,6 +991,34 @@ export class IlpPeerAggregate {
     }
 
     // Quote probes don't fulfill
+    return [];
+  }
+
+  // A Fulfill the connector got after it had given up on the packet. It
+  // only records the packet as late-fulfilled: the payment has failed, or
+  // will at its R00, so there is nothing to confirm. Anything that isn't a
+  // matching Fulfill from the packet's own peer, processed after expiry, is
+  // dropped: throwing would only redeliver it.
+  private async handleProcessLateFulfillPacket(
+    cmd: ProcessLateFulfillPacketCmd
+  ): Promise<IMessage[]> {
+    const payload = cmd.payload;
+    const stored = await this.peerRepo.fetchPacketById(payload.packetId);
+    if (
+      !stored ||
+      stored.peerId !== payload.peerId ||
+      stored.kind !== 'PAYMENT' ||
+      stored.inboundPrepare ||
+      stored.state === 'FULFILLED' ||
+      (stored.state === 'PENDING' && !packetHasExpired(stored.expiresAt)) ||
+      !fulfillmentMatches(payload.fulfillment, stored.executionCondition)
+    ) {
+      return [];
+    }
+    const recorded = PacketCorrelation.fromObject(stored)
+      .recordLateFulfill(timeOf(payload.fulfilledAt))
+      .toObject();
+    await this.peerRepo.updatePacket(recorded);
     return [];
   }
 

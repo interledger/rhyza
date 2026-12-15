@@ -72,6 +72,10 @@ export class MongoDbPeerRepository implements IPeerStore {
         { expiresAt: 1 },
         { expireAfterSeconds: PACKET_RETENTION_SECONDS }
       );
+      await this._packetCollection.createIndex(
+        { peerId: 1, lateFulfilledAt: 1 },
+        { partialFilterExpression: { lateFulfilledAt: { $exists: true } } }
+      );
     } catch (e: unknown) {
       if (e instanceof Error) {
         this._logger.error(e);
@@ -191,6 +195,28 @@ export class MongoDbPeerRepository implements IPeerStore {
       this._logger.error(e);
       throw new Error(
         `Unable to update packet ${packet.packetId} - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async fetchLateFulfilledPackets(
+    peerId: string,
+    since: Date
+  ): Promise<IPacketCorrelation[]> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      return await this._packetCollection
+        .find(
+          { peerId, lateFulfilledAt: { $gte: since } },
+          { projection: { _id: 0 } }
+        )
+        .sort({ lateFulfilledAt: 1 })
+        .toArray();
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to fetch late-fulfilled packets of peer ${peerId} - error: ${(e as Error).message}`
       );
     }
   }

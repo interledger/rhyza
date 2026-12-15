@@ -12,6 +12,7 @@ import {
   ExpirePacketCmd,
   IlpPeerAggregate,
   ProcessFulfillPacketCmd,
+  ProcessLateFulfillPacketCmd,
   ProcessPreparePacketCmd,
   ProcessRejectPacketCmd,
   RespondToRemoteQuoteCmd,
@@ -34,6 +35,7 @@ const HANDLED_COMMANDS = new Set<string>([
   FulfillInboundPaymentCmd.name,
   RejectInboundPaymentCmd.name,
   ProcessFulfillPacketCmd.name,
+  ProcessLateFulfillPacketCmd.name,
   ProcessRejectPacketCmd.name,
   ExpirePacketCmd.name
 ]);

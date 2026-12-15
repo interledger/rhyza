@@ -659,6 +659,9 @@ describe('HttpConnectorTransport — OER ILP-over-HTTP bodies', () => {
         (responses[0] as WireFulfill).data,
         streamData.toString('base64')
       );
+      // The peer the callback authenticated as, so a late fulfill can be
+      // recorded against it.
+      assert.equal((responses[0] as WireFulfill).peerId, 'self');
     } finally {
       await transport.stop();
     }

@@ -284,6 +284,30 @@ export class ProcessFulfillPacketCmd extends CommandMsg {
   }
 }
 
+// A Fulfill from a peer for an outbound packet whose correlation the
+// connector no longer holds, most often because the Prepare expired and got
+// its R00 first. The peer may have paid it, so it is recorded (RZB-4).
+export interface ProcessLateFulfillPacketCmdPayload {
+  peerId: string;
+  packetId: string;
+  fulfilledAt: string;
+  fulfillment: string;
+}
+
+export class ProcessLateFulfillPacketCmd extends CommandMsg {
+  contextName: string = BOUNDED_CONTEXT_NAME;
+  aggregateName: string = AGGREGATE_NAME;
+  msgKey: string;
+  msgTopic: string = CommandTopics.IlpCommands;
+  payload: ProcessLateFulfillPacketCmdPayload;
+
+  constructor(payload: ProcessLateFulfillPacketCmdPayload) {
+    super(payload.peerId);
+    this.msgKey = payload.packetId;
+    this.payload = payload;
+  }
+}
+
 export interface ProcessRejectPacketCmdPayload {
   peerId: string;
   paymentIntentId: string;

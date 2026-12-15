@@ -10,6 +10,7 @@ import {
   DispatchPreparePacketCmd,
   DispatchRejectPacketCmd,
   ProcessFulfillPacketCmd,
+  ProcessLateFulfillPacketCmd,
   ProcessPreparePacketCmd,
   ProcessRejectPacketCmd
 } from 'ilp-domain-lib';
@@ -167,6 +168,22 @@ export class IlpConnector {
       response.packetId
     );
     if (!correlation) {
+      if (response.kind === 'FULFILL' && response.peerId) {
+        // Most often the Prepare expired and got its R00 first. The peer may
+        // have paid it, so the aggregate records it (RZB-4).
+        this._logger.warn(
+          `Late fulfill for packetId ${response.packetId} from peer ${response.peerId}; recording it`
+        );
+        await this._producer.send(
+          new ProcessLateFulfillPacketCmd({
+            peerId: response.peerId,
+            packetId: response.packetId,
+            fulfilledAt: new Date().toISOString(),
+            fulfillment: response.fulfillment
+          })
+        );
+        return;
+      }
       this._logger.warn(
         `Dropping wire response for unknown packetId ${response.packetId}`
       );

@@ -43,6 +43,7 @@ import {
   StartRemotePaymentCmd,
   StartRemoteQuoteCmd,
   ProcessFulfillPacketCmd,
+  ProcessLateFulfillPacketCmd,
   UpdatePeerCmd,
   encodeStreamQuoteReply,
   encodeStreamFulfillReply,
@@ -627,7 +628,7 @@ describe('IlpCommandHandler — remote payment sending', () => {
     };
   }
 
-  test('outbound payment correlation stores the execution condition', async () => {
+  test('outbound payment correlation stores the execution condition and the amount', async () => {
     const { producer, consumer, repo } = await startedHandler();
     const { dispatch } = await startRemotePayment(consumer, producer);
     const stored = await repo.fetchPacketById(dispatch.payload.packetId);
@@ -636,6 +637,163 @@ describe('IlpCommandHandler — remote payment sending', () => {
       stored.executionCondition,
       dispatch.payload.executionCondition
     );
+    assert.equal(stored.amount, '100');
+  });
+
+  // The connector's R00 at expiry, as OutboundExpiryWorker sends it.
+  function expiryReject(packetId: string) {
+    return new ProcessRejectPacketCmd({
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      packetId,
+      rejectCode: 'R00',
+      rejectMessage: 'no fulfill/reject callback received before expiry',
+      rejectedAt: new Date().toISOString()
+    });
+  }
+
+  function lateFulfill(
+    packetId: string,
+    fulfillment: string,
+    options: { peerId?: string; fulfilledAt?: string } = {}
+  ) {
+    return new ProcessLateFulfillPacketCmd({
+      peerId: options.peerId ?? 'peer-1',
+      packetId,
+      fulfilledAt: options.fulfilledAt ?? new Date().toISOString(),
+      fulfillment
+    });
+  }
+
+  test('a fulfill after the R00 is recorded as late, with its Request-Id and amount, and nothing else happens', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    await consumer.deliver([expiryReject(packetId)]);
+    producer.sent.length = 0;
+
+    const fulfilledAt = '2026-12-15T12:00:00.000Z';
+    await consumer.deliver([
+      lateFulfill(packetId, fulfillment, { fulfilledAt })
+    ]);
+
+    assert.deepEqual(producer.sent, []);
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'REJECTED');
+    assert.deepEqual(stored.lateFulfilledAt, new Date(fulfilledAt));
+
+    const late = await repo.fetchLateFulfilledPackets(
+      'peer-1',
+      new Date(fulfilledAt)
+    );
+    assert.equal(late.length, 1);
+    assert.ok(late[0].kind === 'PAYMENT');
+    assert.equal(late[0].packetId, packetId);
+    assert.equal(late[0].amount, '100');
+  });
+
+  test('a repeated late fulfill keeps the first time', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    await consumer.deliver([expiryReject(packetId)]);
+
+    await consumer.deliver([
+      lateFulfill(packetId, fulfillment, {
+        fulfilledAt: '2026-12-15T12:00:00.000Z'
+      })
+    ]);
+    await consumer.deliver([
+      lateFulfill(packetId, fulfillment, {
+        fulfilledAt: '2026-12-15T12:00:05.000Z'
+      })
+    ]);
+
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.deepEqual(
+      stored.lateFulfilledAt,
+      new Date('2026-12-15T12:00:00.000Z')
+    );
+  });
+
+  test('a late fulfill that comes before the R00 is kept when the R00 fails the payment', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer,
+      new Date(Date.now() - 1000).toISOString()
+    );
+    const packetId = dispatch.payload.packetId;
+    producer.sent.length = 0;
+
+    await consumer.deliver([lateFulfill(packetId, fulfillment)]);
+    const pending = await repo.fetchPacketById(packetId);
+    assert.ok(pending?.kind === 'PAYMENT');
+    assert.equal(pending.state, 'PENDING');
+    assert.ok(pending.lateFulfilledAt);
+
+    await consumer.deliver([expiryReject(packetId)]);
+    const failed = producer.sent.find(
+      (m) => m.msgName === ILPPaymentFailedEvent.name
+    ) as ILPPaymentFailedEvent;
+    assert.ok(failed);
+    assert.equal(failed.payload.reason, 'EXPIRED');
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'REJECTED');
+    assert.deepEqual(stored.lateFulfilledAt, pending.lateFulfilledAt);
+  });
+
+  test('a late fulfill is not recorded from another peer, with a wrong fulfillment, before expiry, after a fulfill in time, or for an unknown packet', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    const wrong = Buffer.alloc(32, 1).toString('base64');
+
+    // Before expiry, the packet still pending: not late.
+    await consumer.deliver([lateFulfill(packetId, fulfillment)]);
+    await consumer.deliver([expiryReject(packetId)]);
+    producer.sent.length = 0;
+
+    await consumer.deliver([
+      lateFulfill(packetId, fulfillment, { peerId: 'peer-2' }),
+      lateFulfill(packetId, wrong),
+      lateFulfill('unknown-packet', fulfillment)
+    ]);
+    assert.deepEqual(producer.sent, []);
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.lateFulfilledAt, undefined);
+
+    // A packet fulfilled in time.
+    const { producer: p2, consumer: c2, repo: r2 } = await startedHandler();
+    const second = await startRemotePayment(c2, p2);
+    const secondId = second.dispatch.payload.packetId;
+    await c2.deliver([
+      new ProcessFulfillPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId: secondId,
+        fulfilledAt: new Date().toISOString(),
+        fulfillment: second.fulfillment
+      })
+    ]);
+    await c2.deliver([lateFulfill(secondId, second.fulfillment)]);
+    const fulfilled = await r2.fetchPacketById(secondId);
+    assert.ok(fulfilled?.kind === 'PAYMENT');
+    assert.equal(fulfilled.state, 'FULFILLED');
+    assert.equal(fulfilled.lateFulfilledAt, undefined);
   });
 
   test('outbound payment correlation stores the STREAM shared secret', async () => {
@@ -827,7 +985,7 @@ describe('IlpCommandHandler — remote payment sending', () => {
   });
 
   test('a late outbound fulfill does not confirm the payment', async () => {
-    const { producer, consumer } = await startedHandler();
+    const { producer, consumer, repo } = await startedHandler();
     const { dispatch, fulfillment } = await startRemotePayment(
       consumer,
       producer,
@@ -855,6 +1013,36 @@ describe('IlpCommandHandler — remote payment sending', () => {
     ) as ILPPaymentFailedEvent;
     assert.ok(failed);
     assert.equal(failed.payload.reason, 'EXPIRED');
+    // Only this packet fails, and it is kept as late-fulfilled (RZB-4).
+    const stored = await repo.fetchPacketById(dispatch.payload.packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'EXPIRED');
+    assert.ok(stored.lateFulfilledAt);
+    assert.equal(stored.amount, '100');
+  });
+
+  test('a late outbound fulfill with a wrong fulfillment expires the packet without recording it', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch } = await startRemotePayment(
+      consumer,
+      producer,
+      new Date(Date.now() - 1000).toISOString()
+    );
+
+    await consumer.deliver([
+      new ProcessFulfillPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId: dispatch.payload.packetId,
+        fulfilledAt: new Date().toISOString(),
+        fulfillment: Buffer.alloc(32, 1).toString('base64')
+      })
+    ]);
+
+    const stored = await repo.fetchPacketById(dispatch.payload.packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'EXPIRED');
+    assert.equal(stored.lateFulfilledAt, undefined);
   });
 
   test('StartRemotePaymentCmd passes sharedSecret and STREAM fields on PaymentDispatch', async () => {

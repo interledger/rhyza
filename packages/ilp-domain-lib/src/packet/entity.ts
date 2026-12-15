@@ -31,6 +31,7 @@ export class PacketCorrelation {
     executionCondition?: string;
     sharedSecret?: string;
     inboundPrepare?: InboundPrepareSnapshot;
+    amount?: string;
   }): PacketCorrelation {
     return new PacketCorrelation({
       ...args,
@@ -60,6 +61,28 @@ export class PacketCorrelation {
   expire(): PacketCorrelation {
     this.assertPending();
     return this.withState('EXPIRED');
+  }
+
+  // Records a Fulfill processed after the Prepare expired, on an outbound
+  // payment packet. It never changes the state: the packet stays not
+  // delivered, and a pending one still expires or takes its R00 as before,
+  // whichever comes first. A repeat keeps the first time.
+  recordLateFulfill(at: Date): PacketCorrelation {
+    const data = this._data;
+    if (data.kind !== 'PAYMENT' || data.inboundPrepare) {
+      throw new PacketInvalidState(
+        `Packet ${data.packetId} is not an outbound payment`
+      );
+    }
+    if (data.state === 'FULFILLED') {
+      throw new PacketInvalidState(
+        `Packet ${data.packetId} was fulfilled in time`
+      );
+    }
+    if (data.lateFulfilledAt) {
+      return this;
+    }
+    return new PacketCorrelation({ ...data, lateFulfilledAt: at });
   }
 
   private assertPending(): void {

@@ -12,6 +12,7 @@ import {
   DispatchPreparePacketCmd,
   DispatchRejectPacketCmd,
   ProcessFulfillPacketCmd,
+  ProcessLateFulfillPacketCmd,
   ProcessPreparePacketCmd,
   ProcessRejectPacketCmd
 } from 'ilp-domain-lib';
@@ -206,6 +207,48 @@ describe('IlpConnector', () => {
       (cmd.payload as { destinationAmount?: string }).destinationAmount,
       undefined
     );
+  });
+
+  test('a fulfill callback after the expiry took the correlation produces a ProcessLateFulfillPacketCmd', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    await transport.triggerResponse({
+      kind: 'REJECT',
+      packetId: 'packet-1',
+      rejectCode: 'R00'
+    });
+    producer.sent.length = 0;
+
+    const fulfillment = Buffer.alloc(32, 3).toString('base64');
+    await transport.triggerResponse({
+      kind: 'FULFILL',
+      packetId: 'packet-1',
+      fulfillment,
+      peerId: 'peer-1'
+    });
+
+    assert.equal(producer.sent.length, 1);
+    const cmd = producer.sent[0] as ProcessLateFulfillPacketCmd;
+    assert.equal(cmd.msgName, ProcessLateFulfillPacketCmd.name);
+    assert.equal(cmd.msgKey, 'packet-1');
+    assert.equal(cmd.payload.peerId, 'peer-1');
+    assert.equal(cmd.payload.packetId, 'packet-1');
+    assert.equal(cmd.payload.fulfillment, fulfillment);
+    assert.ok(Number.isFinite(Date.parse(cmd.payload.fulfilledAt)));
+  });
+
+  test('a fulfill for an unknown packet with no peer, or a reject for one, is dropped', async () => {
+    await transport.triggerResponse({
+      kind: 'FULFILL',
+      packetId: 'unknown',
+      fulfillment: Buffer.alloc(32).toString('base64')
+    });
+    await transport.triggerResponse({
+      kind: 'REJECT',
+      packetId: 'unknown',
+      rejectCode: 'F99'
+    });
+
+    assert.equal(producer.sent.length, 0);
   });
 
   test('paymentIntentId is recovered from the correlation store, never from the response packet', async () => {

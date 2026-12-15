@@ -22,13 +22,17 @@ function packetCacheTtlMs(expiresAt: Date): number {
 export function revivePacketCorrelation(
   packet: IPacketCorrelation
 ): IPacketCorrelation {
-  return {
-    ...packet,
-    expiresAt:
-      packet.expiresAt instanceof Date
-        ? packet.expiresAt
-        : new Date(packet.expiresAt)
-  };
+  const revived = { ...packet, expiresAt: asDate(packet.expiresAt) };
+  if (revived.kind === 'PAYMENT' && revived.lateFulfilledAt !== undefined) {
+    revived.lateFulfilledAt = asDate(revived.lateFulfilledAt);
+  }
+  return revived;
+}
+
+// JSON from the cache holds dates as strings. Writing one back to Mongo as
+// a string would hide it from date queries.
+function asDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
 }
 
 export function parsePacketCorrelation(value: string): IPacketCorrelation {
@@ -139,6 +143,13 @@ export class CachedPeerRepository implements IPeerRepository {
   async updatePacket(packet: IPacketCorrelation): Promise<void> {
     await this._store.updatePacket(packet);
     await this._cacheSet(packet);
+  }
+
+  async fetchLateFulfilledPackets(
+    peerId: string,
+    since: Date
+  ): Promise<IPacketCorrelation[]> {
+    return this._store.fetchLateFulfilledPackets(peerId, since);
   }
 
   private async _cacheGet(
