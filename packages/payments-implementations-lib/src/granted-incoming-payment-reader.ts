@@ -41,7 +41,8 @@ export interface IGrantedIncomingPaymentReader {
  * Reads remote incoming payments with a `read-all` grant and signed requests.
  * Tokens are kept in memory, because one payment reads its incoming payment
  * several times. Each is kept for one auth server and one resource server, so
- * a server that names another's auth server can't use up or discard its token.
+ * a server that names another's auth server can't get its token refused. At
+ * the size limit the oldest token goes, which costs its server a new grant.
  */
 export class GrantedIncomingPaymentReader
   implements IGrantedIncomingPaymentReader
@@ -62,26 +63,31 @@ export class GrantedIncomingPaymentReader
     const entry = this._tokenFor(key, authServer);
     const wasKept = entry.issued;
     try {
-      return await this._get(url, await entry.token);
+      return await this._readWith(entry, key, url);
     } catch (err) {
-      if (!isTokenRefused(err)) throw err;
-      this._discard(key, entry);
-      // Another new token would be refused as well.
-      if (!wasKept) throw err;
+      // After a new token was refused, another one would be refused as well.
+      if (!wasKept || !isTokenRefused(err)) throw err;
     }
 
     // The auth server may have revoked the kept token: try once with a new one.
-    return await this._get(url, await this._tokenFor(key, authServer).token);
+    return await this._readWith(this._tokenFor(key, authServer), key, url);
   }
 
-  private async _get(
-    url: string,
-    accessToken: string
+  private async _readWith(
+    entry: TokenEntry,
+    key: string,
+    url: string
   ): Promise<IncomingPaymentWithPaymentMethods> {
-    return await this._attempt(
-      `Granted read of ${url}`,
-      this._client.incomingPayment.get({ url, accessToken })
-    );
+    const accessToken = await entry.token;
+    try {
+      return await this._attempt(
+        `Granted read of ${url}`,
+        this._client.incomingPayment.get({ url, accessToken })
+      );
+    } catch (err) {
+      if (isTokenRefused(err)) this._discard(key, entry);
+      throw err;
+    }
   }
 
   private _tokenFor(key: string, authServer: string): TokenEntry {
@@ -124,6 +130,12 @@ export class GrantedIncomingPaymentReader
     }
 
     const { value, expires_in: expiresIn } = grant.access_token;
+    if (!value) {
+      // The client would send the read unsigned, and without its time limit.
+      throw new Error(
+        `The grant from ${new URL(authServer).origin} has an empty token`
+      );
+    }
     if (expiresIn !== undefined) {
       entry.refreshAt = requestedAt + expiresIn * 1000 - EXPIRY_MARGIN_MS;
     }
@@ -133,9 +145,10 @@ export class GrantedIncomingPaymentReader
 
   /**
    * Limits how long `request` is waited for: the client obeys a remote
-   * server's `Retry-After`, however long. It doesn't cancel the request; the
-   * client ends each attempt itself (see `createGrantedReader`). A failure
-   * says what was attempted.
+   * server's `Retry-After`, however long. It doesn't cancel the request:
+   * each attempt ends by its own time limit (see `createGrantedReader`), and
+   * the client may keep a retry waiting, as it has no way to turn that off.
+   * A failure says what was attempted.
    */
   private async _attempt<T>(what: string, request: Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;

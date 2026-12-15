@@ -1,9 +1,14 @@
 'use strict';
 
-import { createServer, IncomingMessage, Server } from 'node:http';
+import {
+  createServer,
+  IncomingMessage,
+  Server,
+  ServerResponse
+} from 'node:http';
 import { AddressInfo } from 'node:net';
-import { generateKeyPairSync } from 'node:crypto';
-import { after, before, describe, test } from 'node:test';
+import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
+import { after, before, beforeEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   generateJwk,
@@ -92,7 +97,39 @@ describe('openPaymentsClientConfig', () => {
 describe('createGrantedReader', () => {
   let server: Server;
   let base: string;
-  const requests: { request: IncomingMessage; body: string }[] = [];
+  let requests: { request: IncomingMessage; body: string }[] = [];
+  /** Answers a request instead of the server, when it returns true. */
+  let intercept: (
+    request: IncomingMessage,
+    response: ServerResponse
+  ) => boolean;
+
+  beforeEach(() => {
+    requests = [];
+    intercept = () => false;
+  });
+
+  async function isSigned(sent: {
+    request: IncomingMessage;
+    body: string;
+  }): Promise<boolean> {
+    return await validateSignature(
+      generateJwk({ privateKey: createPrivateKey(PEM), keyId: 'key-1' }),
+      {
+        method: String(sent.request.method),
+        url: `${base}${sent.request.url}`,
+        headers: sent.request.headers as Record<string, string>,
+        body: sent.body || undefined
+      }
+    );
+  }
+
+  async function readPayment() {
+    const config = openPaymentsClientConfig(ENV);
+    assert.ok(config);
+    const reader = await createGrantedReader(config);
+    return await reader.read(`${base}/incoming-payments/ip-1`, `${base}/`);
+  }
 
   before(async () => {
     server = createServer((request, response) => {
@@ -100,6 +137,7 @@ describe('createGrantedReader', () => {
       request.on('data', (chunk) => (body += chunk));
       request.on('end', () => {
         requests.push({ request, body });
+        if (intercept(request, response)) return;
         response.setHeader('Content-Type', 'application/json');
         response.end(
           JSON.stringify(
@@ -154,38 +192,61 @@ describe('createGrantedReader', () => {
   after(() => server.close());
 
   test('identifies itself by its wallet address and signs both requests', async () => {
-    const config = openPaymentsClientConfig(ENV);
-    assert.ok(config);
-    const reader = await createGrantedReader(config);
-
-    const payment = await reader.read(
-      `${base}/incoming-payments/ip-1`,
-      `${base}/`
-    );
+    const payment = await readPayment();
 
     assert.equal(payment.methods[0]?.ilpAddress, 'test.example.bob');
+    assert.equal(requests.length, 2);
     const [grant, read] = requests;
     assert.ok(grant && read);
     const grantBody = JSON.parse(grant.body);
     assert.equal(grantBody.client, 'https://rhyza.example/fsp');
     assert.ok(!('interact' in grantBody));
     assert.equal(read.request.headers.authorization, 'GNAP t1');
-    const jwk = generateJwk({
-      privateKey: config.privateKey,
-      keyId: config.keyId
-    });
-    for (const { request, body } of [grant, read]) {
-      assert.match(String(request.headers['signature-input']), /keyid="key-1"/);
+    for (const sent of requests) {
+      const input = String(sent.request.headers['signature-input']);
+      assert.match(input, /keyid="key-1"/);
+      assert.ok(await isSigned(sent));
+    }
+    for (const covered of [
+      'content-digest',
+      'content-length',
+      'content-type'
+    ]) {
       assert.ok(
-        await validateSignature(jwk, {
-          method: String(request.method),
-          url: `${base}${request.url}`,
-          headers: request.headers as Record<string, string>,
-          body: body || undefined
-        })
+        String(grant.request.headers['signature-input']).includes(
+          `"${covered}"`
+        )
       );
     }
   });
+
+  test('signs a read again when the client retries it', async () => {
+    intercept = (request, response) => {
+      const isFirstRead = request.method === 'GET' && requests.length === 2;
+      if (isFirstRead) response.writeHead(503).end();
+      return isFirstRead;
+    };
+
+    await readPayment();
+
+    assert.equal(requests.length, 3);
+    for (const sent of requests) assert.ok(await isSigned(sent));
+  });
+
+  for (const method of ['POST', 'GET']) {
+    test(`does not follow a redirect of the ${method}`, async () => {
+      intercept = (request, response) => {
+        if (request.method !== method || request.url === '/elsewhere') {
+          return false;
+        }
+        response.writeHead(307, { Location: `${base}/elsewhere` }).end();
+        return true;
+      };
+
+      await assert.rejects(readPayment(), /no usable answer/);
+      assert.ok(requests.every(({ request }) => request.url !== '/elsewhere'));
+    });
+  }
 
   test('drops the connection of an answer that never ends', async () => {
     let closed: () => void = () => undefined;

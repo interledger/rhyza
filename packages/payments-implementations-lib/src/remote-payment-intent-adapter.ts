@@ -144,6 +144,8 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
       ? ['https:']
       : ['https:', 'http:'];
     if (
+      // The type is only what the answer should have.
+      typeof authServer !== 'string' ||
       authServer.length > MAX_AUTH_SERVER_LENGTH ||
       !isWebUrl(authServer, protocols)
     ) {

@@ -90,12 +90,12 @@ describe('GrantedIncomingPaymentReader.read', () => {
     assert.deepEqual(gets, [{ url: URL, accessToken: 't1' }]);
   });
 
-  test('reuses the token for the same auth server', async () => {
+  test('reuses the token for another payment on the same servers', async () => {
     const { client, grants, gets } = fakeClient();
     const reader = new GrantedIncomingPaymentReader(client);
 
     await reader.read(URL, AUTH);
-    await reader.read(URL, AUTH);
+    await reader.read('https://wallet.example/incoming-payments/ip-2', AUTH);
 
     assert.equal(grants.length, 1);
     assert.deepEqual(
@@ -342,19 +342,48 @@ describe('GrantedIncomingPaymentReader.read', () => {
     );
   });
 
-  test('does not retry other failures', async () => {
+  test('keeps the token and does not retry after other failures', async () => {
     const { client, grants, gets } = fakeClient({
-      onGet: () => {
-        throw clientError(404);
+      onGet: (call) => {
+        if (call === 2) throw clientError(404);
       }
     });
+    const reader = new GrantedIncomingPaymentReader(client);
+
+    await reader.read(URL, AUTH);
+    await assert.rejects(reader.read(URL, AUTH), /status 404/);
+    assert.equal(gets.length, 2);
+
+    await reader.read(URL, AUTH);
+    assert.equal(grants.length, 1);
+  });
+
+  test('forgets a replacement token that is refused too', async () => {
+    const { client, gets } = fakeClient({
+      onGet: (call) => {
+        if (call === 2 || call === 3) throw clientError(401);
+      }
+    });
+    const reader = new GrantedIncomingPaymentReader(client);
+
+    await reader.read(URL, AUTH);
+    await assert.rejects(reader.read(URL, AUTH), /status 401/);
+    await reader.read(URL, AUTH);
+
+    assert.deepEqual(
+      gets.map((call) => call.accessToken),
+      ['t1', 't1', 't2', 't3']
+    );
+  });
+
+  test('refuses a grant with an empty token', async () => {
+    const { client, gets } = fakeClient({ onGrant: () => grantAnswer('') });
 
     await assert.rejects(
       new GrantedIncomingPaymentReader(client).read(URL, AUTH),
-      /status 404/
+      /has an empty token/
     );
-    assert.equal(grants.length, 1);
-    assert.equal(gets.length, 1);
+    assert.equal(gets.length, 0);
   });
 
   test('fails when the grant needs interaction', async () => {

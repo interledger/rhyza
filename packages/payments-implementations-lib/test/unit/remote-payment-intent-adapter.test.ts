@@ -187,7 +187,8 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
   for (const [name, authServer] of [
     ['http', 'http://10.0.0.1/'],
     ['invalid', 'not a url'],
-    ['very long', `https://auth.example/${'a'.repeat(2048)}`]
+    ['very long', `https://auth.example/${'a'.repeat(2048)}`],
+    ['in an array', ['https://auth.example/']]
   ]) {
     test(`refuses an auth server URL that is ${name}, for an https payment`, async () => {
       servePublicRead({ ...PUBLIC_ANSWER, authServer });

@@ -50,6 +50,8 @@ export async function createGrantedReader(
     // go on forever. Signing here is the only way to give a request a signal.
     authenticatedRequestInterceptor: async (request) =>
       new Request(await sign(request, config), {
+        // The URL was checked; where it redirects to was not.
+        redirect: 'error',
         signal: AbortSignal.any([
           request.signal,
           AbortSignal.timeout(deadlineMs)
@@ -63,6 +65,9 @@ async function sign(
   request: Request,
   { privateKey, keyId }: OpenPaymentsClientConfig
 ): Promise<Request> {
+  // A retry comes with the first attempt's signature, which must go first.
+  request.headers.delete('signature');
+  request.headers.delete('signature-input');
   const body = await request.clone().text();
   const signed = await createHeaders({
     request: {
