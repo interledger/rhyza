@@ -25,6 +25,7 @@ import {
   RemoteQuoteRequestedEvent,
   InboundPaymentFulfillableEvent,
   InboundPaymentFailedEvent,
+  InboundPaymentValidationFailedEvent,
   RemotePaymentPreparedEvent
 } from 'payments-public-types-lib';
 import { PeerActivatedEvent, PeerDeactivatedEvent } from 'pal-public-types-lib';
@@ -283,6 +284,96 @@ describe('IlpEventHandler', () => {
     assert.equal(cmd.payload.rejectCode, undefined);
     assert.equal(cmd.payload.rejectMessage, 'Ledger transfer failed');
     assert.equal(cmd.requestId, 'req-fail-1');
+  });
+
+  describe('STREAM totals from Payments', () => {
+    const streamTotals = { totalReceived: '500', receiveMax: '1000' };
+
+    async function commandFor(event: IMessage): Promise<IMessage> {
+      const producer = new MockProducer();
+      const consumer = new MockConsumer();
+      await new IlpEventHandler(
+        consumer,
+        producer,
+        new ConsoleLogger()
+      ).start();
+      await consumer.deliver([event]);
+      assert.equal(producer.sent.length, 1);
+      return producer.sent[0];
+    }
+
+    test('go with a calculated quote to its reply', async () => {
+      const cmd = await commandFor(
+        new RemoteQuoteCalculatedEvent({
+          peerId: 'peer-1',
+          packetId: 'packet-in-1',
+          paymentIntentId: 'intent-1',
+          receiveAmount: '95',
+          receiveAssetCode: 'USD',
+          receiveAssetScale: 2,
+          streamTotals
+        })
+      );
+
+      assert.deepEqual(
+        (cmd as RespondToRemoteQuoteCmd).payload.streamTotals,
+        streamTotals
+      );
+    });
+
+    test('go with a fulfillable payment to its fulfill', async () => {
+      const cmd = await commandFor(
+        new InboundPaymentFulfillableEvent({
+          paymentIntentId: 'intent-1',
+          inboundPaymentId: 'rp-1',
+          packetId: 'packet-in-1',
+          peerId: 'peer-1',
+          requestId: 'req-1',
+          receiveAmount: '95',
+          receiveAssetCode: 'USD',
+          receiveAssetScale: 2,
+          streamTotals,
+          state: 'FULFILLABLE'
+        })
+      );
+
+      assert.deepEqual(
+        (cmd as FulfillInboundPaymentCmd).payload.streamTotals,
+        streamTotals
+      );
+    });
+
+    test('a payment refused for passing incomingAmount is rejected with what is left', async () => {
+      const overIncomingAmount = {
+        receiveAmount: '600',
+        receiveAssetCode: 'USD',
+        receiveAssetScale: 2,
+        streamTotals
+      };
+      const cmd = await commandFor(
+        new InboundPaymentValidationFailedEvent(
+          {
+            paymentIntentId: 'intent-1',
+            inboundPaymentId: 'rp-1',
+            packetId: 'packet-in-1',
+            peerId: 'peer-1',
+            errorName: 'IncomingAmountExceededError',
+            errorType: 'FailedPrecondition',
+            message: 'past incomingAmount',
+            overIncomingAmount
+          },
+          'req-1'
+        )
+      );
+
+      assert.equal(cmd.msgName, RejectInboundPaymentCmd.name);
+      assert.equal(cmd.msgKey, 'packet-in-1');
+      assert.equal(cmd.requestId, 'req-1');
+      assert.deepEqual(
+        (cmd as RejectInboundPaymentCmd).payload.overIncomingAmount,
+        overIncomingAmount
+      );
+    });
   });
 
   test('skips InboundPaymentFailedEvent without packet/peer correlation', async () => {

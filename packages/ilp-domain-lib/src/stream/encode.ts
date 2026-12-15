@@ -7,6 +7,7 @@ import {
   FrameType,
   IlpPacketType,
   Packet,
+  StreamMaxMoneyFrame,
   StreamMoneyFrame
 } from 'ilp-protocol-stream/dist/src/packet.js';
 import {
@@ -86,10 +87,13 @@ export interface StreamReplyInput {
   // Our asset, so the sender can interpret `prepareAmount`
   assetCode?: string;
   assetScale?: number;
+  // The stream's total and limit, in the same asset
+  maxMoney?: StreamMaxMoneyFrame;
 }
 
 /**
- * Encrypted STREAM reject whose `prepareAmount` is the destination amount.
+ * Encrypted STREAM reject whose `prepareAmount` is the destination amount. It
+ * answers a probe, and a packet refused for passing `incomingAmount`.
  *
  * Returns undefined when the probe data is not a STREAM packet under this
  * secret; callers answer with a plain reject rather than propagating a throw
@@ -131,6 +135,9 @@ function encodeStreamReply(
     input.assetCode !== undefined && input.assetScale !== undefined
       ? [new ConnectionAssetDetailsFrame(input.assetCode, input.assetScale)]
       : [];
+  if (input.maxMoney) {
+    frames.push(input.maxMoney);
+  }
 
   const reply = new Packet(
     request.sequence,
@@ -149,6 +156,8 @@ export interface RewriteStreamReplyInput {
   prepareAmount: string;
   assetCode?: string;
   assetScale?: number;
+  // The stream's total and limit, in the same asset
+  maxMoney?: StreamMaxMoneyFrame;
 }
 
 /**
@@ -181,6 +190,9 @@ export function rewriteStreamReplyAmount(
     frames.push(
       new ConnectionAssetDetailsFrame(input.assetCode, input.assetScale)
     );
+  }
+  if (input.maxMoney) {
+    frames.push(input.maxMoney);
   }
 
   const rewritten = new Packet(

@@ -10,6 +10,7 @@ import {
   ProcessPreparePacketCmd,
   ProcessRejectPacketCmd,
   RejectInboundPaymentCmd,
+  RejectInboundPaymentCmdPayload,
   RespondToRemoteQuoteCmd,
   StartRemotePaymentCmd,
   StartRemoteQuoteCmd,
@@ -18,6 +19,7 @@ import {
 import {
   IPacketCorrelation,
   IPeeringClient,
+  InboundPrepareSnapshot,
   PacketCorrelation
 } from '../packet';
 import { PacketNotFound } from '../packet/errors';
@@ -29,6 +31,8 @@ import {
   inboundPrepareFrom,
   ResolveStreamCredentials,
   sha256,
+  streamMaxMoneyFrame,
+  streamRefFrom,
   toIlpPrepare
 } from '../stream';
 import { Peer } from './entity';
@@ -53,7 +57,8 @@ import { IPeer, IPeerRepository } from './interfaces';
 // ILP reject codes for inbound prepare / quote / receive-fail paths.
 // F05 (wrong condition) is the only code stream-receiver uses for an
 // unfulfillable probe, so it is the sole marker of an inbound quote request.
-// F99 is the quote response we send back after Payments returns an amount;
+// F99 is the quote response we send back after Payments returns an amount, and
+// the refusal of a packet that would pass the payment intent's incomingAmount;
 // inbound it means the peer closed the connection, which is a refusal and
 // must not be mistaken for a probe. T00 is the generic temporary reject
 // (inactive peer, quote calc failure, post-accept receive fail). F06 / F03
@@ -62,6 +67,7 @@ import { IPeer, IPeerRepository } from './interfaces';
 // or for one of our own outbound packets.
 const REJECT_CODE_BAD_REQUEST = 'F00';
 const REJECT_CODE_QUOTE_RESPONSE = 'F99';
+const REJECT_CODE_OVER_INCOMING_AMOUNT = 'F99';
 const REJECT_CODE_WRONG_CONDITION = 'F05';
 const REJECT_CODE_INTERNAL = 'T00';
 const REJECT_CODE_UNEXPECTED_PAYMENT = 'F06';
@@ -476,6 +482,11 @@ export class IlpPeerAggregate {
     }
 
     const inboundPrepare = inboundPrepareFrom(payload);
+    const streamRef = streamRefFrom({
+      sharedSecret: resolved.sharedSecret,
+      destinationIlpAddress: inboundPrepare.destinationIlpAddress,
+      prepareData: Buffer.from(inboundPrepare.data, 'base64')
+    });
     const streamReply = this.streamServer.createReply(
       toIlpPrepare(inboundPrepare)
     );
@@ -514,7 +525,8 @@ export class IlpPeerAggregate {
           paymentId,
           sourceAmount: payload.amount,
           requestId,
-          expiresAt: payload.expiresAt
+          expiresAt: payload.expiresAt,
+          streamRef
         })
       ];
     }
@@ -567,7 +579,8 @@ export class IlpPeerAggregate {
         packetId: payload.packetId,
         paymentIntentId: resolved.paymentIntentId,
         incomingAmount: payload.amount,
-        expiresAt: payload.expiresAt
+        expiresAt: payload.expiresAt,
+        streamRef
       })
     ];
   }
@@ -595,12 +608,18 @@ export class IlpPeerAggregate {
       return [];
     }
 
+    const prepareData = Buffer.from(inboundPrepare.data, 'base64');
     const data = encodeStreamQuoteReply({
       sharedSecret: resolved.sharedSecret,
-      prepareData: Buffer.from(inboundPrepare.data, 'base64'),
+      prepareData,
       prepareAmount: payload.destinationAmount,
       assetCode: payload.destinationAssetCode,
-      assetScale: payload.destinationAssetScale
+      assetScale: payload.destinationAssetScale,
+      maxMoney: streamMaxMoneyFrame({
+        sharedSecret: resolved.sharedSecret,
+        prepareData,
+        totals: payload.streamTotals
+      })
     });
     if (!data) {
       await this.rejectInbound(stored, REJECT_CODE_INTERNAL);
@@ -662,10 +681,12 @@ export class IlpPeerAggregate {
       return fail('not_fulfillable', stored.paymentId);
     }
 
-    // One packet per payment, so the credited amount is the connection total.
-    // accept() attaches a receipt when the credentials carried receipt setup.
-    // The rewrite keeps that frame and replaces the hop amount.
-    streamReply.setTotalReceived(payload.receiveAmount);
+    // accept() attaches a receipt for the stream's total when the credentials
+    // carried receipt setup. The rewrite keeps that frame, replaces the hop
+    // amount and adds the stream's totals.
+    streamReply.setTotalReceived(
+      payload.streamTotals?.totalReceived ?? payload.receiveAmount
+    );
     const fulfill = streamReply.accept();
 
     const resolved = await this.resolveStreamCredentials(
@@ -677,7 +698,12 @@ export class IlpPeerAggregate {
           replyData: fulfill.data,
           prepareAmount: payload.receiveAmount,
           assetCode: payload.receiveAssetCode,
-          assetScale: payload.receiveAssetScale
+          assetScale: payload.receiveAssetScale,
+          maxMoney: streamMaxMoneyFrame({
+            sharedSecret: resolved.sharedSecret,
+            prepareData: Buffer.from(inboundPrepare.data, 'base64'),
+            totals: payload.streamTotals
+          })
         })
       : undefined;
 
@@ -726,8 +752,17 @@ export class IlpPeerAggregate {
       await this.peerRepo.updatePacket(rejected);
     }
 
-    const rejectCode = payload.rejectCode ?? REJECT_CODE_INTERNAL;
     const inboundPrepare = stored.inboundPrepare;
+    if (payload.overIncomingAmount) {
+      await this.rejectOverIncomingAmount(
+        stored,
+        inboundPrepare,
+        payload.overIncomingAmount
+      );
+      return [];
+    }
+
+    const rejectCode = payload.rejectCode ?? REJECT_CODE_INTERNAL;
     const streamReply = this.streamServer.createReply(
       toIlpPrepare(inboundPrepare)
     );
@@ -750,6 +785,37 @@ export class IlpPeerAggregate {
 
     await this.rejectInbound(stored, rejectCode);
     return [];
+  }
+
+  // No ConnectionClose frame: the sender may go on with packets that fit.
+  private async rejectOverIncomingAmount(
+    stored: IPacketCorrelation,
+    inboundPrepare: InboundPrepareSnapshot,
+    over: NonNullable<RejectInboundPaymentCmdPayload['overIncomingAmount']>
+  ): Promise<void> {
+    const resolved = await this.resolveStreamCredentials(
+      inboundPrepare.destinationIlpAddress
+    );
+    const prepareData = Buffer.from(inboundPrepare.data, 'base64');
+    const data =
+      resolved &&
+      encodeStreamQuoteReply({
+        sharedSecret: resolved.sharedSecret,
+        prepareData,
+        prepareAmount: over.receiveAmount,
+        assetCode: over.receiveAssetCode,
+        assetScale: over.receiveAssetScale,
+        maxMoney: streamMaxMoneyFrame({
+          sharedSecret: resolved.sharedSecret,
+          prepareData,
+          totals: over.streamTotals
+        })
+      });
+    await this.rejectInbound(
+      stored,
+      REJECT_CODE_OVER_INCOMING_AMOUNT,
+      data?.toString('base64')
+    );
   }
 
   // An inbound packet id is the peer's Request-Id, so it can match a packet

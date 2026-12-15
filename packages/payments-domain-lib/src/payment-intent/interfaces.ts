@@ -144,6 +144,15 @@ export interface IInboundPayment {
   expiresAt?: Date;
   ledgerTransferId?: string;
   failReason?: string;
+  /** Opaque id of the STREAM stream the packet paid into, when it named one. */
+  streamRef?: string;
+}
+
+/** A stream's side of a payment intent, in the payment intent's asset. */
+export interface IStreamTotals {
+  totalReceived: bigint;
+  /** Absent when the payment intent has no `incomingAmount`. */
+  receiveMax?: bigint;
 }
 
 export interface IPaymentIntent {

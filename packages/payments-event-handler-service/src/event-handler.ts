@@ -119,7 +119,8 @@ export class PaymentsEventHandler {
             packetId: payload.packetId,
             peerId: payload.peerId,
             paymentIntentId: payload.paymentIntentId,
-            sourceAmount: payload.incomingAmount
+            sourceAmount: payload.incomingAmount,
+            streamRef: payload.streamRef
           },
           crypto.randomUUID()
         );
@@ -135,7 +136,8 @@ export class PaymentsEventHandler {
             packetId: payload.packetId,
             peerId: payload.peerId,
             sourceAmount: payload.sourceAmount,
-            expiresAt: payload.expiresAt
+            expiresAt: payload.expiresAt,
+            streamRef: payload.streamRef
           },
           payload.requestId
         );

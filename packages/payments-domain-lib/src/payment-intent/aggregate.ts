@@ -43,6 +43,7 @@ import {
   ExpireRemotePaymentCmd
 } from '../commands';
 import {
+  IncomingAmountExceededError,
   CannotCreateDuplicatePaymentIntentError,
   WalletAddressNotFoundError,
   WalletAddressInactiveError,
@@ -87,7 +88,9 @@ import {
   PaymentIntentCompletedPayload,
   PaymentCompleteFailedAdditionalData,
   PaymentIntentExpiredEvent,
-  PaymentExpiredEvent
+  PaymentExpiredEvent,
+  InboundPaymentValidationFailedPayload,
+  StreamTotals
 } from 'payments-public-types-lib';
 
 const fxKey = (
@@ -1119,7 +1122,8 @@ export class PaymentIntentAggregate {
           paymentIntentId,
           receiveAmount: String(receiveAmount),
           receiveAssetCode: paymentIntent.assetCode,
-          receiveAssetScale: paymentIntent.assetScale
+          receiveAssetScale: paymentIntent.assetScale,
+          streamTotals: this._streamTotals(paymentIntent, cmd.payload.streamRef)
         },
         cmd.requestId
       );
@@ -1783,7 +1787,8 @@ export class PaymentIntentAggregate {
         fxRate,
         expiresAt: cmd.payload.expiresAt
           ? new Date(cmd.payload.expiresAt)
-          : undefined
+          : undefined,
+        streamRef: cmd.payload.streamRef
       });
 
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
@@ -1822,11 +1827,44 @@ export class PaymentIntentAggregate {
           inboundPaymentId,
           packetId,
           peerId,
+          overIncomingAmount: this._overIncomingAmount(cmd, err),
           ...getErrorDetails(err)
         },
         cmd.requestId
       );
     }
+  }
+
+  private _overIncomingAmount(
+    cmd: ValidateInboundPaymentCmd,
+    err: unknown
+  ): InboundPaymentValidationFailedPayload['overIncomingAmount'] {
+    const { paymentIntentId, streamRef } = cmd.payload;
+    const paymentIntentObj = this.paymentIntentMap.get(paymentIntentId);
+    if (!(err instanceof IncomingAmountExceededError) || !paymentIntentObj) {
+      return undefined;
+    }
+    const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
+    return {
+      receiveAmount: String(err.receiveAmount),
+      receiveAssetCode: paymentIntent.assetCode,
+      receiveAssetScale: paymentIntent.assetScale,
+      streamTotals: this._streamTotals(paymentIntent, streamRef)
+    };
+  }
+
+  private _streamTotals(
+    paymentIntent: PaymentIntent,
+    streamRef: string | undefined
+  ): StreamTotals | undefined {
+    if (streamRef === undefined) {
+      return undefined;
+    }
+    const { totalReceived, receiveMax } = paymentIntent.streamTotals(streamRef);
+    return {
+      totalReceived: String(totalReceived),
+      ...(receiveMax !== undefined && { receiveMax: String(receiveMax) })
+    };
   }
 
   private handleAcceptInboundPaymentCommand(cmd: AcceptInboundPaymentCmd) {
@@ -1978,6 +2016,10 @@ export class PaymentIntentAggregate {
           receiveAmount: String(inboundPayment.receiveAmount),
           receiveAssetCode: paymentIntent.assetCode,
           receiveAssetScale: paymentIntent.assetScale,
+          streamTotals: this._streamTotals(
+            paymentIntent,
+            inboundPayment.streamRef
+          ),
           state: inboundPayment.state
         },
         cmd.requestId

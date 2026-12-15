@@ -21,7 +21,8 @@ import {
   RemoteQuoteRequestedEvent,
   RemotePaymentPreparedEvent,
   InboundPaymentFulfillableEvent,
-  InboundPaymentFailedEvent
+  InboundPaymentFailedEvent,
+  InboundPaymentValidationFailedEvent
 } from 'payments-public-types-lib';
 import { PeerActivatedEvent, PeerDeactivatedEvent } from 'pal-public-types-lib';
 
@@ -89,7 +90,8 @@ export class IlpEventHandler {
           packetId: payload.packetId,
           destinationAmount: payload.receiveAmount,
           destinationAssetCode: payload.receiveAssetCode,
-          destinationAssetScale: payload.receiveAssetScale
+          destinationAssetScale: payload.receiveAssetScale,
+          streamTotals: payload.streamTotals
         });
       }
       case RemoteQuoteCalculationFailedEvent.name: {
@@ -140,7 +142,27 @@ export class IlpEventHandler {
           requestId: payload.requestId,
           receiveAmount: payload.receiveAmount,
           receiveAssetCode: payload.receiveAssetCode,
-          receiveAssetScale: payload.receiveAssetScale
+          receiveAssetScale: payload.receiveAssetScale,
+          streamTotals: payload.streamTotals
+        });
+      }
+      case InboundPaymentValidationFailedEvent.name: {
+        const payload =
+          message.payload as InboundPaymentValidationFailedEvent['payload'];
+        // TODO (RHY-215): the other validation failures get no reject yet.
+        if (!payload.overIncomingAmount) {
+          return undefined;
+        }
+        this._logger.debug(
+          `Packet ${payload.packetId} would pass the incomingAmount of ${payload.paymentIntentId}; dispatching reject`
+        );
+        return new RejectInboundPaymentCmd({
+          peerId: payload.peerId,
+          packetId: payload.packetId,
+          paymentIntentId: payload.paymentIntentId,
+          inboundPaymentId: payload.inboundPaymentId,
+          requestId: message.requestId ?? crypto.randomUUID(),
+          overIncomingAmount: payload.overIncomingAmount
         });
       }
       case InboundPaymentFailedEvent.name: {

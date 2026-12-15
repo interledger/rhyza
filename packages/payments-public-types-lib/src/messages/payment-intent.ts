@@ -476,6 +476,20 @@ export class RemoteQuoteRequestedEvent extends PaymentIntentDomainEvent {
   }
 }
 
+/**
+ * What a STREAM reply tells the sender about its stream, in the payment
+ * intent's asset.
+ */
+export type StreamTotals = {
+  /** What the stream has delivered so far. */
+  totalReceived: string;
+  /**
+   * The most the stream may deliver in total: `totalReceived` plus what it may
+   * still send. Absent when the payment intent has no `incomingAmount`.
+   */
+  receiveMax?: string;
+};
+
 export type RemoteQuoteCalculatedPayload = {
   packetId: string;
   peerId: string;
@@ -483,6 +497,7 @@ export type RemoteQuoteCalculatedPayload = {
   receiveAmount: string;
   receiveAssetCode: string;
   receiveAssetScale: number;
+  streamTotals?: StreamTotals;
 };
 
 export class RemoteQuoteCalculatedEvent extends PaymentIntentDomainEvent {
@@ -695,6 +710,16 @@ export type InboundPaymentValidationFailedPayload = {
   inboundPaymentId: string;
   packetId: string;
   peerId: string;
+  /**
+   * Set only when the packet would have taken the payment intent past its
+   * `incomingAmount`: what the sender needs to size its next packet to fit.
+   */
+  overIncomingAmount?: {
+    receiveAmount: string;
+    receiveAssetCode: string;
+    receiveAssetScale: number;
+    streamTotals?: StreamTotals;
+  };
 } & FailedMessagePayload;
 
 export class InboundPaymentValidationFailedEvent extends PaymentIntentDomainEvent {
@@ -761,6 +786,7 @@ export type InboundPaymentFulfillablePayload = {
   receiveAmount: string;
   receiveAssetCode: string;
   receiveAssetScale: number;
+  streamTotals?: StreamTotals;
   state: InboundPaymentState;
 };
 

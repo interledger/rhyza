@@ -1,5 +1,6 @@
 import {
   DuplicatePaymentIdError,
+  IncomingAmountExceededError,
   InvalidPaymentAmountError,
   InvalidPaymentIntentError,
   InvalidPaymentIntentExpiryError,
@@ -24,6 +25,7 @@ import {
   IQuote,
   IQuoteRoute,
   IInboundPayment,
+  IStreamTotals,
   PaymentIntentDestination,
   PaymentIntentState,
   SentPaymentState,
@@ -736,6 +738,7 @@ class InboundPayment {
   private _expiresAt?: Date;
   private _ledgerTransferId?: string;
   private _failReason?: string;
+  private _streamRef?: string;
 
   private constructor(args: IInboundPayment) {
     this._id = args.id;
@@ -751,6 +754,7 @@ class InboundPayment {
     this._expiresAt = args.expiresAt;
     this._ledgerTransferId = args.ledgerTransferId;
     this._failReason = args.failReason;
+    this._streamRef = args.streamRef;
   }
 
   static create(args: {
@@ -763,6 +767,7 @@ class InboundPayment {
     sourceAmount: bigint;
     receiveAmount: bigint;
     expiresAt?: Date;
+    streamRef?: string;
   }): InboundPayment {
     return new InboundPayment({
       ...args,
@@ -834,7 +839,8 @@ class InboundPayment {
       createdAt: this._createdAt,
       expiresAt: this._expiresAt,
       ledgerTransferId: this._ledgerTransferId,
-      failReason: this._failReason
+      failReason: this._failReason,
+      streamRef: this._streamRef
     };
   }
 
@@ -844,6 +850,19 @@ class InboundPayment {
 
   get state(): InboundPaymentState {
     return this._state;
+  }
+
+  get receiveAmount(): bigint {
+    return this._receiveAmount;
+  }
+
+  get streamRef(): string | undefined {
+    return this._streamRef;
+  }
+
+  /** Validated, and neither fulfilled on the wire nor failed. */
+  get isInFlight(): boolean {
+    return this._state === 'VALIDATED' || this._state === 'ACCEPTED';
   }
 }
 
@@ -1755,6 +1774,7 @@ export class PaymentIntent implements IPaymentIntent {
     sourceAmount: bigint;
     fxRate?: number;
     expiresAt?: Date;
+    streamRef?: string;
   }): IInboundPayment {
     const { id, packetId, peerId, peerAssetCode, peerAssetScale, fxRate } =
       args;
@@ -1796,6 +1816,17 @@ export class PaymentIntent implements IPaymentIntent {
       fxRate
     });
 
+    const lacking = this._lacking();
+    if (lacking !== null) {
+      const room = lacking - this._sumInbound((inbound) => inbound.isInFlight);
+      if (receiveAmount > room) {
+        throw new IncomingAmountExceededError(
+          `Inbound payment ${id} of ${receiveAmount} would take payment intent ${this.id} past its incomingAmount: ${room} left`,
+          receiveAmount
+        );
+      }
+    }
+
     const inboundPayment = InboundPayment.create({
       id,
       paymentIntentId: this.id,
@@ -1805,11 +1836,58 @@ export class PaymentIntent implements IPaymentIntent {
       peerAssetScale,
       sourceAmount: args.sourceAmount,
       receiveAmount,
-      expiresAt: args.expiresAt
+      expiresAt: args.expiresAt,
+      streamRef: args.streamRef
     });
 
     this._inboundPayments.push(inboundPayment);
     return inboundPayment.toObject();
+  }
+
+  /**
+   * What to tell a STREAM sender about its stream. `receiveMax` leaves out what
+   * other streams have in flight, so a stream is never offered room a packet
+   * would be refused for. The stream's own packets in flight are not taken off:
+   * its sender already counts them against the room.
+   */
+  streamTotals(streamRef: string): IStreamTotals {
+    const totalReceived = this._sumInbound(
+      (inbound) =>
+        inbound.streamRef === streamRef &&
+        (inbound.state === 'FULFILLABLE' || inbound.state === 'FINALIZED')
+    );
+    const lacking = this._lacking();
+    if (lacking === null) {
+      return { totalReceived };
+    }
+    const heldByOthers = this._sumInbound(
+      (inbound) => inbound.isInFlight && inbound.streamRef !== streamRef
+    );
+    const room = lacking > heldByOthers ? lacking - heldByOthers : 0n;
+    return { totalReceived, receiveMax: totalReceived + room };
+  }
+
+  /**
+   * `incomingAmount` less what was received, or null when there is none. A
+   * FULFILLABLE payment counts as received: its fulfill goes out before the
+   * payment is finalized into `receivedAmount`.
+   */
+  private _lacking(): bigint | null {
+    if (this._incomingAmount === null) {
+      return null;
+    }
+    const lacking =
+      this._incomingAmount -
+      this._receivedAmount -
+      this._sumInbound((inbound) => inbound.state === 'FULFILLABLE');
+    return lacking > 0n ? lacking : 0n;
+  }
+
+  private _sumInbound(matches: (inbound: InboundPayment) => boolean): bigint {
+    return this._inboundPayments.reduce(
+      (sum, inbound) => (matches(inbound) ? sum + inbound.receiveAmount : sum),
+      0n
+    );
   }
 
   acceptInboundPayment(args: {

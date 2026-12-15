@@ -374,7 +374,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
             receiveAmount: inboundPayment.receiveAmount,
             expiresAt: inboundPayment.expiresAt,
             ledgerTransferId: inboundPayment.ledgerTransferId,
-            failReason: inboundPayment.failReason
+            failReason: inboundPayment.failReason,
+            streamRef: inboundPayment.streamRef ?? undefined
           }))
       }));
     } catch (err) {
@@ -623,7 +624,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
           peerAssetScale: inboundPayment.peerAssetScale,
           sourceAmount: inboundPayment.sourceAmount,
           receiveAmount: inboundPayment.receiveAmount,
-          expiresAt: inboundPayment.expiresAt
+          expiresAt: inboundPayment.expiresAt,
+          streamRef: inboundPayment.streamRef
         });
       }
     }
