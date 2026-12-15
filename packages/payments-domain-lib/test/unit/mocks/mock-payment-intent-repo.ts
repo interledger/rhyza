@@ -77,7 +77,8 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
           receiveAmount: inboundPayment.receiveAmount,
           ledgerTransferId: inboundPayment.ledgerTransferId,
           failReason: inboundPayment.failReason,
-          expiresAt: inboundPayment.expiresAt
+          expiresAt: inboundPayment.expiresAt,
+          streamRef: inboundPayment.streamRef
         }))
       });
     }

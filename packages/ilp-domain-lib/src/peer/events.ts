@@ -137,6 +137,8 @@ export interface ILPQuoteRequestReceivedPayload {
   paymentIntentId: string;
   incomingAmount: string;
   expiresAt: string;
+  // Names the stream the packet pays into. Absent when it names no single one.
+  streamRef?: string;
 }
 
 export class ILPQuoteRequestReceivedEvent extends DomainEvent {
@@ -217,6 +219,8 @@ export interface ILPPaymentReceivedPayload {
   sourceAmount: string;
   requestId: string;
   expiresAt: string;
+  // Names the stream the packet pays into. Absent when it names no single one.
+  streamRef?: string;
 }
 
 export class ILPPaymentReceivedEvent extends DomainEvent {

@@ -20,6 +20,14 @@ sequenceDiagram
     PBC -->> ILPBC: Read ILPPaymentReceivedEvent
     PBC ->> PBC: Fetch payment intent
     PBC ->> PBC: Validate & persist payment
+
+    opt Packet would pass the incomingAmount
+    PBC ->> PBC: Publish InboundPaymentValidationFailedEvent
+    ILPBC -->> PBC: Read InboundPaymentValidationFailedEvent
+    ILPBC ->> Peer: Reject with F99, the stream's total and what it may still send
+    Note over Peer, PBC: Nothing is added, and the flow ends here
+    end
+
     PBC ->> PBC: Publish InboundPaymentValidatedEvent
 
     PAL -->> PBC: Read InboundPaymentValidatedEvent

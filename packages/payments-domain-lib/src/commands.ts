@@ -250,6 +250,8 @@ export type CalculateRemoteQuoteCmdPayload = {
   peerId: string;
   paymentIntentId: string;
   sourceAmount: string;
+  /** Opaque id of the STREAM stream the packet pays into, when it names one. */
+  streamRef?: string;
 };
 
 export class CalculateRemoteQuoteCmd extends PaymentIntentCommand {
@@ -349,6 +351,8 @@ export type ValidateInboundPaymentCmdPayload = {
   peerId: string;
   sourceAmount: string;
   expiresAt?: string;
+  /** Opaque id of the STREAM stream the packet pays into, when it names one. */
+  streamRef?: string;
 };
 
 export class ValidateInboundPaymentCmd extends PaymentIntentCommand {

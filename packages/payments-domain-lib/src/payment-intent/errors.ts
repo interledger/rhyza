@@ -152,3 +152,14 @@ export class MissingFxRateError extends FailedPrecondition {
     this.name = 'MissingFxRateError';
   }
 }
+
+export class IncomingAmountExceededError extends FailedPrecondition {
+  constructor(
+    message: string,
+    /** What the refused packet would have added. */
+    readonly receiveAmount: bigint
+  ) {
+    super(message);
+    this.name = 'IncomingAmountExceededError';
+  }
+}

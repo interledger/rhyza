@@ -1,5 +1,6 @@
 import { CommandMsg, CommandTopics } from 'common-types-lib';
 import { PeerHttpConfig } from './peer/interfaces';
+import type { StreamTotals } from './stream/totals';
 
 const BOUNDED_CONTEXT_NAME = 'ilp';
 const AGGREGATE_NAME = 'ilp-peer';
@@ -152,6 +153,7 @@ export interface RespondToRemoteQuoteCmdPayload {
   // ConnectionAssetDetails frame
   destinationAssetCode?: string;
   destinationAssetScale?: number;
+  streamTotals?: StreamTotals;
 }
 
 export class RespondToRemoteQuoteCmd extends CommandMsg {
@@ -178,6 +180,7 @@ export interface FulfillInboundPaymentCmdPayload {
   receiveAmount: string;
   receiveAssetCode: string;
   receiveAssetScale: number;
+  streamTotals?: StreamTotals;
 }
 
 // Payments BC: inbound payment is fulfillable - dispatch stored STREAM fulfillment.
@@ -204,6 +207,14 @@ export interface RejectInboundPaymentCmdPayload {
   requestId: string;
   rejectCode?: string;
   rejectMessage?: string;
+  // The packet would have passed the payment intent's incomingAmount. The
+  // reply then says what is left, so the sender can size its next packet.
+  overIncomingAmount?: {
+    receiveAmount: string;
+    receiveAssetCode: string;
+    receiveAssetScale: number;
+    streamTotals?: StreamTotals;
+  };
 }
 
 // Payments BC: inbound payment failed after prepare was accepted — reject on the wire.
