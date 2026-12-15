@@ -1267,6 +1267,9 @@ importers:
 
   packages/payments-implementations-lib:
     dependencies:
+      '@interledger/http-signature-utils':
+        specifier: ^2.0.3
+        version: 2.0.3
       '@interledger/open-payments':
         specifier: ^7.4.0
         version: 7.4.0
@@ -1289,9 +1292,6 @@ importers:
         specifier: workspace:*
         version: link:../payments-domain-lib
     devDependencies:
-      '@interledger/http-signature-utils':
-        specifier: ^2.0.3
-        version: 2.0.3
       testcontainers:
         specifier: ^12.0.4
         version: 12.1.0

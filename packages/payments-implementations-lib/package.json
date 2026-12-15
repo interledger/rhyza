@@ -13,6 +13,7 @@
   "author": "",
   "license": "Apache-2.0",
   "dependencies": {
+    "@interledger/http-signature-utils": "^2.0.3",
     "@interledger/open-payments": "^7.4.0",
     "common-types-lib": "workspace:*",
     "ilp-public-types-lib": "workspace:*",
@@ -22,7 +23,6 @@
     "payments-domain-lib": "workspace:*"
   },
   "devDependencies": {
-    "@interledger/http-signature-utils": "^2.0.3",
     "testcontainers": "^12.0.4",
     "tsx": "^4.19.3"
   }

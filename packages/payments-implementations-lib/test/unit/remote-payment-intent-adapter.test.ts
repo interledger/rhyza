@@ -184,8 +184,12 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
     assert.equal(details.state, PaymentIntentState.COMPLETED);
   });
 
-  for (const authServer of ['http://10.0.0.1/', 'not a url']) {
-    test(`refuses the auth server ${authServer} for an https payment`, async () => {
+  for (const [name, authServer] of [
+    ['http', 'http://10.0.0.1/'],
+    ['invalid', 'not a url'],
+    ['very long', `https://auth.example/${'a'.repeat(2048)}`]
+  ]) {
+    test(`refuses an auth server URL that is ${name}, for an https payment`, async () => {
       servePublicRead({ ...PUBLIC_ANSWER, authServer });
       const { reader, calls } = grantedReader();
 
@@ -193,11 +197,28 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
         new RemotePaymentIntentAdapter(reader).fetchPaymentIntent(
           INCOMING_PAYMENT_URL
         ),
-        /authServer that is not an https URL/
+        {
+          message: `Remote incoming payment ${INCOMING_PAYMENT_URL} names an authServer that is not an https URL of at most 2048 characters`
+        }
       );
       assert.deepEqual(calls, []);
     });
   }
+
+  test('refuses an auth server that is not a web URL, for an http payment', async () => {
+    const { reader, calls } = grantedReader();
+
+    for (const authServer of ['not a url', 'ftp://auth.local/']) {
+      servePublicRead({ ...PUBLIC_ANSWER, authServer });
+      await assert.rejects(
+        new RemotePaymentIntentAdapter(reader).fetchPaymentIntent(
+          'http://wallet.local/incoming-payments/ip-1'
+        ),
+        /not an http or https URL of at most 2048 characters/
+      );
+    }
+    assert.deepEqual(calls, []);
+  });
 
   test('allows an http auth server for an http payment', async () => {
     servePublicRead({ ...PUBLIC_ANSWER, authServer: 'http://auth.local/' });
@@ -225,7 +246,9 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
         new RemotePaymentIntentAdapter(undefined, 50).fetchPaymentIntent(
           `http://127.0.0.1:${port}/ip-1`
         ),
-        { name: 'TimeoutError' }
+        {
+          message: `Failed to fetch remote incoming payment at http://127.0.0.1:${port}/ip-1: no answer within 50 ms`
+        }
       );
     } finally {
       server.closeAllConnections();

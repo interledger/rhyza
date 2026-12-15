@@ -297,7 +297,7 @@ describe('GrantedIncomingPaymentReader.read', () => {
     await assert.rejects(
       new GrantedIncomingPaymentReader(noGrant.client).read(URL, AUTH),
       {
-        message: `Grant request to ${AUTH} failed: status 400 (invalid_client)`,
+        message: `Grant request to https://auth.wallet.example failed: status 400 (invalid_client)`,
         cause: refusal
       }
     );
@@ -307,6 +307,21 @@ describe('GrantedIncomingPaymentReader.read', () => {
         message: `Granted read of ${URL} failed: status 400 (invalid_client)`,
         cause: refusal
       }
+    );
+  });
+
+  test('leaves out the text of an error without a status', async () => {
+    const { client } = fakeClient({
+      onGet: () => {
+        throw new OpenPaymentsClientError('failed', {
+          description: `Unexpected token 't', "t1" is not valid JSON`
+        });
+      }
+    });
+
+    await assert.rejects(
+      new GrantedIncomingPaymentReader(client).read(URL, AUTH),
+      { message: `Granted read of ${URL} failed: no usable answer` }
     );
   });
 

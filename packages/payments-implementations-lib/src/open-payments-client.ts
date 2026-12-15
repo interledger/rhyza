@@ -1,8 +1,10 @@
 'use strict';
 
 import { createPrivateKey, KeyObject } from 'node:crypto';
+import { createHeaders } from '@interledger/http-signature-utils';
 import { createAuthenticatedClient } from '@interledger/open-payments';
 import {
+  DEADLINE_MS,
   GrantedIncomingPaymentReader,
   IGrantedIncomingPaymentReader
 } from './granted-incoming-payment-reader';
@@ -37,17 +39,45 @@ export function openPaymentsClientConfig(
 }
 
 export async function createGrantedReader(
-  config: OpenPaymentsClientConfig
+  config: OpenPaymentsClientConfig,
+  deadlineMs: number = DEADLINE_MS
 ): Promise<IGrantedIncomingPaymentReader> {
   // Never give this client a logger: at debug level it logs whole bodies,
   // which hold access tokens and STREAM shared secrets.
-  return new GrantedIncomingPaymentReader(
-    await createAuthenticatedClient({
-      privateKey: config.privateKey,
-      keyId: config.keyId,
-      walletAddressUrl: config.walletAddressUrl
-    })
-  );
+  const client = await createAuthenticatedClient({
+    walletAddressUrl: config.walletAddressUrl,
+    // The client's own timeout ends when the headers arrive, so a body could
+    // go on forever. Signing here is the only way to give a request a signal.
+    authenticatedRequestInterceptor: async (request) =>
+      new Request(await sign(request, config), {
+        signal: AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(deadlineMs)
+        ])
+      })
+  });
+  return new GrantedIncomingPaymentReader(client, Date.now, deadlineMs);
+}
+
+async function sign(
+  request: Request,
+  { privateKey, keyId }: OpenPaymentsClientConfig
+): Promise<Request> {
+  const body = await request.clone().text();
+  const signed = await createHeaders({
+    request: {
+      method: request.method,
+      url: request.url,
+      headers: Object.fromEntries(request.headers),
+      body: body || undefined
+    },
+    privateKey,
+    keyId
+  });
+  for (const [name, value] of Object.entries(signed)) {
+    request.headers.set(name, value);
+  }
+  return request;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {

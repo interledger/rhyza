@@ -11,7 +11,7 @@ import {
 const EXPIRY_MARGIN_MS = 30_000;
 
 /** How long a grant request or a read may take, the client's retries included. */
-const DEADLINE_MS = 10_000;
+export const DEADLINE_MS = 10_000;
 
 /** Remote servers choose the keys of the token map, so its size is limited. */
 const MAX_TOKENS = 1000;
@@ -107,7 +107,7 @@ export class GrantedIncomingPaymentReader
   ): Promise<string> {
     const requestedAt = this._now();
     const grant = await this._attempt(
-      `Grant request to ${authServer}`,
+      `Grant request to ${new URL(authServer).origin}`,
       this._client.grant.request(
         { url: authServer },
         {
@@ -119,7 +119,7 @@ export class GrantedIncomingPaymentReader
     );
     if (!isFinalizedGrantWithAccessToken(grant)) {
       throw new Error(
-        `The grant from ${authServer} to read incoming payments requires interaction`
+        `The grant from ${new URL(authServer).origin} to read incoming payments requires interaction`
       );
     }
 
@@ -133,7 +133,9 @@ export class GrantedIncomingPaymentReader
 
   /**
    * Limits how long `request` is waited for: the client obeys a remote
-   * server's `Retry-After`, however long. A failure says what was attempted.
+   * server's `Retry-After`, however long. It doesn't cancel the request; the
+   * client ends each attempt itself (see `createGrantedReader`). A failure
+   * says what was attempted.
    */
   private async _attempt<T>(what: string, request: Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
@@ -176,15 +178,15 @@ function isTokenRefused(err: unknown): boolean {
 }
 
 /**
- * Why a request failed. The remote server writes an error's description, and
- * may repeat the token in it, so that is left out.
+ * Why a request failed. The remote server can write into an error's
+ * description, and may repeat the token there, so that is left out.
  */
 function reason(err: unknown): string {
   if (!(err instanceof OpenPaymentsClientError)) {
     return err instanceof Error ? err.message : 'unknown error';
   }
   if (err.validationErrors) return 'the answer is not valid Open Payments';
-  if (err.status === undefined) return err.description;
+  if (err.status === undefined) return 'no usable answer';
   const code = /^[a-z_]{1,40}$/.test(err.code ?? '') ? ` (${err.code})` : '';
   return `status ${err.status}${code}`;
 }

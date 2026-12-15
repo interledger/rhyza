@@ -41,6 +41,8 @@ type PublicIncomingPayment =
 /** How long the read without a token may take, its body included. */
 const PUBLIC_READ_TIMEOUT_MS = 10_000;
 
+const MAX_AUTH_SERVER_LENGTH = 2048;
+
 /**
  * Reads without a token first, and with a grant only when that answer has no
  * `methods`. Without a `grantedReader`, only the public read is possible.
@@ -52,18 +54,7 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
   ) {}
 
   async fetchPaymentIntent(url: string): Promise<IRemotePaymentIntentDetails> {
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(this._timeoutMs)
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch remote incoming payment at ${url}: ${response.status} ${response.statusText}`
-      );
-    }
-
-    const answer = (await response.json()) as PublicIncomingPayment;
+    const answer = await this._readPublicly(url);
     const data: IncomingPayment =
       answer.methods === undefined
         ? await this._readWithGrant(url, answer.authServer)
@@ -111,6 +102,29 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
     };
   }
 
+  private async _readPublicly(url: string): Promise<PublicIncomingPayment> {
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(this._timeoutMs)
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Failed to fetch remote incoming payment at ${url}: ${response.status} ${response.statusText}`
+        );
+      }
+
+      return (await response.json()) as PublicIncomingPayment;
+    } catch (err) {
+      if (!(err instanceof Error) || err.name !== 'TimeoutError') throw err;
+      throw new Error(
+        `Failed to fetch remote incoming payment at ${url}: no answer within ${this._timeoutMs} ms`,
+        { cause: err }
+      );
+    }
+  }
+
   private async _readWithGrant(
     url: string,
     authServer: string | undefined
@@ -126,15 +140,23 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
       );
     }
     // The remote server chooses where Rhyza sends the grant request.
-    if (isHttps(url) && !isHttps(authServer)) {
+    const protocols = isWebUrl(url, ['https:'])
+      ? ['https:']
+      : ['https:', 'http:'];
+    if (
+      authServer.length > MAX_AUTH_SERVER_LENGTH ||
+      !isWebUrl(authServer, protocols)
+    ) {
       throw new Error(
-        `Remote incoming payment ${url} names an authServer that is not an https URL`
+        `Remote incoming payment ${url} names an authServer that is not an ${
+          protocols.length === 1 ? 'https' : 'http or https'
+        } URL of at most ${MAX_AUTH_SERVER_LENGTH} characters`
       );
     }
     return await this._grantedReader.read(url, authServer);
   }
 }
 
-function isHttps(url: string): boolean {
-  return URL.canParse(url) && new URL(url).protocol === 'https:';
+function isWebUrl(url: string, protocols: string[]): boolean {
+  return URL.canParse(url) && protocols.includes(new URL(url).protocol);
 }

@@ -186,4 +186,30 @@ describe('createGrantedReader', () => {
       );
     }
   });
+
+  test('drops the connection of an answer that never ends', async () => {
+    let closed: () => void = () => undefined;
+    const connectionClosed = new Promise<void>((resolve) => (closed = resolve));
+    const endless = createServer((_request, response) => {
+      response.on('close', closed);
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{');
+    });
+    await new Promise<void>((resolve) =>
+      endless.listen(0, '127.0.0.1', resolve)
+    );
+    const url = `http://127.0.0.1:${(endless.address() as AddressInfo).port}`;
+
+    try {
+      const config = openPaymentsClientConfig(ENV);
+      assert.ok(config);
+      const reader = await createGrantedReader(config, 100);
+
+      await assert.rejects(reader.read(`${url}/ip-1`, `${url}/`));
+      await connectionClosed;
+    } finally {
+      endless.closeAllConnections();
+      endless.close();
+    }
+  });
 });
