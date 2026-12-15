@@ -4,15 +4,25 @@ import { FastifyInstance, FastifyPluginOptions } from 'fastify';
 import {
   PalClient,
   PalClientDuplicateWalletAddressKeyError,
+  PalClientDuplicateWalletAddressPasskeyError,
   PalClientInvalidWalletAddressJwkError,
+  PalClientInvalidWalletAddressPasskeyError,
   PalClientWalletAddressKeyAlreadyRevokedError,
   PalClientWalletAddressKeyNotFoundError,
   PalClientWalletAddressAlreadyActiveError,
   PalClientWalletAddressAlreadyInactiveError,
   PalClientWalletAddressNotFoundError,
+  PalClientWalletAddressPasskeyAlreadyRevokedError,
+  PalClientWalletAddressPasskeyNotFoundError,
+  PASSKEY_CREDENTIAL_ID_MAX_LENGTH,
   assertValidWalletAddressPathName
 } from 'pal-client-lib';
 import type { components } from '../types/generated/admin-api-types.js';
+
+// Fastify rejects path params longer than 100 characters by default. Passkey
+// credential IDs reach the revoke route as a path param, so the server must be
+// created with this limit.
+export const ADMIN_API_MAX_PARAM_LENGTH = PASSKEY_CREDENTIAL_ID_MAX_LENGTH;
 
 interface WalletAddressRouteOptions extends FastifyPluginOptions {
   palClient: PalClient;
@@ -164,4 +174,103 @@ export async function walletAddressRoutes(
       throw err;
     }
   });
+
+  server.post<{
+    Params: { id: string };
+    Body: components['schemas']['WalletAddressPasskeyCreate'];
+  }>(
+    '/wallet-addresses/:id/passkeys',
+    {
+      schema: {
+        body: { $ref: '#/components/schemas/WalletAddressPasskeyCreate#' }
+      }
+    },
+    async (request, reply) => {
+      try {
+        await palClient.addWalletAddressPasskey(
+          request.params.id,
+          request.body
+        );
+        return reply.status(201).send();
+      } catch (err) {
+        if (err instanceof PalClientWalletAddressNotFoundError) {
+          return reply.status(404).send({ error: err.message });
+        }
+        if (err instanceof PalClientInvalidWalletAddressPasskeyError) {
+          return reply.status(400).send({ error: err.message });
+        }
+        if (err instanceof PalClientDuplicateWalletAddressPasskeyError) {
+          return reply.status(409).send({ error: err.message });
+        }
+        throw err;
+      }
+    }
+  );
+
+  server.get<{
+    Params: { id: string };
+    Reply:
+      | components['schemas']['WalletAddressPasskeysResponse']
+      | components['schemas']['ErrorResponse'];
+  }>('/wallet-addresses/:id/passkeys', async (request, reply) => {
+    try {
+      const passkeys = await palClient.getWalletAddressPasskeys(
+        request.params.id
+      );
+      return reply.status(200).send({
+        passkeys: passkeys.map((passkey) => ({
+          credentialId: passkey.credentialId,
+          publicKey: passkey.publicKey,
+          rpId: passkey.rpId,
+          ...(passkey.transports ? { transports: passkey.transports } : {}),
+          revoked: passkey.revoked,
+          ...(passkey.revokedAt
+            ? { revokedAt: passkey.revokedAt.toISOString() }
+            : {})
+        }))
+      });
+    } catch (err) {
+      if (err instanceof PalClientWalletAddressNotFoundError) {
+        return reply.status(404).send({ error: err.message });
+      }
+      throw err;
+    }
+  });
+
+  server.post<{
+    Params: { id: string; credentialId: string };
+  }>(
+    '/wallet-addresses/:id/passkeys/:credentialId/revoke',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          properties: {
+            credentialId: {
+              type: 'string',
+              pattern: '^[A-Za-z0-9_-]+$',
+              maxLength: PASSKEY_CREDENTIAL_ID_MAX_LENGTH
+            }
+          }
+        }
+      }
+    },
+    async (request, reply) => {
+      try {
+        await palClient.revokeWalletAddressPasskey(
+          request.params.id,
+          request.params.credentialId
+        );
+        return reply.status(204).send();
+      } catch (err) {
+        if (err instanceof PalClientWalletAddressPasskeyNotFoundError) {
+          return reply.status(404).send({ error: err.message });
+        }
+        if (err instanceof PalClientWalletAddressPasskeyAlreadyRevokedError) {
+          return reply.status(409).send({ error: err.message });
+        }
+        throw err;
+      }
+    }
+  );
 }

@@ -15,3 +15,4 @@ export * from './proto_generated';
 export * from './messages';
 export * from './types';
 export * from './mappers';
+export * from './passkey-credential-id';

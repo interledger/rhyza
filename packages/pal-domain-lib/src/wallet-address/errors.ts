@@ -8,3 +8,7 @@ export class DuplicateWalletAddressKeyError extends Error {}
 export class InvalidWalletAddressJwkError extends Error {}
 export class WalletAddressKeyNotFoundError extends Error {}
 export class WalletAddressKeyAlreadyRevokedError extends Error {}
+export class DuplicateWalletAddressPasskeyError extends Error {}
+export class InvalidWalletAddressPasskeyError extends Error {}
+export class WalletAddressPasskeyNotFoundError extends Error {}
+export class WalletAddressPasskeyAlreadyRevokedError extends Error {}

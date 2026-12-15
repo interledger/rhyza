@@ -7,6 +7,7 @@ export interface IPalWalletAddressDto {
 
   aliases: IPalWalletAddressAliasDto[];
   keys?: IPalWalletAddressKeyDto[];
+  passkeys?: IPalWalletAddressPasskeyDto[];
 }
 
 export interface IPalWalletAddressAliasDto {
@@ -28,6 +29,20 @@ export interface IPalWalletAddressKeyDto {
   id: string;
   walletAddressId: string;
   jwk: IPalJsonWebKeyDto;
+  revoked: boolean;
+  revokedAt?: Date;
+}
+
+export interface IPalWalletAddressPasskeyCreateDto {
+  credentialId: string;
+  publicKey: string;
+  rpId: string;
+  transports?: string[];
+}
+
+export interface IPalWalletAddressPasskeyDto
+  extends IPalWalletAddressPasskeyCreateDto {
+  walletAddressId: string;
   revoked: boolean;
   revokedAt?: Date;
 }

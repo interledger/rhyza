@@ -1,6 +1,7 @@
 import {
   IPalWalletAddressDto,
-  IPalWalletAddressKeyDto
+  IPalWalletAddressKeyDto,
+  IPalWalletAddressPasskeyDto
 } from 'pal-public-types-lib';
 import {
   Collection,
@@ -11,14 +12,18 @@ import {
 } from 'mongodb';
 import {
   DuplicateWalletAddressKeyError,
+  DuplicateWalletAddressPasskeyError,
+  WalletAddressPasskeyAlreadyRevokedError,
   IPalWalletAddressRepository,
-  IPalWalletAddressWithKeysDto
+  IPalWalletAddressWithKeysDto,
+  IPalWalletAddressWithPasskeysDto
 } from 'pal-domain-lib';
 import { ILogger } from 'common-types-lib';
 
 const DB_NAME = 'pal';
 const COLLECTION_NAME: string = 'walletAddresses';
 const KEY_COLLECTION_NAME: string = 'walletAddressKeys';
+const PASSKEY_COLLECTION_NAME: string = 'walletAddressPasskeys';
 const TIMEOUT_MS: number = 5_000;
 
 export class MongoDbWalletRepo implements IPalWalletAddressRepository {
@@ -27,6 +32,7 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
   private _client!: MongoClient;
   private _collection!: Collection<IPalWalletAddressDto>;
   private _keyCollection!: Collection<IPalWalletAddressKeyDto>;
+  private _passkeyCollection!: Collection<IPalWalletAddressPasskeyDto>;
 
   constructor(connectionString: string, logger: ILogger) {
     this._connectionString = connectionString;
@@ -34,7 +40,12 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
   }
 
   private _checkInitialisedOrThrow(): boolean {
-    if (!this._client || !this._collection || !this._keyCollection) {
+    if (
+      !this._client ||
+      !this._collection ||
+      !this._keyCollection ||
+      !this._passkeyCollection
+    ) {
       throw new Error('MongoClient not initialised');
     }
     return true;
@@ -84,6 +95,24 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
           { walletAddressId: 1, 'jwk.kid': 1 },
           { unique: true }
         );
+      }
+
+      if (collectionNames.has(PASSKEY_COLLECTION_NAME)) {
+        this._passkeyCollection = db.collection<IPalWalletAddressPasskeyDto>(
+          PASSKEY_COLLECTION_NAME
+        );
+      } else {
+        this._passkeyCollection =
+          await db.createCollection<IPalWalletAddressPasskeyDto>(
+            PASSKEY_COLLECTION_NAME
+          );
+        // Credential IDs are unique across wallet addresses, so a Secure
+        // Payment Confirmation assertion resolves to exactly one wallet.
+        await this._passkeyCollection.createIndex(
+          { credentialId: 1 },
+          { unique: true }
+        );
+        await this._passkeyCollection.createIndex({ walletAddressId: 1 });
       }
     } catch (e: unknown) {
       if (e instanceof Error) {
@@ -155,6 +184,54 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
     }
   }
 
+  async insertPasskey(passkey: IPalWalletAddressPasskeyDto): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      // insertOne mutates its argument by adding _id.
+      await this._passkeyCollection.insertOne({ ...passkey });
+    } catch (e) {
+      if (e instanceof MongoServerError && e.code === 11000) {
+        throw new DuplicateWalletAddressPasskeyError(
+          `Passkey ${passkey.credentialId} is already registered`
+        );
+      }
+      this._logger.error(e);
+      throw new Error(
+        `Unable to store wallet address passkey - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async revokePasskey(passkey: IPalWalletAddressPasskeyDto): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    let matchedCount: number;
+    try {
+      ({ matchedCount } = await this._passkeyCollection.updateOne(
+        {
+          walletAddressId: passkey.walletAddressId,
+          credentialId: passkey.credentialId,
+          revoked: false
+        },
+        { $set: { revoked: true, revokedAt: passkey.revokedAt } }
+      ));
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to revoke wallet address passkey - error: ${(e as Error).message}`
+      );
+    }
+
+    // The caller read the passkey as not revoked, so no match means another
+    // revoke got there first.
+    if (matchedCount === 0) {
+      throw new WalletAddressPasskeyAlreadyRevokedError(
+        `Passkey ${passkey.credentialId} is already revoked`
+      );
+    }
+  }
+
   async fetch(ids: string[]): Promise<IPalWalletAddressDto[]> {
     this._checkInitialisedOrThrow();
 
@@ -197,6 +274,35 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
       this._logger.error(e);
       throw new Error(
         `Unable to get wallet with keys - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async fetchWithPasskeys(
+    id: string
+  ): Promise<IPalWalletAddressWithPasskeysDto | null> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      const [doc, passkeyDocs] = await Promise.all([
+        this._collection.findOne({ id: id }),
+        this._passkeyCollection.find({ walletAddressId: id }).toArray()
+      ]);
+
+      if (!doc) {
+        return null;
+      }
+
+      return {
+        ...this._toWalletDto(doc),
+        passkeys: passkeyDocs.map((passkeyDoc) =>
+          this._toPasskeyDto(passkeyDoc)
+        )
+      };
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to get wallet with passkeys - error: ${(e as Error).message}`
       );
     }
   }
@@ -248,6 +354,20 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
         x: doc.jwk.x,
         ...(doc.jwk.use ? { use: doc.jwk.use } : {})
       },
+      revoked: doc.revoked === true,
+      ...(doc.revokedAt ? { revokedAt: new Date(doc.revokedAt) } : {})
+    };
+  }
+
+  private _toPasskeyDto(
+    doc: IPalWalletAddressPasskeyDto
+  ): IPalWalletAddressPasskeyDto {
+    return {
+      walletAddressId: doc.walletAddressId,
+      credentialId: doc.credentialId,
+      publicKey: doc.publicKey,
+      rpId: doc.rpId,
+      ...(doc.transports ? { transports: [...doc.transports] } : {}),
       revoked: doc.revoked === true,
       ...(doc.revokedAt ? { revokedAt: new Date(doc.revokedAt) } : {})
     };

@@ -15,6 +15,10 @@ import { Empty } from 'google-protobuf/google/protobuf/empty_pb';
 import {
   jsonWebKeyFromPb,
   PbAddWalletAddressKeyRequest,
+  PbAddWalletAddressPasskeyRequest,
+  PbGetWalletAddressPasskeysRequest,
+  PbGetWalletAddressPasskeysResponse,
+  PbRevokeWalletAddressPasskeyRequest,
   PbAddWalletAddressKeyResponse,
   PbActivateWalletAddressRequest,
   PbCreateWalletAddressAliasRequest,
@@ -29,7 +33,9 @@ import {
   PbResolveWalletAddressByAliasRequest,
   PbResolveWalletAddressByAliasResponse,
   PbSingleWalletAddressResponse,
-  walletAddressKeyToPb
+  walletAddressKeyToPb,
+  walletAddressPasskeyCreateFromPb,
+  walletAddressPasskeyToPb
 } from 'pal-public-types-lib';
 
 /**
@@ -291,6 +297,44 @@ export class WalletAddressGrpcHandler {
     await this._walletAddressAggregate.revokeWalletAddressKey(
       call.request.getWalletAddressId(),
       call.request.getKeyId()
+    );
+
+    return { resp: new Empty() };
+  }
+
+  async handleAddWalletAddressPasskeyRequest(
+    call: ServerUnaryCall<PbAddWalletAddressPasskeyRequest, Empty>
+  ): Promise<UnaryResponse<Empty>> {
+    await this._walletAddressAggregate.addWalletAddressPasskey(
+      call.request.getWalletAddressId(),
+      walletAddressPasskeyCreateFromPb(call.request)
+    );
+
+    return { resp: new Empty() };
+  }
+
+  async handleGetWalletAddressPasskeysRequest(
+    call: ServerUnaryCall<
+      PbGetWalletAddressPasskeysRequest,
+      PbGetWalletAddressPasskeysResponse
+    >
+  ): Promise<UnaryResponse<PbGetWalletAddressPasskeysResponse>> {
+    const passkeys =
+      await this._walletAddressAggregate.getWalletAddressPasskeys(
+        call.request.getWalletAddressId()
+      );
+
+    const resp = new PbGetWalletAddressPasskeysResponse();
+    resp.setPasskeysList(passkeys.map(walletAddressPasskeyToPb));
+    return { resp };
+  }
+
+  async handleRevokeWalletAddressPasskeyRequest(
+    call: ServerUnaryCall<PbRevokeWalletAddressPasskeyRequest, Empty>
+  ): Promise<UnaryResponse<Empty>> {
+    await this._walletAddressAggregate.revokeWalletAddressPasskey(
+      call.request.getWalletAddressId(),
+      call.request.getCredentialId()
     );
 
     return { resp: new Empty() };

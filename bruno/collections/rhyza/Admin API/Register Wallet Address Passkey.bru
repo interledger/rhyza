@@ -1,0 +1,37 @@
+meta {
+  name: Register Wallet Address Passkey
+  type: http
+  seq: 16
+}
+
+post {
+  url: http://{{adminApiUrl}}/wallet-addresses/{{senderWalletAddressId}}/passkeys
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "credentialId": "{{passkeyCredentialId}}",
+    "publicKey": "pQECAyYgASFYIBX0Gc4l-Lw8dGS8QfqF1Y0kSvEt9Q8q7t7xQyQZPZbq",
+    "rpId": "wallet.example",
+    "transports": ["internal", "hybrid"]
+  }
+}
+
+script:pre-request {
+  // A credential ID can only be registered once, so use a fresh one per run.
+  // Built without require() so it also runs in Bruno's safe mode sandbox.
+  const alphabet =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let credentialId = '';
+  for (let i = 0; i < 22; i++) {
+    credentialId += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  bru.setVar('passkeyCredentialId', credentialId);
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

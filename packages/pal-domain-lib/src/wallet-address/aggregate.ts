@@ -5,7 +5,8 @@ import {
   WalletAddressAlreadyActiveError,
   WalletAddressAlreadyInactiveError,
   WalletAddressKeyNotFoundError,
-  WalletAddressNotFoundError
+  WalletAddressNotFoundError,
+  WalletAddressPasskeyNotFoundError
 } from './errors';
 import { IPalWalletAddressRepository } from './interfaces';
 import { PalWalletAddress } from './entities/wallet-address';
@@ -15,6 +16,8 @@ import {
   IPalJsonWebKeyDto,
   IPalWalletAddressDto,
   IPalWalletAddressKeyDto,
+  IPalWalletAddressPasskeyCreateDto,
+  IPalWalletAddressPasskeyDto,
   WalletAddressAliasCreatedEvent,
   WalletAddressCreatedEvent,
   WalletAddressDomainEvent
@@ -237,6 +240,61 @@ export class WalletAddressAggregate {
     await this._repo.storeKey(key.toObject());
     this._logger.info(
       `Revoked wallet address key ${keyId} for wallet ${walletAddressId}`
+    );
+  }
+
+  async addWalletAddressPasskey(
+    walletAddressId: string,
+    passkey: IPalWalletAddressPasskeyCreateDto
+  ): Promise<void> {
+    const walletDto = await this._repo.fetchWithPasskeys(walletAddressId);
+    if (!walletDto) {
+      throw new WalletAddressNotFoundError(
+        `Wallet Address with id ${walletAddressId} does not exist`
+      );
+    }
+
+    const wallet = PalWalletAddress.fromDto(walletDto);
+    const created = wallet.addPasskey(passkey);
+    await this._repo.insertPasskey(created.toObject());
+    this._logger.info(
+      `Stored passkey ${created.credentialId} for wallet ${walletAddressId}`
+    );
+  }
+
+  async getWalletAddressPasskeys(
+    walletAddressId: string
+  ): Promise<IPalWalletAddressPasskeyDto[]> {
+    const walletDto = await this._repo.fetchWithPasskeys(walletAddressId);
+    if (!walletDto) {
+      throw new WalletAddressNotFoundError(
+        `Wallet Address with id ${walletAddressId} does not exist`
+      );
+    }
+
+    return PalWalletAddress.fromDto(walletDto).passkeys.map((passkey) =>
+      passkey.toObject()
+    );
+  }
+
+  async revokeWalletAddressPasskey(
+    walletAddressId: string,
+    credentialId: string
+  ): Promise<void> {
+    const walletDto = await this._repo.fetchWithPasskeys(walletAddressId);
+    if (!walletDto) {
+      throw new WalletAddressPasskeyNotFoundError(
+        `Passkey ${credentialId} does not exist for wallet ${walletAddressId}`
+      );
+    }
+
+    const passkey =
+      PalWalletAddress.fromDto(walletDto).getPasskey(credentialId);
+    passkey.revoke();
+
+    await this._repo.revokePasskey(passkey.toObject());
+    this._logger.info(
+      `Revoked passkey ${credentialId} for wallet ${walletAddressId}`
     );
   }
 }

@@ -6,7 +6,10 @@ import { PaymentsClient } from 'payments-client-lib';
 import { IlpClient } from 'ilp-client-lib';
 import { AuthClient } from 'auth-client-lib';
 import { assetRoutes } from './routes/assets.js';
-import { walletAddressRoutes } from './routes/wallet-addresses.js';
+import {
+  ADMIN_API_MAX_PARAM_LENGTH,
+  walletAddressRoutes
+} from './routes/wallet-addresses.js';
 import { peerRoutes } from './routes/peers.js';
 import { paymentIntentRoutes } from './routes/payment-intents.js';
 import { quoteRoutes } from './routes/quotes.js';
@@ -87,6 +90,7 @@ export class AdminApiService {
     // TODO: Wire up OpenAPI spec for route validation.
     // e.g. fastify-openapi-glue to generate validation from the spec
     this.server = Fastify({
+      maxParamLength: ADMIN_API_MAX_PARAM_LENGTH,
       // If logger is not a PinoLogger, enable Fastify's default logging
       logger: PinoLogger.isPinoLogger(this.logger) ? undefined : true,
       loggerInstance: PinoLogger.isPinoLogger(this.logger)

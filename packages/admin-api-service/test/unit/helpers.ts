@@ -3,9 +3,10 @@ import { ILogger } from 'common-types-lib';
 import adminOpenApiJsonSchema from '../../../../docs/json/admin-api.json';
 import { createErrorHandler } from '../../src/errors.js';
 import { FastifyOpenApiValidator } from '../../src/validator.js';
+import { ADMIN_API_MAX_PARAM_LENGTH } from '../../src/routes/wallet-addresses.js';
 
 export function createTestApp() {
-  const app = Fastify();
+  const app = Fastify({ maxParamLength: ADMIN_API_MAX_PARAM_LENGTH });
   const validator = new FastifyOpenApiValidator(adminOpenApiJsonSchema);
 
   validator.addFormat('uint64', {

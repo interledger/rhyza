@@ -57,3 +57,6 @@ export * from './WalletAddressCreate';
 export * from './WalletAddressCreateResponse';
 export * from './WalletAddressKeyCreateResponse';
 export * from './WalletAddressObject';
+export * from './WalletAddressPasskey';
+export * from './WalletAddressPasskeyCreate';
+export * from './WalletAddressPasskeysResponse';

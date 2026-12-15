@@ -1,0 +1,16 @@
+meta {
+  name: Revoke Wallet Address Passkey
+  type: http
+  seq: 17
+}
+
+post {
+  url: http://{{adminApiUrl}}/wallet-addresses/{{senderWalletAddressId}}/passkeys/{{passkeyCredentialId}}/revoke
+  body: none
+  auth: inherit
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

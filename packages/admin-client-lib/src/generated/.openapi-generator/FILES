@@ -66,5 +66,8 @@ models/WalletAddressCreate.ts
 models/WalletAddressCreateResponse.ts
 models/WalletAddressKeyCreateResponse.ts
 models/WalletAddressObject.ts
+models/WalletAddressPasskey.ts
+models/WalletAddressPasskeyCreate.ts
+models/WalletAddressPasskeysResponse.ts
 models/index.ts
 runtime.ts

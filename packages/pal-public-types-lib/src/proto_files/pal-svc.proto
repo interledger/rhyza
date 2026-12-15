@@ -14,6 +14,9 @@ service PalGrpc {
   rpc AddWalletAddressKey(PbAddWalletAddressKeyRequest) returns (PbAddWalletAddressKeyResponse);
   rpc GetWalletAddressKeys(PbGetWalletAddressKeysRequest) returns (PbGetWalletAddressKeysResponse);
   rpc RevokeWalletAddressKey(PbRevokeWalletAddressKeyRequest) returns (google.protobuf.Empty);
+  rpc AddWalletAddressPasskey(PbAddWalletAddressPasskeyRequest) returns (google.protobuf.Empty);
+  rpc GetWalletAddressPasskeys(PbGetWalletAddressPasskeysRequest) returns (PbGetWalletAddressPasskeysResponse);
+  rpc RevokeWalletAddressPasskey(PbRevokeWalletAddressPasskeyRequest) returns (google.protobuf.Empty);
 
   rpc ResolveWalletAddressByAlias(PbResolveWalletAddressByAliasRequest) returns (PbResolveWalletAddressByAliasResponse);
   rpc CreateWalletAddressAlias(PbCreateWalletAddressAliasRequest) returns (google.protobuf.Empty);
@@ -157,6 +160,37 @@ message PbGetWalletAddressKeysResponse {
 message PbRevokeWalletAddressKeyRequest {
   string wallet_address_id = 1;
   string key_id = 2;
+}
+
+message PbAddWalletAddressPasskeyRequest {
+  string wallet_address_id = 1;
+  string credential_id = 2;
+  string public_key = 3;
+  string rp_id = 4;
+  repeated string transports = 5;
+}
+
+message PbWalletAddressPasskey {
+  string wallet_address_id = 1;
+  string credential_id = 2;
+  string public_key = 3;
+  string rp_id = 4;
+  repeated string transports = 5;
+  bool revoked = 6;
+  optional int64 revoked_at = 7;
+}
+
+message PbGetWalletAddressPasskeysRequest {
+  string wallet_address_id = 1;
+}
+
+message PbGetWalletAddressPasskeysResponse {
+  repeated PbWalletAddressPasskey passkeys = 1;
+}
+
+message PbRevokeWalletAddressPasskeyRequest {
+  string wallet_address_id = 1;
+  string credential_id = 2;
 }
 
 /*

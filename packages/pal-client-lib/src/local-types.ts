@@ -82,3 +82,7 @@ export class PalClientWalletAddressKeyNotFoundError extends Error {}
 export class PalClientWalletAddressKeyAlreadyRevokedError extends Error {}
 export class PalClientDuplicateWalletAddressKeyError extends Error {}
 export class PalClientInvalidWalletAddressJwkError extends Error {}
+export class PalClientDuplicateWalletAddressPasskeyError extends Error {}
+export class PalClientInvalidWalletAddressPasskeyError extends Error {}
+export class PalClientWalletAddressPasskeyNotFoundError extends Error {}
+export class PalClientWalletAddressPasskeyAlreadyRevokedError extends Error {}
