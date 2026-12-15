@@ -8,6 +8,7 @@ import {
 } from 'payments-domain-lib';
 
 import type { IRemotePaymentIntentDetails } from 'payments-domain-lib';
+import type { IGrantedIncomingPaymentReader } from './granted-incoming-payment-reader';
 
 type IncomingPaymentAmount = {
   value: string;
@@ -15,27 +16,37 @@ type IncomingPaymentAmount = {
   assetScale: number;
 };
 
-type IncomingPaymentWithoutAccessToken = {
+type IncomingPayment = {
   id: string;
   completed: boolean;
   createdAt: string;
   receivedAmount: IncomingPaymentAmount;
   incomingAmount?: IncomingPaymentAmount;
   expiresAt?: string;
-  authServer: string;
   methods: {
-    type: 'ilp';
+    type: string;
     ilpAddress: string;
     sharedSecret: string;
   }[];
 };
 
-// TODO: Consider replacing fetch with the open-payments-node client.
-// That would require either: (a) key pair initialization for authenticated
-// requests, or (b) the remote server exposing asset details on the public
-// incoming payment endpoint (e.g., excluding only receiver wallet address).
-// Ideally we shouldn't need to make an authenticated request for this.
+/**
+ * What a read without a token returns. A Rhyza answers with the whole incoming
+ * payment. Open Payments only asks for `receivedAmount` and `authServer`.
+ */
+type PublicIncomingPayment =
+  | (IncomingPayment & { authServer?: string })
+  | { authServer?: string; methods?: undefined };
+
+/**
+ * Reads without a token first, and with a grant only when that answer has no
+ * `methods`. Without a `grantedReader`, only the public read is possible.
+ */
 export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
+  constructor(
+    private readonly _grantedReader?: IGrantedIncomingPaymentReader
+  ) {}
+
   async fetchPaymentIntent(url: string): Promise<IRemotePaymentIntentDetails> {
     const response = await fetch(url, {
       headers: { Accept: 'application/json' }
@@ -47,7 +58,11 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
       );
     }
 
-    const data = (await response.json()) as IncomingPaymentWithoutAccessToken;
+    const answer = (await response.json()) as PublicIncomingPayment;
+    const data: IncomingPayment =
+      answer.methods === undefined
+        ? await this._readWithGrant(url, answer.authServer)
+        : answer;
 
     const ilpMethod = data.methods?.find((method) => method.type === 'ilp');
     if (!ilpMethod?.sharedSecret) {
@@ -89,5 +104,22 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
       destinationIlpAddress: ilpMethod.ilpAddress,
       sharedSecret: ilpMethod.sharedSecret
     };
+  }
+
+  private async _readWithGrant(
+    url: string,
+    authServer: string | undefined
+  ): Promise<IncomingPayment> {
+    if (!authServer) {
+      throw new Error(
+        `Remote incoming payment ${url} has no methods and names no authServer`
+      );
+    }
+    if (!this._grantedReader) {
+      throw new Error(
+        `Remote incoming payment ${url} needs a grant, and no Open Payments client is configured`
+      );
+    }
+    return await this._grantedReader.read(url, authServer);
   }
 }
