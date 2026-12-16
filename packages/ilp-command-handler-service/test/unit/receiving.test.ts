@@ -654,6 +654,51 @@ describe('IlpCommandHandler — remote quote receiving', () => {
     assert.equal(sent.payload.packetId, 'packet-pay-2');
   });
 
+  test('a fulfill command delivered twice is reported sent again, and dispatched once', async () => {
+    const { producer, consumer, credentials, fake } = await startedHandler();
+    const resolved = await fake.resolveStreamCredentials(
+      credentials.ilpAddress
+    );
+    assert.ok(resolved);
+    const { data, executionCondition } = fulfillablePrepareData(
+      resolved.sharedSecret
+    );
+    await consumer.deliver([
+      inboundProbe(credentials.ilpAddress, {
+        packetId: 'packet-pay-twice',
+        data,
+        executionCondition
+      })
+    ]);
+    producer.sent.length = 0;
+    const fulfill = () =>
+      new FulfillInboundPaymentCmd({
+        peerId: 'peer-1',
+        packetId: 'packet-pay-twice',
+        paymentIntentId: PAYMENT_INTENT_ID,
+        inboundPaymentId: 'rp-1',
+        requestId: 'req-1',
+        receiveAmount: '100',
+        receiveAssetCode: 'USD',
+        receiveAssetScale: 2
+      });
+
+    await consumer.deliver([fulfill()]);
+    await consumer.deliver([fulfill()]);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [
+        DispatchFulfillPacketCmd.name,
+        ILPPaymentFulfillmentSentEvent.name,
+        ILPPaymentFulfillmentSentEvent.name
+      ]
+    );
+    const repeated = producer.sent[2] as ILPPaymentFulfillmentSentEvent;
+    assert.equal(repeated.payload.inboundPaymentId, 'rp-1');
+    assert.equal(repeated.payload.paymentIntentId, PAYMENT_INTENT_ID);
+  });
+
   test('fulfill after FX puts Payments receive amount in STREAM prepareAmount', async () => {
     const { producer, consumer, credentials, fake } = await startedHandler();
     const resolved = await fake.resolveStreamCredentials(

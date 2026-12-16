@@ -772,6 +772,24 @@ export class IlpPeerAggregate {
       return fail('packet_not_found', payload.inboundPaymentId);
     }
 
+    const sent = () => [
+      new ILPPaymentFulfillmentSentEvent({
+        peerId: payload.peerId,
+        packetId: payload.packetId,
+        paymentIntentId: payload.paymentIntentId,
+        paymentId: stored.paymentId,
+        inboundPaymentId: payload.inboundPaymentId,
+        fulfilledAt: new Date().toISOString(),
+        requestId: payload.requestId
+      })
+    ];
+
+    // A command delivered again. Reporting a failure would release the money
+    // of a packet that was fulfilled.
+    if (stored.state === 'FULFILLED') {
+      return sent();
+    }
+
     if (stored.state !== 'PENDING') {
       return fail(`packet_${stored.state.toLowerCase()}`, stored.paymentId);
     }
@@ -832,17 +850,7 @@ export class IlpPeerAggregate {
     const fulfilled = PacketCorrelation.fromObject(stored).fulfill().toObject();
     await this.peerRepo.updatePacket(fulfilled);
 
-    return [
-      new ILPPaymentFulfillmentSentEvent({
-        peerId: payload.peerId,
-        packetId: payload.packetId,
-        paymentIntentId: payload.paymentIntentId,
-        paymentId: stored.paymentId,
-        inboundPaymentId: payload.inboundPaymentId,
-        fulfilledAt: new Date().toISOString(),
-        requestId: payload.requestId
-      })
-    ];
+    return sent();
   }
 
   private async handleRejectInboundPayment(
