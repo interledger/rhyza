@@ -487,6 +487,45 @@ describe('IlpEventHandler', () => {
     });
   }
 
+  // The peer only gets a code, so the log is where the reason can be found.
+  for (const [event, reason] of [
+    [
+      new InboundPaymentValidationFailedEvent(
+        {
+          paymentIntentId: 'intent-1',
+          inboundPaymentId: 'rp-1',
+          packetId: 'packet-in-1',
+          peerId: 'peer-1',
+          errorName: 'RatesError',
+          errorType: 'FailedPrecondition',
+          message: 'Could not get FX rate'
+        },
+        'req-1'
+      ),
+      'Could not get FX rate'
+    ],
+    [
+      new InboundPaymentReserveFailedEvent(stepFailedPayload()),
+      'Insufficient liquidity'
+    ]
+  ] as const) {
+    test(`logs why a packet is rejected on ${event.msgName}`, async () => {
+      const consumer = new MockConsumer();
+      const logger = new ConsoleLogger();
+      const logged: unknown[] = [];
+      logger.debug = (message: unknown) => {
+        logged.push(message);
+      };
+      await new IlpEventHandler(consumer, new MockProducer(), logger).start();
+
+      await consumer.deliver([event]);
+
+      assert.equal(logged.length, 1);
+      assert.match(String(logged[0]), /packet-in-1/);
+      assert.ok(String(logged[0]).includes(reason), String(logged[0]));
+    });
+  }
+
   test('ignores InboundPaymentFailedEvent', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();

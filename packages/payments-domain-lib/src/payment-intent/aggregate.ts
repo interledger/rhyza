@@ -1799,11 +1799,12 @@ export class PaymentIntentAggregate {
         );
       }
 
-      // Before the PAL lookups below, which can fail for a redelivered packet.
-      paymentIntent.assertNewInboundPayment({
+      const sourceAmount = BigInt(cmd.payload.sourceAmount);
+      paymentIntent.assertCanReceive({
         id: inboundPaymentId,
         packetId,
-        peerId
+        peerId,
+        sourceAmount
       });
 
       // Peer asset is resolved from PAL by peerId (prefetched into peersById),
@@ -1837,7 +1838,7 @@ export class PaymentIntentAggregate {
         peerId,
         peerAssetCode,
         peerAssetScale,
-        sourceAmount: BigInt(cmd.payload.sourceAmount),
+        sourceAmount,
         fxRate,
         expiresAt: cmd.payload.expiresAt
           ? new Date(cmd.payload.expiresAt)

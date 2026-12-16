@@ -1822,15 +1822,19 @@ export class PaymentIntent implements IPaymentIntent {
   }
 
   /**
-   * Throws DuplicatePaymentIdError when the packet already has an inbound
-   * payment. Check it before anything else that can refuse the packet: a
+   * Throws when the packet can't be taken, whatever its peer's asset or rate.
+   * Check it before looking those up: a failed lookup tells the sender to
+   * retry, which can't help here.
+   *
+   * A packet that already has an inbound payment comes first. Any other
    * refusal is rejected to the peer, and a Reject for a redelivered packet
    * would settle its first delivery.
    */
-  assertNewInboundPayment(args: {
+  assertCanReceive(args: {
     id: string;
     packetId: string;
     peerId: string;
+    sourceAmount: bigint;
   }): void {
     const { id, packetId, peerId } = args;
 
@@ -1849,6 +1853,30 @@ export class PaymentIntent implements IPaymentIntent {
     ) {
       throw new DuplicatePaymentIdError(
         `Packet ${packetId} from peer ${peerId} already has an inbound payment for ${this.id} payment intent`
+      );
+    }
+
+    if (this._destination !== 'LOCAL') {
+      throw new PaymentIntentInvalidState(
+        'Payment intent destination must be local to receive a payment'
+      );
+    }
+
+    if (this.state !== 'CREATED') {
+      throw new PaymentIntentInvalidState(
+        `Payment intent is in an invalid state for receiving payment: ${this.state}`
+      );
+    }
+
+    if (this.isExpired) {
+      throw new PaymentIntentExpired(
+        `Payment intent is expired at: ${this.expiresAt.toISOString()}`
+      );
+    }
+
+    if (args.sourceAmount <= 0n) {
+      throw new InvalidPaymentAmountError(
+        `Inbound payment ${id} must have a positive sourceAmount`
       );
     }
   }
@@ -1875,31 +1903,7 @@ export class PaymentIntent implements IPaymentIntent {
       ledgerTransferId
     } = args;
 
-    this.assertNewInboundPayment({ id, packetId, peerId });
-
-    if (this._destination !== 'LOCAL') {
-      throw new PaymentIntentInvalidState(
-        'Payment intent destination must be local to receive a payment'
-      );
-    }
-
-    if (this.state !== 'CREATED') {
-      throw new PaymentIntentInvalidState(
-        `Payment intent is in an invalid state for receiving payment: ${this.state}`
-      );
-    }
-
-    if (this.isExpired) {
-      throw new PaymentIntentExpired(
-        `Payment intent is expired at: ${this.expiresAt.toISOString()}`
-      );
-    }
-
-    if (args.sourceAmount <= 0n) {
-      throw new InvalidPaymentAmountError(
-        `Inbound payment ${id} must have a positive sourceAmount`
-      );
-    }
+    this.assertCanReceive(args);
 
     const receiveAmount = this.convertPeerAmount({
       sourceAmount: args.sourceAmount,

@@ -174,7 +174,7 @@ export class IlpEventHandler {
           return undefined;
         }
         this._logger.debug(
-          `Packet ${payload.packetId} refused for ${payload.paymentIntentId} (${payload.errorName}); dispatching reject`
+          `Packet ${payload.packetId} refused for ${payload.paymentIntentId} (${payload.errorName}: ${payload.message}); dispatching reject`
         );
         return new RejectInboundPaymentCmd({
           peerId: payload.peerId,
@@ -185,7 +185,6 @@ export class IlpEventHandler {
           rejectCode: FINAL_VALIDATION_ERRORS.has(payload.errorName)
             ? REJECT_CODE_FINAL
             : undefined,
-          rejectMessage: payload.message,
           overIncomingAmount: payload.overIncomingAmount
         });
       }
@@ -194,7 +193,7 @@ export class IlpEventHandler {
       case InboundPaymentFulfillFailedEvent.name: {
         const payload = message.payload as InboundPaymentStepFailedPayload;
         this._logger.debug(
-          `${message.msgName} for packet ${payload.packetId}; dispatching reject`
+          `${message.msgName} for packet ${payload.packetId} (${payload.reason}); dispatching reject`
         );
         return new RejectInboundPaymentCmd({
           peerId: payload.peerId,
