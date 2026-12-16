@@ -17,6 +17,7 @@ const SPC: ISpcInteraction = {
     icon: 'https://wallet.example/icon.png'
   },
   payeeName: 'Shop',
+  payeeOrigin: ORIGIN,
   total: { currency: 'USD', value: '5.00' }
 };
 
@@ -25,13 +26,13 @@ const alice = new SpcAuthenticator('cred1', RP_ID);
 function assertRejected(
   assertion: ISpcAssertion,
   message: RegExp,
-  clientOrigin: string | undefined = ORIGIN,
-  passkeys = [alice.passkey]
+  passkeys = [alice.passkey],
+  spc = SPC
 ) {
-  return assert.rejects(
-    verifySpcAssertion(assertion, SPC, passkeys, clientOrigin),
-    { name: 'InvalidInteractionError', message }
-  );
+  return assert.rejects(verifySpcAssertion(assertion, spc, passkeys), {
+    name: 'InvalidInteractionError',
+    message
+  });
 }
 
 describe('verifySpcAssertion', () => {
@@ -39,19 +40,17 @@ describe('verifySpcAssertion', () => {
     it(`accepts a valid ${alg} assertion`, async () => {
       const authenticator = new SpcAuthenticator('cred2', RP_ID, alg);
 
-      await verifySpcAssertion(
-        authenticator.sign(SPC),
-        SPC,
-        [alice.passkey, authenticator.passkey],
-        ORIGIN
-      );
+      await verifySpcAssertion(authenticator.sign(SPC), SPC, [
+        alice.passkey,
+        authenticator.passkey
+      ]);
     });
 
     it(`rejects an ${alg} assertion signed with another key`, async () => {
       const authenticator = new SpcAuthenticator('cred1', RP_ID, alg);
       const other = new SpcAuthenticator('cred1', RP_ID, alg);
 
-      await assertRejected(other.sign(SPC), /signature/i, ORIGIN, [
+      await assertRejected(other.sign(SPC), /signature/i, [
         authenticator.passkey
       ]);
     });
@@ -69,19 +68,67 @@ describe('verifySpcAssertion', () => {
         payment: { instrument: { displayName: 'Alice', icon } }
       }),
       spc,
-      [alice.passkey],
-      ORIGIN
+      [alice.passkey]
     );
   });
 
-  it('accepts any origin when the origin of the client is not known', async () => {
-    await verifySpcAssertion(
-      alice.sign(SPC, { origin: 'https://elsewhere.example' }),
-      SPC,
-      [alice.passkey],
-      undefined
-    );
+  describe('with a declared frame origin', () => {
+    const FRAME = 'https://psp.example';
+    const framed = { ...SPC, frameOrigin: FRAME };
+
+    it('accepts SPC run in the declared iframe', async () => {
+      await verifySpcAssertion(
+        alice.sign(framed, {
+          origin: FRAME,
+          topOrigin: ORIGIN,
+          // As browsers set it for WebAuthn in a cross-origin iframe.
+          clientData: { crossOrigin: true, topOrigin: ORIGIN }
+        }),
+        framed,
+        [alice.passkey]
+      );
+    });
+
+    it('accepts SPC run in the top-level page', async () => {
+      await verifySpcAssertion(alice.sign(framed), framed, [alice.passkey]);
+    });
+
+    it('rejects SPC run in another iframe', () =>
+      assertRejected(
+        alice.sign(framed, {
+          origin: 'https://evil.example',
+          topOrigin: ORIGIN
+        }),
+        /origin/,
+        [alice.passkey],
+        framed
+      ));
+
+    it('rejects SPC run on another top-level page', () =>
+      assertRejected(
+        alice.sign(framed, {
+          origin: FRAME,
+          topOrigin: 'https://evil.example'
+        }),
+        /origin/,
+        [alice.passkey],
+        framed
+      ));
   });
+
+  it('rejects SPC run in an iframe that was not declared', () =>
+    assertRejected(
+      alice.sign(SPC, { origin: 'https://psp.example', topOrigin: ORIGIN }),
+      /origin/
+    ));
+
+  it('rejects a cross-origin WebAuthn top origin other than the declared one', () =>
+    assertRejected(
+      alice.sign(SPC, {
+        clientData: { crossOrigin: true, topOrigin: 'https://evil.example' }
+      }),
+      /origin/
+    ));
 
   const payment = /payment details/;
   const tampered: [string, SignOptions, RegExp][] = [
@@ -96,7 +143,12 @@ describe('verifySpcAssertion', () => {
       payment
     ],
     ['payee name', { payment: { payeeName: 'Other' } }, payment],
-    ['payee origin', { payment: { payeeOrigin: ORIGIN } }, payment],
+    [
+      'payee origin',
+      { payment: { payeeOrigin: 'https://evil.example' } },
+      payment
+    ],
+    ['missing payee origin', { payment: { payeeOrigin: undefined } }, payment],
     ['payment RP ID', { payment: { rpId: 'other.example' } }, payment],
     [
       'instrument name',
@@ -158,11 +210,9 @@ describe('verifySpcAssertion', () => {
 
   it('rejects a passkey that was not offered', () => {
     const other = new SpcAuthenticator('cred3', RP_ID);
-    return assertRejected(other.sign(SPC), /not offered/, ORIGIN, [
-      other.passkey
-    ]);
+    return assertRejected(other.sign(SPC), /not offered/, [other.passkey]);
   });
 
   it('rejects an offered passkey that was revoked since', () =>
-    assertRejected(alice.sign(SPC), /not offered/, ORIGIN, []));
+    assertRejected(alice.sign(SPC), /not offered/, []));
 });

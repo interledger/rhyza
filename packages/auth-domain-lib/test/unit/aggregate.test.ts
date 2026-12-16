@@ -852,6 +852,7 @@ describe('GrantAggregate.handleBatch', () => {
             ],
             interact: {
               start,
+              spc: { origin: 'https://shop.example' },
               ...(finishUri && {
                 finish: { method: 'redirect', uri: finishUri, nonce: 'nonce' }
               })
@@ -987,7 +988,7 @@ describe('GrantAggregate.handleBatch', () => {
         assertInvalidInteraction(events[0]);
       });
 
-      it('only accepts the origin of the finish URI', async () => {
+      it('only accepts the origin the client declared', async () => {
         const spc = await setup();
 
         const { events } = await spc.aggregate.handleBatch([

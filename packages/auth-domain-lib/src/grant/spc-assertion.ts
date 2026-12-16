@@ -46,6 +46,7 @@ function assertPaymentMatches(
   const shown = {
     rpId: payment.rpId,
     payeeName: payment.payeeName,
+    payeeOrigin: payment.payeeOrigin,
     total: { currency: total.currency, value: total.value },
     instrument: {
       displayName: instrument.displayName,
@@ -55,14 +56,13 @@ function assertPaymentMatches(
   const issued = {
     rpId: spc.rpId,
     payeeName: spc.payeeName,
+    payeeOrigin: spc.payeeOrigin,
     total: spc.total,
     instrument: { ...spc.instrument, icon: normalizeUrl(spc.instrument.icon) }
   };
   // Details that we never issue, but that the browser would have shown.
   const hasOtherDetails =
-    payment.payeeOrigin ||
-    payment.paymentEntitiesLogos?.length ||
-    instrument.details;
+    payment.paymentEntitiesLogos?.length || instrument.details;
 
   if (hasOtherDetails || !isDeepStrictEqual(shown, issued)) {
     throw new InvalidInteractionError(
@@ -76,13 +76,14 @@ function assertPaymentMatches(
  * https://www.w3.org/TR/secure-payment-confirmation/#sctn-verifying-assertion.
  * The signature counter is not checked, since passkeys are stored without one.
  *
- * @param clientOrigin Origin of the client, if the grant says what it is.
+ * The browser signs the origins that SPC actually ran on, so checking them
+ * against the origins the client declared in `interact.spc` ensures that the
+ * payee origin the browser showed is the site the user was on.
  */
 export async function verifySpcAssertion(
   assertion: ISpcAssertion,
   spc: ISpcInteraction,
-  passkeys: ISpcPasskey[],
-  clientOrigin: string | undefined
+  passkeys: ISpcPasskey[]
 ): Promise<void> {
   const passkey = passkeys.find(
     ({ credentialId }) =>
@@ -95,12 +96,12 @@ export async function verifySpcAssertion(
   const clientData = parseClientData(assertion.response.clientDataJSON);
   assertPaymentMatches(clientData, spc);
 
-  // TODO: the spec does not say yet how to know the origin of a client. A
-  // grant without a finish URI has none, so any origin is accepted for it.
-  const expectedOrigin = clientOrigin ?? clientData.origin;
-  if (clientOrigin && clientData.payment.topOrigin !== clientOrigin) {
+  if (clientData.payment.topOrigin !== spc.payeeOrigin) {
     throw new InvalidInteractionError('SPC was used on an unexpected origin');
   }
+  const expectedOrigin = spc.frameOrigin
+    ? [spc.payeeOrigin, spc.frameOrigin]
+    : spc.payeeOrigin;
 
   let verified: boolean;
   try {
@@ -115,7 +116,7 @@ export async function verifySpcAssertion(
       expectedType: 'payment.get',
       expectedChallenge: spc.challenge,
       expectedOrigin,
-      expectedTopOrigin: clientOrigin ?? clientData.topOrigin,
+      expectedTopOrigin: spc.payeeOrigin,
       expectedRPID: spc.rpId,
       requireUserVerification: true,
       credential: {

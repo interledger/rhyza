@@ -636,12 +636,7 @@ export class GrantAggregate {
 
     const spc = grant.takeSpcInteraction(continueToken, continueId);
     try {
-      await verifySpcAssertion(
-        assertion,
-        spc,
-        account.passkeys,
-        grant.finishUri && new URL(grant.finishUri).origin
-      );
+      await verifySpcAssertion(assertion, spc, account.passkeys);
     } catch (err) {
       // A failed attempt also uses up the challenge. The grant stays pending,
       // so the client can still use the redirect if it was offered.

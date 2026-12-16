@@ -87,7 +87,7 @@ export class SpcAuthenticator {
     spc: Omit<ISpcInteraction, 'expiresAt'>,
     options: SignOptions = {}
   ): ISpcAssertion {
-    const origin = options.origin ?? 'https://shop.example';
+    const origin = options.origin ?? spc.payeeOrigin;
     const clientDataJSON = Buffer.from(
       JSON.stringify({
         type: 'payment.get',
@@ -98,6 +98,7 @@ export class SpcAuthenticator {
           rpId: spc.rpId,
           topOrigin: options.topOrigin ?? origin,
           payeeName: spc.payeeName,
+          payeeOrigin: spc.payeeOrigin,
           total: spc.total,
           instrument: spc.instrument,
           ...options.payment
