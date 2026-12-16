@@ -1,8 +1,9 @@
 // An outgoing payment's send, as the packetizing sender keeps it (RZB-2). A
-// payment goes as one packet unless a packet is refused with F08; then it
-// goes as packets no larger than the F08 named, one at a time, until all of
-// it is sent or a packet fails. No packet offers more than the receiver has
-// room for, as its last reply reported it.
+// payment goes as one packet unless a packet is refused, with F08 or for lack
+// of room at the receiver. Then it goes as smaller packets, one at a time:
+// no larger than the F08 named, and no more than the receiver has room for,
+// as its last reply reported it. It ends when all of it is sent, the receiver
+// is full or a packet fails.
 export const PaymentSendState = {
   SENDING: 'SENDING',
   COMPLETED: 'COMPLETED',
@@ -39,8 +40,10 @@ export interface IPaymentSend {
   // Received, in the receiver's units, from its latest reply that reported
   // them. Taken even when it fell. Absent until a reply reports it.
   receiveRoom?: string;
-  // The best rate a reply showed, as the packet's amount and what arrived
-  // of it. The room is converted to the sender's units at this rate.
+  // The rate the latest reply showed, as the packet's amount and what
+  // arrived of it. The room is converted to the sender's units at this rate.
+  // Not the best rate seen: once the rate fell, packets sized at the old one
+  // would keep arriving as less than the room, down to nothing.
   expectedRate?: { sourceAmount: string; destinationAmount: string };
   // Packets sent again, smaller, after the receiver refused one for lack of
   // room, since the last fulfilled one. Bounds a receiver whose room keeps
@@ -101,25 +104,28 @@ export function receiverIsFull(send: IPaymentSend): boolean {
   return roomInSourceUnits(send) === 0n;
 }
 
-// The most the sender may offer so that what arrives, at the expected rate,
-// is no more than the receiver's room. Hops round down, so it is the
-// largest amount x with floor(x * destination / source) <= room: rounding
-// further down could leave the last units of room unreachable. Undefined
-// while no reply has reported a room and a rate.
+// The least the sender may offer that fills the receiver's room at the
+// expected rate, or comes as near as its units allow without passing it.
+// Hops round down, so several amounts can arrive as the same one; anything
+// above the least is paid by the sender and never reaches the receiver. With
+// no room it is 0 whatever the rate: a small packet could still arrive as 0,
+// which a full receiver takes. Undefined while no reply has reported a room,
+// or a rate to convert it at.
 function roomInSourceUnits(send: IPaymentSend): bigint | undefined {
-  if (send.receiveRoom === undefined || send.expectedRate === undefined) {
-    return undefined;
-  }
+  if (send.receiveRoom === undefined) return undefined;
   const room = BigInt(send.receiveRoom);
+  if (room === 0n) return 0n;
+  if (send.expectedRate === undefined) return undefined;
   const source = BigInt(send.expectedRate.sourceAmount);
   const destination = BigInt(send.expectedRate.destinationAmount);
   if (destination === 0n) return undefined;
-  return ((room + 1n) * source - 1n) / destination;
+  const fills = (room * source + destination - 1n) / destination;
+  const arrives = (fills * destination) / source;
+  return arrives > room ? fills - 1n : fills;
 }
 
 // What a reply to one of the payment's packets tells the sender, refused or
-// fulfilled: the receiver's room, when it reports it, and the rate, which
-// the sender keeps when it is the best it saw.
+// fulfilled: the receiver's room, when it reports it, and the rate.
 export function recordReply(
   send: IPaymentSend,
   packetAmount: bigint,
@@ -135,21 +141,13 @@ export function recordReply(
     next = { ...next, receiveRoom: (room > 0n ? room : 0n).toString() };
   }
   if (reply.prepareAmount !== undefined && packetAmount > 0n) {
-    const arrived = BigInt(reply.prepareAmount);
-    const best = next.expectedRate;
-    if (
-      best === undefined ||
-      arrived * BigInt(best.sourceAmount) >
-        BigInt(best.destinationAmount) * packetAmount
-    ) {
-      next = {
-        ...next,
-        expectedRate: {
-          sourceAmount: packetAmount.toString(),
-          destinationAmount: arrived.toString()
-        }
-      };
-    }
+    next = {
+      ...next,
+      expectedRate: {
+        sourceAmount: packetAmount.toString(),
+        destinationAmount: reply.prepareAmount
+      }
+    };
   }
   return next;
 }

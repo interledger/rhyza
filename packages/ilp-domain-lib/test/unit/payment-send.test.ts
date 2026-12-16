@@ -111,7 +111,7 @@ describe('a payment send', () => {
 });
 
 // RZB-2, RZB-3: the receiver's room, Receive Max less Total Received, in
-// its units, converted to the sender's at the best rate a reply showed.
+// its units, converted to the sender's at the rate the latest reply showed.
 describe("a payment send and the receiver's room", () => {
   const room = (receiveMax: string, totalReceived: string) => ({
     receiveMax,
@@ -124,12 +124,44 @@ describe("a payment send and the receiver's room", () => {
   });
 
   it('caps a packet at the room, at the rate the reply showed', () => {
-    // 100 arrived as 50: 40 of room takes 81, which arrives as 40.
+    // 100 arrived as 50: 80 arrives as 40. So would 81, but the sender would
+    // pay the odd unit for nothing.
     const replied = recordReply(send(), 100n, {
       prepareAmount: '50',
       ...room('90', '50')
     });
-    assert.equal(nextPacket(replied)?.amount, 81n);
+    assert.equal(nextPacket(replied)?.amount, 80n);
+  });
+
+  it('offers the least that fills the room when the units do not divide', () => {
+    // 3 arrived as 2: 4 of room takes 6, and 5 takes 8, which arrives as 5.
+    const rate = { prepareAmount: '2' };
+    const even = recordReply(send(), 3n, { ...rate, ...room('4', '0') });
+    assert.equal(nextPacket(even)?.amount, 6n);
+    const odd = recordReply(send(), 3n, { ...rate, ...room('5', '0') });
+    assert.equal(nextPacket(odd)?.amount, 8n);
+  });
+
+  it('is full with no room, when one unit of the receiver is many of the sender', () => {
+    // Scale 9 to scale 2: up to 9999999 would arrive as 0.
+    const replied = recordReply(send({ amount: '50000000' }), 20_000_000n, {
+      prepareAmount: '2',
+      ...room('2', '2')
+    });
+    assert.equal(receiverIsFull(replied), true);
+    assert.equal(nextPacket(replied)?.amount, 0n);
+  });
+
+  it('is full with no room, even before a reply shows a rate', () => {
+    assert.equal(
+      receiverIsFull(recordReply(send(), 10n, room('5', '5'))),
+      true
+    );
+    const nothingArrived = recordReply(send(), 10n, {
+      prepareAmount: '0',
+      ...room('5', '5')
+    });
+    assert.equal(receiverIsFull(nothingArrived), true);
   });
 
   it('converts the room to the most that arrives within it, never less', () => {
@@ -150,16 +182,16 @@ describe("a payment send and the receiver's room", () => {
     assert.equal(nextPacket(narrow)?.amount, 20n);
   });
 
-  it('keeps the best rate a reply showed', () => {
-    const good = recordReply(send(), 10n, {
+  it('takes the latest rate, better or worse', () => {
+    const first = recordReply(send(), 10n, {
       prepareAmount: '20',
-      ...room('1000', '0')
+      ...room('100', '0')
     });
-    const worse = recordReply(good, 10n, { prepareAmount: '10' });
-    assert.deepEqual(worse.expectedRate, {
-      sourceAmount: '10',
-      destinationAmount: '20'
-    });
+    assert.equal(nextPacket(first)?.amount, 50n);
+    const worse = recordReply(first, 10n, { prepareAmount: '10' });
+    assert.equal(nextPacket(worse)?.amount, 100n);
+    const better = recordReply(worse, 10n, { prepareAmount: '40' });
+    assert.equal(nextPacket(better)?.amount, 25n);
   });
 
   it('is full once the room takes less than one unit of the sender', () => {

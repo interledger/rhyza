@@ -81,8 +81,10 @@ import { IPeer, IPeerRepository } from './interfaces';
 // unfulfillable probe, so it is the sole marker of an inbound quote request.
 // F99 is the quote response we send back after Payments returns an amount, and
 // the refusal of a packet that would pass the payment intent's incomingAmount;
-// inbound it means the peer closed the connection, which is a refusal and
-// must not be mistaken for a probe. T00 is the generic temporary reject
+// on an inbound prepare it means the peer closed the connection, which is a
+// refusal and must not be mistaken for a probe. As the answer to a payment
+// packet of ours, it can be that same refusal from the receiver, with the
+// room it has left (RZB-3). T00 is the generic temporary reject
 // (inactive peer, quote calc failure, post-accept receive fail). F06 / F03
 // are final: bad STREAM credentials / invalid amount. R00 is wire timeout.
 // F00 refuses a prepare whose packet id we already hold for another peer

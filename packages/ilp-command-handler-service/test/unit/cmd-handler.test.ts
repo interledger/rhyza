@@ -2520,6 +2520,78 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(failed.payload.sentAmount, '40');
   });
 
+  test('a full receiver with a coarser scale ends the payment, instead of taking packets that arrive as nothing', async () => {
+    // Scale 9 to scale 2: 10000000 arrives as 1, and anything less as 0,
+    // which the receiver takes even with no room.
+    const started = await startPayment({
+      amount: '50000000',
+      minDestinationAmount: '5'
+    });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(50_000_000n, 20_000_000n)
+    );
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '2',
+      receiveMax: '2',
+      totalReceived: '2'
+    });
+
+    assert.equal(
+      packets(started).length,
+      2,
+      'no packet after the room ran out'
+    );
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '20000000');
+  });
+
+  test('a packet resized to a coarser receiver fits at once, although what arrived was rounded down', async () => {
+    // Scale 9 to scale 2: 355000000 is 35.5 of the receiver's units, and
+    // arrives as 35. The room is 20.
+    const started = await startPayment({
+      amount: '355000000',
+      minDestinationAmount: '35'
+    });
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '20',
+      totalReceived: '0'
+    });
+
+    const arrives = BigInt(latest(started).payload.amount) / 10_000_000n;
+    assert.equal(arrives, 20n);
+    assert.equal(outcome(started), undefined);
+  });
+
+  test('when the rate falls, the next packet is sized at the new rate', async () => {
+    // Scale 9 to scale 2. The first packet arrives at 1 for 10000000, the
+    // next at 1% less. 1 of room is left, which 10000000 no longer reaches:
+    // it would arrive as 0, again and again.
+    const started = await startPayment({
+      amount: '500000000',
+      minDestinationAmount: '49'
+    });
+    await refuseForRoom(started, latest(started), {
+      arrived: '50',
+      receiveMax: '20',
+      totalReceived: '0'
+    });
+    assert.equal(latest(started).payload.amount, '200000000');
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '19',
+      receiveMax: '20',
+      totalReceived: '19'
+    });
+
+    const arrives =
+      (BigInt(latest(started).payload.amount) * 99n) / 1_000_000_000n;
+    assert.equal(arrives, 1n);
+  });
+
   test('a packet refused with F99 for less room goes again within it, and the payment carries on', async () => {
     const started = await startPayment({ amount: '35' });
     // Something else took from the incoming payment: 20 is left, not 35.
