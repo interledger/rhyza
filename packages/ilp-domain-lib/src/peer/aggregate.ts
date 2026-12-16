@@ -834,6 +834,7 @@ export class IlpPeerAggregate {
 
     // An error here is thrown on, so the command comes again: the fulfill may
     // have been sent, and reporting a failure would release the packet's money.
+    // A peer that gets it twice matches both to one packet, by its id.
     await this.peeringClient.dispatchFulfill({
       peerId: payload.peerId,
       packetId: payload.packetId,
