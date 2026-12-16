@@ -95,6 +95,12 @@ message GrantRequest {
 	repeated string start = 4;
 	GrantRequestFinish finish = 5;
 	SignatureData signature_data = 6;
+	optional SpcOrigins spc = 7;
+}
+
+message SpcOrigins {
+	string origin = 1;
+	optional string frame_origin = 2;
 }
 
 message CreateGrantResponse {
@@ -121,6 +127,7 @@ message SpcInteraction {
 	string payee_name = 6;
 	string total_currency = 7;
 	string total_value = 8;
+	string payee_origin = 9;
 }
 
 message GetGrantRequest {

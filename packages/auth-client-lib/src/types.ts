@@ -44,8 +44,14 @@ export interface GrantFinish {
   nonce: string;
 }
 
+export interface GrantSpcOrigins {
+  origin: string;
+  frameOrigin?: string;
+}
+
 export interface BaseCreateGrantOptions {
   finish?: GrantFinish;
+  spc?: GrantSpcOrigins;
   subjectIds?: SubjectId[];
   access?: AccessItem[];
   start: string[];
@@ -115,6 +121,7 @@ export interface SpcInteractionResult {
   credentialIds: string[];
   instrument: { displayName: string; icon: string };
   payeeName: string;
+  payeeOrigin: string;
   total: { currency: string; value: string };
 }
 
