@@ -9,16 +9,19 @@ import {
   Ledger,
   LedgerAccountsCreatedStateEvent,
   LedgerSnapshotEvent,
-  LedgerStateEvent
+  LedgerStateEvent,
+  RejectTransferCmd
 } from 'pal-domain-lib';
 import {
   LedgerAccountsCreatedStateEventSerde,
-  LedgerSnapshotSerde
+  LedgerSnapshotSerde,
+  RejectTransferCmdSerde
 } from 'pal-implementations-lib';
 
 const factory = MessageSerializationFactory.instance()
   .register(new LedgerSnapshotSerde())
-  .register(new LedgerAccountsCreatedStateEventSerde());
+  .register(new LedgerAccountsCreatedStateEventSerde())
+  .register(new RejectTransferCmdSerde());
 
 async function ledgerWithPeer(): Promise<Ledger> {
   const ledger = Ledger.CreateNewLedger(
@@ -45,7 +48,9 @@ async function ledgerWithPeer(): Promise<Ledger> {
 
 // JSON is what the services write; protobuf is registered beside it.
 for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
-  const roundTrip = <T extends LedgerStateEvent | LedgerSnapshotEvent>(
+  const roundTrip = <
+    T extends LedgerStateEvent | LedgerSnapshotEvent | RejectTransferCmd
+  >(
     msg: T
   ): T => {
     msg.msgDataFormat = format;
@@ -76,5 +81,26 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
         peerIds
       );
     }
+  });
+
+  test(`${format}: a reject keeps the amount it keeps (RZB-2)`, () => {
+    const reject = (extra = {}) =>
+      new RejectTransferCmd('USD', {
+        requestId: 'req-1',
+        transferId: 'xfer-1',
+        transferDirection: 'OUTGOING',
+        paymentIntentId: 'intent-1',
+        paymentId: 'pay-1',
+        ...extra
+      });
+
+    const kept = roundTrip(reject({ keptAmount: '20', keptAmountScale: 9 }));
+    assert.equal(kept.payload.keptAmount, '20');
+    assert.equal(kept.payload.keptAmountScale, 9);
+    assert.equal(kept.payload.transferId, 'xfer-1');
+
+    const plain = roundTrip(reject());
+    assert.equal(plain.payload.keptAmount, undefined);
+    assert.equal(plain.payload.keptAmountScale, undefined);
   });
 }
