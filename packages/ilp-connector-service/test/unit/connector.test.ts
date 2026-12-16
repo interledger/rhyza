@@ -33,8 +33,15 @@ import type { SentWireReply } from './loopback-transport';
 
 class MockProducer implements IMessageProducer {
   readonly sent: IMessage[] = [];
+  // A send whose messages this matches fails, as one Kafka doesn't
+  // acknowledge does, and nothing is produced.
+  failWhen?: (messages: IMessage[]) => boolean;
   async send(message: IMessage | IMessage[]): Promise<IMessageProducerAcks[]> {
-    this.sent.push(...(Array.isArray(message) ? message : [message]));
+    const messages = Array.isArray(message) ? message : [message];
+    if (this.failWhen?.(messages)) {
+      throw new Error('Kafka did not acknowledge the send');
+    }
+    this.sent.push(...messages);
     return [];
   }
   async sendWithoutAcks(message: IMessage | IMessage[]): Promise<void> {
@@ -388,6 +395,130 @@ describe('IlpConnector', () => {
     const cmd = producer.sent[0] as ProcessRejectPacketCmd;
     assert.equal(cmd.payload.rejectCode, 'R00');
     assert.equal(cmd.payload.packetId, 'packet-expired');
+  });
+});
+
+// RHY-287: a response whose command isn't produced must not be lost. The
+// connector throws, so the transport answers the peer's callback with 500,
+// and puts the correlation back, so the peer's retry finds the packet.
+describe('IlpConnector when a command cannot be produced', () => {
+  let producer: MockProducer;
+  let transport: ManualTransport;
+  let correlationStore: InMemoryTransportCorrelationStore;
+  let connector: IlpConnector;
+
+  beforeEach(() => {
+    producer = new MockProducer();
+    transport = new ManualTransport();
+    correlationStore = new InMemoryTransportCorrelationStore();
+    connector = new IlpConnector(producer, transport, correlationStore);
+    connector.init();
+  });
+
+  const fulfill: WireFulfill = {
+    kind: 'FULFILL',
+    packetId: 'packet-1',
+    fulfillment: Buffer.alloc(32, 7).toString('base64'),
+    peerId: 'peer-1'
+  };
+
+  test('a fulfill that fails throws, and its retry is processed as the fulfill, not a late one', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    producer.failWhen = () => true;
+
+    await assert.rejects(
+      transport.triggerResponse(fulfill),
+      /did not acknowledge/
+    );
+    assert.equal(producer.sent.length, 0);
+    assert.equal(
+      await correlationStore.hasOutboundCorrelation('packet-1'),
+      true
+    );
+
+    producer.failWhen = undefined;
+    await transport.triggerResponse(fulfill);
+
+    assert.equal(producer.sent.length, 1);
+    const cmd = producer.sent[0] as ProcessFulfillPacketCmd;
+    assert.equal(cmd.msgName, ProcessFulfillPacketCmd.name);
+    assert.equal(cmd.payload.paymentIntentId, 'intent-1');
+    assert.equal(cmd.payload.fulfillment, fulfill.fulfillment);
+  });
+
+  test('a reject that fails throws, and its retry is processed', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    const reject: WireReject = {
+      kind: 'REJECT',
+      packetId: 'packet-1',
+      rejectCode: 'F99',
+      rejectMessage: 'quote'
+    };
+    producer.failWhen = () => true;
+
+    await assert.rejects(transport.triggerResponse(reject));
+
+    producer.failWhen = undefined;
+    await transport.triggerResponse(reject);
+    assert.equal(producer.sent.length, 1);
+    assert.equal(producer.sent[0].msgName, ProcessRejectPacketCmd.name);
+  });
+
+  test('a fulfill that fails keeps the expiry of its packet, so with no retry it still gets its R00', async () => {
+    await connector.handleConnectorCommands([
+      dispatchPrepare({ expiresAt: new Date(Date.now() - 1).toISOString() })
+    ]);
+    producer.failWhen = () => true;
+    await assert.rejects(transport.triggerResponse(fulfill));
+
+    producer.failWhen = undefined;
+    await connector.processExpiredOutboundPackets();
+
+    assert.equal(producer.sent.length, 1);
+    const cmd = producer.sent[0] as ProcessRejectPacketCmd;
+    assert.equal(cmd.payload.rejectCode, 'R00');
+    assert.equal(cmd.payload.packetId, 'packet-1');
+  });
+
+  test('an R00 that fails is tried again at the next poll, and does not stop the others', async () => {
+    const past = new Date(Date.now() - 1).toISOString();
+    await connector.handleConnectorCommands([
+      dispatchPrepare({ packetId: 'packet-a', expiresAt: past }),
+      dispatchPrepare({ packetId: 'packet-b', expiresAt: past })
+    ]);
+    producer.failWhen = (messages) =>
+      messages.some(
+        (m) => (m as ProcessRejectPacketCmd).payload.packetId === 'packet-a'
+      );
+
+    await assert.rejects(
+      connector.processExpiredOutboundPackets(),
+      /expiry failed for 1 of 2 packets/
+    );
+    assert.deepEqual(
+      producer.sent.map((m) => (m as ProcessRejectPacketCmd).payload.packetId),
+      ['packet-b']
+    );
+
+    producer.failWhen = undefined;
+    await connector.processExpiredOutboundPackets();
+    assert.deepEqual(
+      producer.sent.map((m) => (m as ProcessRejectPacketCmd).payload.packetId),
+      ['packet-b', 'packet-a']
+    );
+  });
+
+  test('if the correlation cannot be put back either, the error of the send is still thrown', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    producer.failWhen = () => true;
+    correlationStore.storeOutboundCorrelation = async () => {
+      throw new Error('store down');
+    };
+
+    await assert.rejects(
+      transport.triggerResponse(fulfill),
+      /did not acknowledge/
+    );
   });
 });
 

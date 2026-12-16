@@ -15,6 +15,7 @@ import {
   ProcessRejectPacketCmd
 } from 'ilp-domain-lib';
 import { ITransportCorrelationStore } from './correlation/store';
+import { OutboundPacketCorrelation } from './correlation/types';
 import { IConnectorTransport, WirePrepare, WireResponse } from './transport';
 
 export class IlpConnector {
@@ -111,17 +112,32 @@ export class IlpConnector {
 
   // Called by OutboundExpiryWorker. Claims due packetIds from the shared
   // store, then takeOutboundCorrelation. If a peer callback already took the
-  // entry, this is a no-op.
+  // entry, this is a no-op. One packet whose R00 can't be produced doesn't
+  // stop the others claimed with it: its correlation is put back, with its
+  // expiry, so a later poll tries it again.
   async processExpiredOutboundPackets(): Promise<void> {
     const packetIds = await this._correlationStore.claimExpiredOutbound(100);
+    const failed: string[] = [];
     for (const packetId of packetIds) {
-      await this._handleWireResponse({
-        kind: 'REJECT',
-        packetId,
-        rejectCode: 'R00',
-        rejectMessage: 'no fulfill/reject callback received before expiry',
-        triggeredBy: this._ilpAddress
-      });
+      try {
+        await this._handleWireResponse({
+          kind: 'REJECT',
+          packetId,
+          rejectCode: 'R00',
+          rejectMessage: 'no fulfill/reject callback received before expiry',
+          triggeredBy: this._ilpAddress
+        });
+      } catch (err) {
+        failed.push(packetId);
+        this._logger.warn(
+          `Expiry of packet ${packetId} failed, it will be tried again: ${(err as Error).message}`
+        );
+      }
+    }
+    if (failed.length > 0) {
+      throw new Error(
+        `expiry failed for ${failed.length} of ${packetIds.length} packets`
+      );
     }
   }
 
@@ -157,6 +173,12 @@ export class IlpConnector {
     );
   }
 
+  // Resolves only once the command it produces is acknowledged, so the
+  // transport answers a peer's callback with 2xx only when a failure can no
+  // longer lose the response (RHY-287). If the command can't be produced,
+  // the correlation taken for it is put back, with its expiry, and the error
+  // is thrown: the peer retries its callback, and finds the packet as
+  // before, or the expiry worker rejects it with R00.
   private async _handleWireResponse(response: WireResponse): Promise<void> {
     this._logger.debug(
       `Wire response — ${response.kind} packet ${response.packetId}` +
@@ -190,6 +212,18 @@ export class IlpConnector {
       return;
     }
 
+    try {
+      await this._producer.send(this._processCommand(response, correlation));
+    } catch (err) {
+      await this._restoreOutboundCorrelation(response.packetId, correlation);
+      throw err;
+    }
+  }
+
+  private _processCommand(
+    response: WireResponse,
+    correlation: OutboundPacketCorrelation
+  ): ProcessFulfillPacketCmd | ProcessRejectPacketCmd {
     const common = {
       peerId: correlation.peerId,
       paymentIntentId: correlation.paymentIntentId,
@@ -197,26 +231,46 @@ export class IlpConnector {
     };
 
     if (response.kind === 'FULFILL') {
-      await this._producer.send(
-        new ProcessFulfillPacketCmd({
-          ...common,
-          fulfilledAt: new Date().toISOString(),
-          fulfillment: response.fulfillment,
-          data: response.data
-        })
-      );
-      return;
+      return new ProcessFulfillPacketCmd({
+        ...common,
+        fulfilledAt: new Date().toISOString(),
+        fulfillment: response.fulfillment,
+        data: response.data
+      });
     }
 
-    await this._producer.send(
-      new ProcessRejectPacketCmd({
-        ...common,
-        rejectCode: response.rejectCode,
-        rejectMessage: response.rejectMessage ?? '',
-        rejectedAt: new Date().toISOString(),
-        data: response.data
-      })
-    );
+    return new ProcessRejectPacketCmd({
+      ...common,
+      rejectCode: response.rejectCode,
+      rejectMessage: response.rejectMessage ?? '',
+      rejectedAt: new Date().toISOString(),
+      data: response.data
+    });
+  }
+
+  // Puts back a correlation taken for a response whose command wasn't
+  // produced, so the peer's retry is matched to the packet again instead of
+  // being taken for a late Fulfill. If that fails too, the retry is recorded
+  // as a late Fulfill, or dropped for a Reject, and the packet waits for
+  // its payment to expire.
+  private async _restoreOutboundCorrelation(
+    packetId: string,
+    correlation: OutboundPacketCorrelation
+  ): Promise<void> {
+    try {
+      await this._correlationStore.storeOutboundCorrelation(
+        packetId,
+        correlation
+      );
+      await this._correlationStore.scheduleOutboundExpiry(
+        packetId,
+        correlation.expiresAt
+      );
+    } catch (err) {
+      this._logger.error(
+        `Could not put back the correlation of packet ${packetId} after its response failed: ${(err as Error).message}`
+      );
+    }
   }
 
   private async _handleInboundPrepare(prepare: WirePrepare): Promise<void> {
