@@ -216,15 +216,23 @@ export class Ledger {
       | CheckBalanceAndReserveTransferCmd
       | CommitTransferCmd
       | RejectTransferCmd,
-    notFound: 'ACCOUNT' | 'PENDING'
+    notFound: 'ACCOUNT' | 'PENDING',
+    errorMessage?: string
   ): void {
     const payload: LedgerHighLevelFailureResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,
       paymentIntentId: cmd.payload.paymentIntentId,
       paymentId: cmd.payload.paymentId,
-      errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`,
-      notFound
+      // A failure with its own message isn't a missing account or transfer,
+      // so it carries no `notFound`: Payments reads `PENDING` as "nothing is
+      // held" (RHY-291), which a refused kept amount doesn't mean.
+      ...(errorMessage === undefined
+        ? {
+            errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`,
+            notFound
+          }
+        : { errorMessage })
     };
 
     const direction = cmd.payload.transferDirection;
@@ -261,9 +269,7 @@ export class Ledger {
     }
 
     this._recordDomainEvent(new eventType(this._id, payload), cmd);
-    this._logger.warn(
-      `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`
-    );
+    this._logger.warn(payload.errorMessage);
   }
 
   // endregion private helpers
@@ -902,7 +908,38 @@ export class Ledger {
       return;
     }
 
+    // The part of an outgoing transfer that was sent stays with the peer
+    // (RZB-2). It can't be more than was reserved.
+    const keptAmount =
+      cmd.payload.keptAmount !== undefined &&
+      cmd.payload.transferDirection === 'OUTGOING'
+        ? this._toLedgerAmount(
+            cmd.payload.keptAmount,
+            cmd.payload.keptAmountScale ?? pendingTransfer.amountScale
+          )
+        : 0n;
+    const payeeClearingAccount =
+      keptAmount > 0n
+        ? this._getAccount(
+            LedgerAccountTypes.PEER_CLEARING_ACCOUNT,
+            pendingTransfer.peerId
+          )
+        : undefined;
+    if (keptAmount > 0n && !payeeClearingAccount) {
+      this._failHighLevelTransaction(cmd, 'ACCOUNT');
+      return;
+    }
+    if (keptAmount < 0n || keptAmount > BigInt(pendingTransfer.amount)) {
+      this._failHighLevelTransaction(
+        cmd,
+        'PENDING',
+        `Kept amount ${keptAmount} is outside the reserved ${pendingTransfer.amount} for ${cmd.msgName}`
+      );
+      return;
+    }
+
     // Note: pendingTransfer amounts are already in ledger scale
+    const now = Date.now();
     this._recordAndApplyStateEvent(
       new LedgerTransactionRecordedStateEvent(this._id, {
         transaction: {
@@ -912,7 +949,7 @@ export class Ledger {
           creditedAccountId: payerClearingAccount.id,
           amount: pendingTransfer.amount,
           amountScale: pendingTransfer.amountScale,
-          timestamp: Date.now(),
+          timestamp: now,
           isReservation: false,
           voidsReservation: true,
           transferId: cmd.payload.transferId,
@@ -920,6 +957,26 @@ export class Ledger {
         }
       })
     );
+
+    if (payeeClearingAccount && keptAmount > 0n) {
+      this._recordAndApplyStateEvent(
+        new LedgerTransactionRecordedStateEvent(this._id, {
+          transaction: {
+            id: crypto.randomUUID(),
+            originatingCommandName: cmd.msgName,
+            debitedAccountId: payerClearingAccount.id,
+            creditedAccountId: payeeClearingAccount.id,
+            amount: keptAmount.toString(),
+            amountScale: pendingTransfer.amountScale,
+            timestamp: now,
+            isReservation: false,
+            voidsReservation: true,
+            transferId: cmd.payload.transferId,
+            peerId: pendingTransfer.peerId
+          }
+        })
+      );
+    }
 
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,

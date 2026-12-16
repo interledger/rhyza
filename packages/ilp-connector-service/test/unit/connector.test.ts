@@ -129,6 +129,13 @@ describe('IlpConnector', () => {
     assert.equal(producer.sent.length, 0);
   });
 
+  test('a prepare dispatched again while it is on its way is not sent twice', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+
+    assert.equal(transport.prepares.length, 1);
+  });
+
   test('a peer reject produces a ProcessRejectPacketCmd keyed by paymentIntentId', async () => {
     await connector.handleConnectorCommands([dispatchPrepare()]);
     await transport.triggerResponse({
