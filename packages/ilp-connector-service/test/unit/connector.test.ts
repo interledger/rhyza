@@ -236,6 +236,42 @@ describe('IlpConnector', () => {
     assert.ok(Number.isFinite(Date.parse(cmd.payload.fulfilledAt)));
   });
 
+  // The peer sends its answer again when it could not store that it had sent it.
+  test('a second reject for a packet is dropped', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    const reject = {
+      kind: 'REJECT' as const,
+      packetId: 'packet-1',
+      rejectCode: 'F99'
+    };
+    await transport.triggerResponse(reject);
+    await transport.triggerResponse(reject);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ProcessRejectPacketCmd.name]
+    );
+  });
+
+  // The aggregate ignores the late one: the packet is FULFILLED by then, or
+  // still PENDING and not expired.
+  test('a second fulfill for a packet does not fulfill it again', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    const fulfill = {
+      kind: 'FULFILL' as const,
+      packetId: 'packet-1',
+      fulfillment: Buffer.alloc(32, 3).toString('base64'),
+      peerId: 'peer-1'
+    };
+    await transport.triggerResponse(fulfill);
+    await transport.triggerResponse(fulfill);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ProcessFulfillPacketCmd.name, ProcessLateFulfillPacketCmd.name]
+    );
+  });
+
   test('a fulfill for an unknown packet with no peer, or a reject for one, is dropped', async () => {
     await transport.triggerResponse({
       kind: 'FULFILL',

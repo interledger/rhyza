@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { NullLogger } from 'common-types-lib';
 import type { IMessage } from 'common-types-lib';
 import {
-  InboundPaymentFulfillableEvent,
+  InboundPaymentAcceptedEvent,
+  InboundPaymentFulfillFailedEvent,
   InboundPaymentValidatedEvent,
   InboundPaymentValidationFailedEvent,
   RemoteQuoteCalculatedEvent
@@ -16,7 +17,7 @@ import {
   CalculateRemoteQuoteCmd,
   FailInboundPaymentCmd,
   FinalizeInboundPaymentCmd,
-  MarkInboundPaymentFulfillableCmd,
+  MarkInboundPaymentFulfilledCmd,
   ValidateInboundPaymentCmd
 } from '../../../src/commands';
 import {
@@ -90,35 +91,37 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
         packetId: `packet-${id}`,
         peerId: 'peer-1',
         sourceAmount,
-        streamRef
+        streamRef,
+        ledgerTransferId: `transfer-${id}`
       },
       crypto.randomUUID()
     );
   }
 
-  async function makeFulfillable(
+  async function accept(
     paymentIntentId: string,
     inboundPaymentId: string
-  ): Promise<InboundPaymentFulfillableEvent> {
-    const requestId = crypto.randomUUID();
-    await run(
-      new AcceptInboundPaymentCmd(
-        {
-          inboundPaymentId,
-          paymentIntentId,
-          ledgerTransferId: `transfer-${inboundPaymentId}`
-        },
-        requestId
-      )
-    );
+  ): Promise<InboundPaymentAcceptedEvent> {
     const [event] = await run(
-      new MarkInboundPaymentFulfillableCmd(
+      new AcceptInboundPaymentCmd(
         { inboundPaymentId, paymentIntentId },
-        requestId
+        crypto.randomUUID()
       )
     );
-    assert.equal(event.msgName, InboundPaymentFulfillableEvent.name);
-    return event as InboundPaymentFulfillableEvent;
+    assert.equal(event.msgName, InboundPaymentAcceptedEvent.name);
+    return event as InboundPaymentAcceptedEvent;
+  }
+
+  async function fulfill(
+    paymentIntentId: string,
+    inboundPaymentId: string
+  ): Promise<void> {
+    await run(
+      new MarkInboundPaymentFulfilledCmd(
+        { inboundPaymentId, paymentIntentId },
+        crypto.randomUUID()
+      )
+    );
   }
 
   async function receive(
@@ -126,16 +129,17 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
     id: string,
     amount: string,
     streamRef?: string
-  ): Promise<InboundPaymentFulfillableEvent> {
+  ): Promise<InboundPaymentAcceptedEvent> {
     await run(validate(paymentIntentId, id, amount, streamRef));
-    const fulfillable = await makeFulfillable(paymentIntentId, id);
+    const accepted = await accept(paymentIntentId, id);
+    await fulfill(paymentIntentId, id);
     await run(
       new FinalizeInboundPaymentCmd(
         { inboundPaymentId: id, paymentIntentId },
         crypto.randomUUID()
       )
     );
-    return fulfillable;
+    return accepted;
   }
 
   async function probe(
@@ -189,21 +193,26 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
       );
     });
 
-    it('counts a packet whose fulfill is sent but not yet finalized', async () => {
-      const intentId = await storeIntent();
-      await run(
-        validate(intentId, 'p1', '300', STREAM_A),
-        validate(intentId, 'p2', '200', STREAM_A)
-      );
-      await makeFulfillable(intentId, 'p1');
+    for (const state of ['accepted', 'fulfilled'] as const) {
+      it(`counts a packet that is ${state} but not yet finalized`, async () => {
+        const intentId = await storeIntent();
+        await run(
+          validate(intentId, 'p1', '300', STREAM_A),
+          validate(intentId, 'p2', '200', STREAM_A)
+        );
+        await accept(intentId, 'p1');
+        if (state === 'fulfilled') {
+          await fulfill(intentId, 'p1');
+        }
 
-      const second = await makeFulfillable(intentId, 'p2');
+        const second = await accept(intentId, 'p2');
 
-      assert.deepEqual(second.payload.streamTotals, {
-        totalReceived: '500',
-        receiveMax: '1000'
+        assert.deepEqual(second.payload.streamTotals, {
+          totalReceived: '500',
+          receiveMax: '1000'
+        });
       });
-    });
+    }
 
     it('lowers a stream receiveMax by what another connection paid', async () => {
       const intentId = await storeIntent();
@@ -369,7 +378,8 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
         totalReceived: '0',
         receiveMax: '1000'
       });
-      await makeFulfillable(intentId, 'p1');
+      await accept(intentId, 'p1');
+      await fulfill(intentId, 'p1');
       await run(
         new FinalizeInboundPaymentCmd(
           { inboundPaymentId: 'p1', paymentIntentId: intentId },
@@ -420,7 +430,11 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
       await run(validate(intentId, 'p1', '600', STREAM_A));
       await run(
         new FailInboundPaymentCmd(
-          { inboundPaymentId: 'p1', paymentIntentId: intentId },
+          {
+            inboundPaymentId: 'p1',
+            paymentIntentId: intentId,
+            failedStep: 'RESERVE'
+          },
           crypto.randomUUID()
         )
       );
@@ -428,6 +442,43 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
       const [event] = await run(validate(intentId, 'p2', '1000', STREAM_A));
 
       assert.equal(event.msgName, InboundPaymentValidatedEvent.name);
+    });
+
+    it('credits one packet when another fails to be fulfilled, and frees its room', async () => {
+      const intentId = await storeIntent();
+      await run(
+        validate(intentId, 'p1', '400', STREAM_A),
+        validate(intentId, 'p2', '600', STREAM_A)
+      );
+      await accept(intentId, 'p1');
+      await accept(intentId, 'p2');
+
+      const [failed] = await run(
+        new FailInboundPaymentCmd(
+          {
+            inboundPaymentId: 'p2',
+            paymentIntentId: intentId,
+            failedStep: 'FULFILL'
+          },
+          crypto.randomUUID()
+        )
+      );
+      await fulfill(intentId, 'p1');
+      await run(
+        new FinalizeInboundPaymentCmd(
+          { inboundPaymentId: 'p1', paymentIntentId: intentId },
+          crypto.randomUUID()
+        )
+      );
+
+      assert.equal(failed.msgName, InboundPaymentFulfillFailedEvent.name);
+      const [stored] = await repo.fetchByIdsWithPayments([intentId]);
+      assert.equal(stored.receivedAmount, 400n);
+      const retried = await receive(intentId, 'p3', '600', STREAM_A);
+      assert.deepEqual(retried.payload.streamTotals, {
+        totalReceived: '1000',
+        receiveMax: '1000'
+      });
     });
 
     it('compares in the receiving asset, after conversion', async () => {

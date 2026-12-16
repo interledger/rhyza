@@ -223,7 +223,8 @@ export class Ledger {
       transferId: cmd.payload.transferId,
       paymentIntentId: cmd.payload.paymentIntentId,
       paymentId: cmd.payload.paymentId,
-      errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`
+      errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`,
+      notFound
     };
 
     const direction = cmd.payload.transferDirection;
@@ -596,6 +597,16 @@ export class Ledger {
   private async _processReserveTransferCmd(
     cmd: ReserveTransferCmd
   ): Promise<void> {
+    // Idempotent: a transfer id that is already reserved is left alone. Its
+    // event is sent again, in case the first was lost.
+    if (this._pendingTransfers.has(cmd.payload.transferId)) {
+      this._logger.debug(
+        `Ledger ${this._id} - transfer ${cmd.payload.transferId} already reserved`
+      );
+      this._recordTransferReserved(cmd);
+      return;
+    }
+
     const payerClearingAccount = this._getAccount(
       cmd.payload.transferDirection === 'OUTGOING'
         ? LedgerAccountTypes.ASE_CLEARING_ACCOUNT
@@ -637,6 +648,10 @@ export class Ledger {
       })
     );
 
+    this._recordTransferReserved(cmd);
+  }
+
+  private _recordTransferReserved(cmd: ReserveTransferCmd): void {
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,

@@ -186,7 +186,7 @@ export interface FulfillInboundPaymentCmdPayload {
   streamTotals?: StreamTotals;
 }
 
-// Payments BC: inbound payment is fulfillable - dispatch stored STREAM fulfillment.
+// Payments BC: inbound payment is accepted - dispatch stored STREAM fulfillment.
 export class FulfillInboundPaymentCmd extends CommandMsg {
   contextName: string = BOUNDED_CONTEXT_NAME;
   aggregateName: string = AGGREGATE_NAME;

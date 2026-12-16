@@ -42,6 +42,9 @@ const ILP_PACKET_EXPIRY_MS = 30_000;
 // Kafka to Payments, and should land before the expiry check does.
 export const PAYMENT_EXPIRY_GRACE_MS = 5_000;
 export const PAYMENT_EXPIRED_REASON = 'Payment expired before it was fulfilled';
+// An inbound payment needs at least this long before its packet expires to be
+// validated or accepted, so the fulfill can still reach the sender in time.
+export const INBOUND_FULFILL_MARGIN_MS = 1_000;
 
 type QuoteRequest = {
   debitAmount?: bigint;
@@ -747,7 +750,7 @@ class InboundPayment {
   private _receiveAmount: bigint;
   private _createdAt: Date;
   private _expiresAt?: Date;
-  private _ledgerTransferId?: string;
+  private _ledgerTransferId: string;
   private _failReason?: string;
   private _streamRef?: string;
 
@@ -779,6 +782,7 @@ class InboundPayment {
     receiveAmount: bigint;
     expiresAt?: Date;
     streamRef?: string;
+    ledgerTransferId: string;
   }): InboundPayment {
     return new InboundPayment({
       ...args,
@@ -791,31 +795,43 @@ class InboundPayment {
     return new InboundPayment(obj);
   }
 
-  accept(ledgerTransferId: string): void {
+  /** Whether less than the fulfill margin is left before the packet expires. */
+  isTooLateToFulfill(now: Date): boolean {
+    return (
+      this._expiresAt !== undefined &&
+      this._expiresAt.getTime() - now.getTime() < INBOUND_FULFILL_MARGIN_MS
+    );
+  }
+
+  /** VALIDATED → ACCEPTED. Any other state is left alone. Returns whether it changed. */
+  accept(): boolean {
     if (this._state !== 'VALIDATED') {
-      throw new PaymentInvalidStateError(
-        `Inbound payment ${this._id} cannot be accepted from state ${this._state}`
-      );
+      return false;
     }
     this._state = 'ACCEPTED';
-    this._ledgerTransferId = ledgerTransferId;
+    return true;
   }
 
-  markFulfillable(): void {
+  /** ACCEPTED → FULFILLED. Already FULFILLED or FINALIZED is left alone. Returns whether it changed. */
+  markFulfilled(): boolean {
+    if (this._state === 'FULFILLED' || this._state === 'FINALIZED') {
+      return false;
+    }
     if (this._state !== 'ACCEPTED') {
       throw new PaymentInvalidStateError(
-        `Inbound payment ${this._id} cannot be marked fulfillable from state ${this._state}`
+        `Inbound payment ${this._id} cannot be marked fulfilled from state ${this._state}`
       );
     }
-    this._state = 'FULFILLABLE';
+    this._state = 'FULFILLED';
+    return true;
   }
 
-  fail(reason?: string): void {
-    if (
-      this._state !== 'VALIDATED' &&
-      this._state !== 'ACCEPTED' &&
-      this._state !== 'FULFILLABLE'
-    ) {
+  /** VALIDATED or ACCEPTED → FAILED. Already FAILED is left alone. Returns whether it changed. */
+  fail(reason?: string): boolean {
+    if (this._state === 'FAILED') {
+      return false;
+    }
+    if (this._state !== 'VALIDATED' && this._state !== 'ACCEPTED') {
       throw new PaymentInvalidStateError(
         `Inbound payment ${this._id} cannot fail from state ${this._state}`
       );
@@ -824,16 +840,21 @@ class InboundPayment {
     if (reason) {
       this._failReason = reason;
     }
+    return true;
   }
 
-  finalize(): { receiveAmount: bigint } {
-    if (this._state !== 'FULFILLABLE') {
+  /** FULFILLED → FINALIZED. Already FINALIZED is left alone. Returns whether it changed. */
+  finalize(): boolean {
+    if (this._state === 'FINALIZED') {
+      return false;
+    }
+    if (this._state !== 'FULFILLED') {
       throw new PaymentInvalidStateError(
         `Inbound payment ${this._id} cannot be finalized from state ${this._state}`
       );
     }
     this._state = 'FINALIZED';
-    return { receiveAmount: this._receiveAmount };
+    return true;
   }
 
   toObject(): IInboundPayment {
@@ -879,9 +900,14 @@ class InboundPayment {
     return this._streamRef;
   }
 
-  /** Validated, and neither fulfilled on the wire nor failed. */
+  /** Validated, and neither accepted nor failed. */
   get isInFlight(): boolean {
-    return this._state === 'VALIDATED' || this._state === 'ACCEPTED';
+    return this._state === 'VALIDATED';
+  }
+
+  /** Received, but not yet credited to the intent's `receivedAmount`. */
+  get isAwaitingCredit(): boolean {
+    return this._state === 'ACCEPTED' || this._state === 'FULFILLED';
   }
 }
 
@@ -1828,9 +1854,17 @@ export class PaymentIntent implements IPaymentIntent {
     fxRate?: number;
     expiresAt?: Date;
     streamRef?: string;
+    ledgerTransferId: string;
   }): IInboundPayment {
-    const { id, packetId, peerId, peerAssetCode, peerAssetScale, fxRate } =
-      args;
+    const {
+      id,
+      packetId,
+      peerId,
+      peerAssetCode,
+      peerAssetScale,
+      fxRate,
+      ledgerTransferId
+    } = args;
 
     this.assertNewInboundPayment({ id, packetId, peerId });
 
@@ -1886,7 +1920,8 @@ export class PaymentIntent implements IPaymentIntent {
       sourceAmount: args.sourceAmount,
       receiveAmount,
       expiresAt: args.expiresAt,
-      streamRef: args.streamRef
+      streamRef: args.streamRef,
+      ledgerTransferId
     });
 
     this._inboundPayments.push(inboundPayment);
@@ -1903,7 +1938,7 @@ export class PaymentIntent implements IPaymentIntent {
     const totalReceived = this._sumInbound(
       (inbound) =>
         inbound.streamRef === streamRef &&
-        (inbound.state === 'FULFILLABLE' || inbound.state === 'FINALIZED')
+        (inbound.isAwaitingCredit || inbound.state === 'FINALIZED')
     );
     const lacking = this._lacking();
     if (lacking === null) {
@@ -1917,8 +1952,8 @@ export class PaymentIntent implements IPaymentIntent {
   }
 
   /**
-   * `incomingAmount` less what was received, or null when there is none. A
-   * FULFILLABLE payment counts as received: its fulfill goes out before the
+   * `incomingAmount` less what was received, or null when there is none. An
+   * ACCEPTED payment counts as received: its fulfill goes out before the
    * payment is finalized into `receivedAmount`.
    */
   private _lacking(): bigint | null {
@@ -1928,7 +1963,7 @@ export class PaymentIntent implements IPaymentIntent {
     const lacking =
       this._incomingAmount -
       this._receivedAmount -
-      this._sumInbound((inbound) => inbound.state === 'FULFILLABLE');
+      this._sumInbound((inbound) => inbound.isAwaitingCredit);
     return lacking > 0n ? lacking : 0n;
   }
 
@@ -1939,68 +1974,105 @@ export class PaymentIntent implements IPaymentIntent {
     );
   }
 
-  acceptInboundPayment(args: {
+  /**
+   * VALIDATED → ACCEPTED, or → FAILED when the intent can no longer receive or
+   * the packet expires too soon to fulfill. Any other state is left alone.
+   */
+  acceptInboundPayment(args: { id: string; now?: Date }): {
+    outcome: 'ACCEPTED' | 'FAILED' | 'UNCHANGED';
+    inboundPayment: IInboundPayment;
+  } {
+    const { id, now = new Date() } = args;
+
+    const inboundPayment = this._findInboundPayment(id);
+    if (inboundPayment.state !== 'VALIDATED') {
+      return {
+        outcome: 'UNCHANGED',
+        inboundPayment: inboundPayment.toObject()
+      };
+    }
+
+    let refusal: string | undefined;
+    if (this._state !== 'CREATED') {
+      refusal = `Payment intent ${this.id} is ${this._state}`;
+    } else if (this._expiresAt.getTime() < now.getTime()) {
+      // The expiry check has not marked it yet, but will report its total.
+      refusal = `Payment intent ${this.id} is expired at: ${this._expiresAt.toISOString()}`;
+    } else if (inboundPayment.isTooLateToFulfill(now)) {
+      refusal = `Inbound payment ${id} expires too soon to fulfill`;
+    }
+
+    if (refusal) {
+      inboundPayment.fail(refusal);
+      return { outcome: 'FAILED', inboundPayment: inboundPayment.toObject() };
+    }
+
+    inboundPayment.accept();
+    return { outcome: 'ACCEPTED', inboundPayment: inboundPayment.toObject() };
+  }
+
+  failInboundPayment(args: { id: string; reason?: string }): {
+    failed: boolean;
+    inboundPayment: IInboundPayment;
+  } {
+    const inboundPayment = this._findInboundPayment(args.id);
+    const failed = inboundPayment.fail(args.reason);
+    return { failed, inboundPayment: inboundPayment.toObject() };
+  }
+
+  markInboundPaymentFulfilled(args: { id: string }): {
+    fulfilled: boolean;
+    inboundPayment: IInboundPayment;
+  } {
+    const inboundPayment = this._findInboundPayment(args.id);
+    const fulfilled = inboundPayment.markFulfilled();
+    return { fulfilled, inboundPayment: inboundPayment.toObject() };
+  }
+
+  /**
+   * FULFILLED → FINALIZED, and credits the intent. Credits an EXPIRED intent
+   * too: the money arrived, and the intent completes if it is now fully paid.
+   */
+  finalizeInboundPayment(args: { id: string }): {
+    finalized: boolean;
+    inboundPayment: IInboundPayment;
+  } {
+    const inboundPayment = this._findInboundPayment(args.id);
+    const finalized = inboundPayment.finalize();
+    if (finalized) {
+      this._receivedAmount += inboundPayment.receiveAmount;
+      if (this._state !== 'COMPLETED' && this.isIncomingAmountMet) {
+        this._state = 'COMPLETED';
+      }
+    }
+    return { finalized, inboundPayment: inboundPayment.toObject() };
+  }
+
+  /** The payment a validate command already added, if it is still VALIDATED. */
+  findValidatedInboundPayment(args: {
     id: string;
-    ledgerTransferId: string;
-  }): IInboundPayment {
-    const { id, ledgerTransferId } = args;
-
-    const inboundPayment = this._inboundPayments.find((rp) => rp.id === id);
-    if (!inboundPayment) {
-      throw new PaymentNotFoundError(
-        `Inbound payment ${id} not found for ${this.id} payment intent`
-      );
-    }
-
-    inboundPayment.accept(ledgerTransferId);
-    return inboundPayment.toObject();
+    packetId: string;
+    peerId: string;
+  }): IInboundPayment | undefined {
+    return this._inboundPayments
+      .find(
+        (inbound) =>
+          inbound.state === 'VALIDATED' &&
+          inbound.id === args.id &&
+          inbound.packetId === args.packetId &&
+          inbound.peerId === args.peerId
+      )
+      ?.toObject();
   }
 
-  failInboundPayment(args: { id: string; reason?: string }): IInboundPayment {
-    const { id, reason } = args;
-
+  private _findInboundPayment(id: string): InboundPayment {
     const inboundPayment = this._inboundPayments.find((rp) => rp.id === id);
     if (!inboundPayment) {
       throw new PaymentNotFoundError(
         `Inbound payment ${id} not found for ${this.id} payment intent`
       );
     }
-
-    inboundPayment.fail(reason);
-    return inboundPayment.toObject();
-  }
-
-  markInboundPaymentFulfillable(args: { id: string }): IInboundPayment {
-    const { id } = args;
-
-    const inboundPayment = this._inboundPayments.find((rp) => rp.id === id);
-    if (!inboundPayment) {
-      throw new PaymentNotFoundError(
-        `Inbound payment ${id} not found for ${this.id} payment intent`
-      );
-    }
-
-    inboundPayment.markFulfillable();
-    return inboundPayment.toObject();
-  }
-
-  finalizeInboundPayment(args: { id: string }): IInboundPayment {
-    const { id } = args;
-
-    const inboundPayment = this._inboundPayments.find((rp) => rp.id === id);
-    if (!inboundPayment) {
-      throw new PaymentNotFoundError(
-        `Inbound payment ${id} not found for ${this.id} payment intent`
-      );
-    }
-
-    const { receiveAmount } = inboundPayment.finalize();
-    this._receivedAmount += receiveAmount;
-
-    if (this.isIncomingAmountMet) {
-      this._state = 'COMPLETED';
-    }
-    return inboundPayment.toObject();
+    return inboundPayment;
   }
 
   cancelPayment(args: { id: string; reason?: string }): SentPayment {
