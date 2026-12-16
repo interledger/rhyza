@@ -2402,6 +2402,68 @@ test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer twice reserv
   ]);
 });
 
+test('PAL Ledger Domain HighLevel API - Incoming - Releasing one of two transfers leaves the other', async () => {
+  await aggregate.processCommands([
+    new CreateLedgerCmd({ id: EUR_LEDGER_ID }),
+    new CreateLedgerAccountForAssetCmd(EUR_LEDGER_ID, {
+      id: assetSystemAccId,
+      assetCode: EUR_LEDGER_ID
+    }),
+    new CreateLedgerAccountsForPeerCmd(EUR_LEDGER_ID, {
+      ...peerOneAccounts,
+      peerId: PEER_ONE_ID,
+      assetCode: EUR_LEDGER_ID
+    })
+  ]);
+  const transfer = (transferId: string) => ({
+    requestId: `req-${transferId}`,
+    transferId,
+    transferDirection: 'INCOMING' as const,
+    paymentIntentId: 'intent-1',
+    paymentId: `payment-${transferId}`
+  });
+  const reserve = (transferId: string, amount: bigint) =>
+    new ReserveTransferCmd(EUR_LEDGER_ID, {
+      ...transfer(transferId),
+      amount: amount.toString(),
+      amountScale: AMOUNT_SCALE,
+      peerId: PEER_ONE_ID
+    });
+  const release = (transferId: string) =>
+    new RejectTransferCmd(EUR_LEDGER_ID, transfer(transferId));
+  // Both reservations are undone, then the 400 moves: the peer's clearing
+  // account is down by 400, and nothing is held.
+  const expected = [
+    {
+      accId: peerOneAccounts.peerClearingAccId,
+      debitedBalance: 1400n,
+      creditedBalance: 1000n
+    },
+    {
+      accId: peerOneAccounts.suspenseAccId,
+      debitedBalance: 1000n,
+      creditedBalance: 1000n
+    }
+  ];
+
+  await aggregate.processCommands([
+    reserve('a', 400n),
+    reserve('b', 600n),
+    release('b'),
+    new CommitTransferCmd(EUR_LEDGER_ID, transfer('a'))
+  ]);
+  assertAccountsBalances(expected);
+
+  const sentBefore = mockProducer.messages.length;
+  await aggregate.processCommands(release('b'));
+
+  assertAccountsBalances(expected);
+  assert.deepEqual(
+    mockProducer.messages.slice(sentBefore).map((msg) => msg.msgName),
+    [LedgerIncomingTransferRejectFailedEvent.name]
+  );
+});
+
 test('PAL Ledger Domain HighLevel API - Incoming - Withdraw Peer liquidity', async () => {
   // run setup commands
   await aggregate.processCommands([

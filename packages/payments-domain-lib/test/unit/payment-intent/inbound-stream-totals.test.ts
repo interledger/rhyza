@@ -4,6 +4,7 @@ import { NullLogger } from 'common-types-lib';
 import type { IMessage } from 'common-types-lib';
 import {
   InboundPaymentAcceptedEvent,
+  InboundPaymentFulfillFailedEvent,
   InboundPaymentValidatedEvent,
   InboundPaymentValidationFailedEvent,
   RemoteQuoteCalculatedEvent
@@ -391,6 +392,43 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
       const [event] = await run(validate(intentId, 'p2', '1000', STREAM_A));
 
       assert.equal(event.msgName, InboundPaymentValidatedEvent.name);
+    });
+
+    it('credits one packet when another fails to be fulfilled, and frees its room', async () => {
+      const intentId = await storeIntent();
+      await run(
+        validate(intentId, 'p1', '400', STREAM_A),
+        validate(intentId, 'p2', '600', STREAM_A)
+      );
+      await accept(intentId, 'p1');
+      await accept(intentId, 'p2');
+
+      const [failed] = await run(
+        new FailInboundPaymentCmd(
+          {
+            inboundPaymentId: 'p2',
+            paymentIntentId: intentId,
+            failedStep: 'FULFILL'
+          },
+          crypto.randomUUID()
+        )
+      );
+      await fulfill(intentId, 'p1');
+      await run(
+        new FinalizeInboundPaymentCmd(
+          { inboundPaymentId: 'p1', paymentIntentId: intentId },
+          crypto.randomUUID()
+        )
+      );
+
+      assert.equal(failed.msgName, InboundPaymentFulfillFailedEvent.name);
+      const [stored] = await repo.fetchByIdsWithPayments([intentId]);
+      assert.equal(stored.receivedAmount, 400n);
+      const retried = await receive(intentId, 'p3', '600', STREAM_A);
+      assert.deepEqual(retried.payload.streamTotals, {
+        totalReceived: '1000',
+        receiveMax: '1000'
+      });
     });
 
     it('compares in the receiving asset, after conversion', async () => {
