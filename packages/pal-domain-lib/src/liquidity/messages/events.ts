@@ -133,6 +133,7 @@ export type LedgerSnapshotPayload = {
     assetDisplayScale: number;
     debitedAmount: string;
     creditedAmount: string;
+    peerId?: string;
   }[];
   pendingTransfers: {
     transferId: string;
