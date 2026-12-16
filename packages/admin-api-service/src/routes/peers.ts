@@ -80,8 +80,7 @@ function invalidHttp(http: PeerHttp): string | undefined {
   return undefined;
 }
 
-// Packets go to and from a peer only while both PAL and the ILP connector
-// service have it active
+// Active only when both PAL and the ILP connector service have it active
 function isActive(pal: IPalPeerDto, ilp: IIlpClientPeer | null): boolean {
   return pal.active && ilp !== null && ilp.isActive !== false;
 }
@@ -123,6 +122,16 @@ const otherConnectorSettings = (id: string): ErrorResponse =>
     `Peer ${id} already exists with other connector settings; change them with PUT /peers/${id}/http`
   );
 
+// PAL stores a peer before its ledger accounts. Given connector settings or
+// activated without them, it would look finished and couldn't move money.
+const noLedgerAccounts = (id: string): ErrorResponse => ({
+  error: `Peer ${id} has no ledger accounts in PAL yet; repeat the request once PAL has created them.`
+});
+
+const connectorUnreadable = (id: string, err: unknown): ErrorResponse => ({
+  error: `The ILP connector settings of peer ${id} could not be read: ${(err as Error).message}. Repeat the request.`
+});
+
 export async function peerRoutes(
   server: FastifyInstance,
   opts: PeerRouteOptions
@@ -161,10 +170,12 @@ export async function peerRoutes(
           : { status: 409, body: otherConnectorSettings(id) };
       }
 
+      let deactivation = 'The PAL peer has been deactivated';
       try {
         await palClient.deactivatePeer(id);
       } catch (error) {
         if (!(error instanceof PalClientPeerAlreadyInactiveError)) {
+          deactivation = 'The PAL peer could not be deactivated';
           request.log.error(
             error,
             `Failed to deactivate PAL peer ${id} after ILP createPeer failure`
@@ -174,7 +185,7 @@ export async function peerRoutes(
       return {
         status: 502,
         body: {
-          error: `Peer ${id} was created in PAL but ILP connector configuration failed: ${(err as Error).message}. The PAL peer has been deactivated; repeat the request to finish it.`
+          error: `Peer ${id} was created in PAL but ILP connector configuration failed: ${(err as Error).message}. ${deactivation}; repeat the request to finish it.`
         }
       };
     }
@@ -195,15 +206,16 @@ export async function peerRoutes(
         .status(409)
         .send(peerExists(`Peer ${id} already exists with other settings`));
     }
-    // PAL stores a peer before its ledger accounts. Activated without them,
-    // it would look finished and couldn't move money.
     if (!stored.ledgerAccounts) {
-      return reply.status(502).send({
-        error: `Peer ${id} has no ledger accounts in PAL yet; repeat the request to finish it.`
-      });
+      return reply.status(502).send(noLedgerAccounts(id));
     }
 
-    const connector = await ilpClient.getPeer(id);
+    let connector: IIlpClientPeer | null;
+    try {
+      connector = await ilpClient.getPeer(id);
+    } catch (err) {
+      return reply.status(502).send(connectorUnreadable(id, err));
+    }
     if (connector) {
       if (!sameHttp(connector.http, body.http)) {
         return reply.status(409).send(otherConnectorSettings(id));
@@ -221,8 +233,10 @@ export async function peerRoutes(
       return reply.status(failed.status).send(failed.body);
     }
     // Activating in PAL also activates the connector, so a peer asked for
-    // as inactive is left inactive in both.
-    if (!stored.active && body.isActive !== false) {
+    // as inactive is left inactive in both. Asked even if PAL had the peer
+    // active above: an overlapping request that failed can have deactivated
+    // it since.
+    if (body.isActive !== false) {
       try {
         await palClient.activatePeer(id);
       } catch (err) {
@@ -309,7 +323,12 @@ export async function peerRoutes(
     if (!stored) {
       return reply.status(404).send({ error: `Peer ${id} not found` });
     }
-    const connector = await ilpClient.getPeer(id);
+    let connector: IIlpClientPeer | null;
+    try {
+      connector = await ilpClient.getPeer(id);
+    } catch (err) {
+      return reply.status(502).send(connectorUnreadable(id, err));
+    }
     return reply.status(200).send(peerFrom(stored, connector));
   });
 
@@ -335,6 +354,10 @@ export async function peerRoutes(
         if (await ilpClient.getPeer(id)) {
           // Without isActive: the ILP connector service keeps its own
           await ilpClient.updatePeer(id, request.body);
+        } else if (!stored.ledgerAccounts) {
+          // PAL activates the peer when it gets its accounts, and doesn't
+          // tell the connector, where the peer would stay inactive
+          return reply.status(502).send(noLedgerAccounts(id));
         } else {
           await ilpClient.createPeer(id, request.body, stored.active);
         }

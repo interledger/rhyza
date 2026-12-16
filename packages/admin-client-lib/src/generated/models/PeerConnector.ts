@@ -20,7 +20,7 @@ import { mapValues } from '../runtime';
  */
 export interface PeerConnector {
     /**
-     * Whether the ILP connector service has settings for this peer. False for a peer whose creation failed part way: repeat `POST /peers`, or set them with `PUT /peers/{id}/http`.
+     * Whether the ILP connector service has settings for this peer. False for a peer whose creation failed part way: repeat `POST /peers`, or set them with `PUT /peers/{id}/http` and then activate the peer.
      * @type {boolean}
      * @memberof PeerConnector
      */

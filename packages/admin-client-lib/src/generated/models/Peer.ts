@@ -64,7 +64,7 @@ export interface Peer {
      */
     ilpRoutePrefixes: Array<string>;
     /**
-     * Whether the peer is active, in both PAL and the ILP connector service: packets go to and from it only then.
+     * Whether the peer is active, in both PAL and the ILP connector service. Packets from a peer are refused while the ILP connector service has it inactive. Packets to it are still sent.
      * @type {boolean}
      * @memberof Peer
      */

@@ -415,7 +415,7 @@ export class PeersApi extends runtime.BaseAPI {
     }
 
     /**
-     * Replace a peer\'s ILP connector transport configuration, such as rotated tokens or a new endpoint. Settings left out are removed: with no `incoming` token, packets from the peer can no longer be matched to it, and are refused. The peer stays active or inactive as it was. If the ILP connector service has no settings for the peer yet, because its creation failed part way, they are created.
+     * Replace a peer\'s ILP connector transport configuration, such as rotated tokens or a new endpoint. Settings left out are removed: with no `incoming` token, packets from the peer can no longer be matched to it, and are refused. The peer stays active or inactive as it was. If the ILP connector service has no settings for the peer yet, because its creation failed part way, they are created; activate the peer afterwards with `POST /peers/{id}/activate`.
      * Set Peer Connector Settings
      */
     async setPeerHttpRaw(requestParameters: SetPeerHttpRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
@@ -426,7 +426,7 @@ export class PeersApi extends runtime.BaseAPI {
     }
 
     /**
-     * Replace a peer\'s ILP connector transport configuration, such as rotated tokens or a new endpoint. Settings left out are removed: with no `incoming` token, packets from the peer can no longer be matched to it, and are refused. The peer stays active or inactive as it was. If the ILP connector service has no settings for the peer yet, because its creation failed part way, they are created.
+     * Replace a peer\'s ILP connector transport configuration, such as rotated tokens or a new endpoint. Settings left out are removed: with no `incoming` token, packets from the peer can no longer be matched to it, and are refused. The peer stays active or inactive as it was. If the ILP connector service has no settings for the peer yet, because its creation failed part way, they are created; activate the peer afterwards with `POST /peers/{id}/activate`.
      * Set Peer Connector Settings
      */
     async setPeerHttp(id: string, peerHttp: PeerHttp, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
