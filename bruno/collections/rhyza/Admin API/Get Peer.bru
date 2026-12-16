@@ -1,0 +1,22 @@
+meta {
+  name: Get Peer
+  type: http
+  seq: 16
+}
+
+get {
+  url: http://{{adminApiUrl}}/peers/{{peerId}}
+  body: none
+  auth: inherit
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+docs {
+  Read a peer: its asset, static address and route prefixes, whether it is active, and whether the ILP connector service has its connector settings (`connector.configured`). Tokens are never returned.
+
+  A peer whose creation failed part way shows `isActive: false` and `connector.configured: false`: repeat `POST /peers` with the same body to finish it.
+}

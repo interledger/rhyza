@@ -1,3 +1,27 @@
+# API Changelog 0.0.26 vs. 0.0.27
+
+
+## API Changes
+
+### POST /peers
+-  added the success response with the status `200`
+-  added the optional property `code` to the response with the `409` status, set to `PEER_EXISTS` or `ROUTE_PREFIX_TAKEN` (shared schema: `ErrorResponse`, where it is optional in every error response)
+
+
+### GET /peers/{id}
+-  endpoint added
+
+
+### PUT /peers/{id}/http
+-  endpoint added
+
+
+
+
+## Info
+-  the API version changed from `0.0.26` to `0.0.27`
+
+
 # API Changelog 0.0.25 vs. 0.0.26
 
 

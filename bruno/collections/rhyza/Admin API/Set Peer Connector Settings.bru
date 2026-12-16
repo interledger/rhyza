@@ -1,0 +1,33 @@
+meta {
+  name: Set Peer Connector Settings
+  type: http
+  seq: 17
+}
+
+put {
+  url: http://{{adminApiUrl}}/peers/{{peerId}}/http
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "outgoing": {
+      "endpoint": "http://ilp-connector-service-b:4000/ilp",
+      "callbackEndpoint": "http://ilp-connector-service-b:4000/ilp/callback",
+      "authToken": "local-peer-token"
+    },
+    "incoming": {
+      "authToken": "local-peer-token"
+    }
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
+
+docs {
+  Replace a peer's ILP connector settings, such as rotated tokens or a new endpoint. Settings left out are removed: without an `incoming` token, packets from the peer can't be matched to it and are refused. The peer stays active or inactive as it was. If the ILP connector service has no settings for the peer yet, they are created.
+}
