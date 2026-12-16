@@ -3508,7 +3508,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
       function makeRemoteIntentWithPayment(
         paymentIntentId: string,
         paymentId: string,
-        paymentState: 'SENDING' | 'CONFIRMED' | 'PROCESSING'
+        paymentState: 'SENDING' | 'CONFIRMED' | 'COMPLETED' | 'PROCESSING'
       ): IPaymentIntent {
         return {
           id: paymentIntentId,
@@ -3571,6 +3571,56 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           .find((i) => i.id === paymentIntentId)
           ?.sentPayments.find((p) => p.id === paymentId);
         assert.equal(stored?.state, 'CONFIRMED');
+      });
+
+      // ILP sends a confirmation again when its Fulfill is redelivered.
+      it('emits RemotePaymentSendConfirmedEvent again for a CONFIRMED payment', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'CONFIRMED')
+        ]);
+
+        const cmd = new ConfirmRemotePaymentCmd(
+          { paymentIntentId, paymentId },
+          crypto.randomUUID()
+        );
+        const { events } = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+
+        assert.equal(events.length, 1);
+        assert.equal(events[0].msgName, RemotePaymentSendConfirmedEvent.name);
+        const payload = (events[0] as RemotePaymentSendConfirmedEvent).payload;
+        assert.equal(payload.paymentId, paymentId);
+        // The same transfer, so the ledger commits it only once.
+        assert.equal(payload.ledgerTransferId, 'ledger-pal-1');
+        const stored = repo
+          .getAll()
+          .find((i) => i.id === paymentIntentId)
+          ?.sentPayments.find((p) => p.id === paymentId);
+        assert.equal(stored?.state, 'CONFIRMED');
+      });
+
+      it('ignores a repeated confirmation of a COMPLETED payment', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'COMPLETED')
+        ]);
+
+        const cmd = new ConfirmRemotePaymentCmd(
+          { paymentIntentId, paymentId },
+          crypto.randomUUID()
+        );
+        const { events } = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+
+        assert.deepEqual(events, []);
+        const stored = repo
+          .getAll()
+          .find((i) => i.id === paymentIntentId)
+          ?.sentPayments.find((p) => p.id === paymentId);
+        assert.equal(stored?.state, 'COMPLETED');
       });
 
       it('fails when payment state is not SENDING', async () => {
@@ -3713,6 +3763,79 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         assert.ok(stored && isRemoteSentPayment(stored));
         assert.equal(stored.state, 'REJECTED');
         assert.equal(stored.failReason, 'REJECTED');
+      });
+
+      // RZB-2: a payment that sent part of its amount before a packet
+      // failed keeps that part, and fails with it.
+      it('keeps what was sent, for the ledger and for the failed payment', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'SENDING')
+        ]);
+
+        const { events } = await aggregate.handleBatch([
+          new RejectRemotePaymentCmd(
+            {
+              paymentIntentId,
+              paymentId,
+              reason: 'REJECTED',
+              sentAmount: '200'
+            },
+            crypto.randomUUID()
+          )
+        ]);
+        await aggregate.flush();
+        const rejected = (events[0] as RemotePaymentSendRejectedEvent).payload;
+        assert.equal(rejected.sentAmount, '200');
+        assert.equal(rejected.debitAmount, '500');
+
+        const failed = await aggregate.handleBatch([
+          new FailRemotePaymentCmd(
+            { paymentIntentId, paymentId, reason: 'REJECTED' },
+            crypto.randomUUID()
+          )
+        ]);
+        assert.equal(failed.events[0].msgName, PaymentFailedEvent.name);
+        const payload = (failed.events[0] as PaymentFailedEvent).payload;
+        assert.equal(payload.sentAmount, '200');
+        assert.equal(payload.debitAmount, '500');
+      });
+
+      it('reports nothing sent when ILP says nothing', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'SENDING')
+        ]);
+        const { events } = await aggregate.handleBatch([
+          new RejectRemotePaymentCmd(
+            { paymentIntentId, paymentId, reason: 'REJECTED' },
+            crypto.randomUUID()
+          )
+        ]);
+        const rejected = (events[0] as RemotePaymentSendRejectedEvent).payload;
+        assert.equal(rejected.sentAmount, '0');
+      });
+
+      it('refuses a sent amount larger than the payment', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'SENDING')
+        ]);
+        const { events } = await aggregate.handleBatch([
+          new RejectRemotePaymentCmd(
+            {
+              paymentIntentId,
+              paymentId,
+              reason: 'REJECTED',
+              sentAmount: '501'
+            },
+            crypto.randomUUID()
+          )
+        ]);
+        assert.equal(events[0].msgName, PaymentCompleteFailedEvent.name);
       });
 
       it('fails when payment state is not SENDING', async () => {

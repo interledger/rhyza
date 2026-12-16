@@ -823,3 +823,124 @@ describe('HttpConnectorTransport — OER ILP-over-HTTP bodies', () => {
     }
   });
 });
+
+// RHY-287: a callback is answered 200 only once its response has been handed
+// on and its command acknowledged, so a failure in between can't lose a
+// Fulfill the peer has paid. A failure gets 500, which the peer retries.
+describe('HttpConnectorTransport — a callback is answered once it is handled', () => {
+  const postCallback = (port: number, requestId: string) =>
+    fetch(`http://127.0.0.1:${port}/ilp/callback`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        authorization: 'Bearer shared-token',
+        'request-id': requestId
+      },
+      body: new Uint8Array(
+        serializeIlpFulfill({
+          fulfillment: Buffer.alloc(32, 5),
+          data: Buffer.alloc(0)
+        })
+      )
+    });
+
+  test('the 200 waits for the response handler to finish', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      let finish!: () => void;
+      const handled = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let started = false;
+      transport.onResponse(async () => {
+        started = true;
+        await handled;
+      });
+
+      let answered = false;
+      const answer = postCallback(transport.boundPort!, 'cb-wait').then(
+        (res) => {
+          answered = true;
+          return res;
+        }
+      );
+      await waitFor(() => started);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(answered, false, 'answered before the handler finished');
+
+      finish();
+      assert.equal((await answer).status, 200);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('a response handler that fails gets 500', async () => {
+    const { transport } = await startSelfLoopTransport();
+    try {
+      transport.onResponse(async () => {
+        throw new Error('Kafka did not acknowledge the send');
+      });
+
+      const res = await postCallback(transport.boundPort!, 'cb-fail');
+
+      assert.equal(res.status, 500);
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  test('a fulfill whose command fails gets 500, and its retry 200 with the fulfill processed', async () => {
+    const { transport } = await startSelfLoopTransport();
+    const store = new InMemoryTransportCorrelationStore();
+    const sent: IMessage[] = [];
+    let failing = true;
+    const connector = new IlpConnector(
+      {
+        async send(message) {
+          if (failing) throw new Error('Kafka did not acknowledge the send');
+          sent.push(...(Array.isArray(message) ? message : [message]));
+          return [];
+        },
+        async sendWithoutAcks(message) {
+          await this.send(message);
+        },
+        async connect() {},
+        async disconnect() {},
+        async destroy() {}
+      },
+      transport,
+      store
+    );
+    connector.init();
+    try {
+      const packetId = randomUUID();
+      await store.storeOutboundCorrelation(packetId, {
+        peerId: 'self',
+        paymentIntentId: 'intent-1',
+        expiresAt: new Date(Date.now() + 30_000).toISOString()
+      });
+      await store.scheduleOutboundExpiry(
+        packetId,
+        new Date(Date.now() + 30_000).toISOString()
+      );
+
+      const first = await postCallback(transport.boundPort!, packetId);
+      assert.equal(first.status, 500);
+      assert.equal(sent.length, 0);
+
+      failing = false;
+      const retry = await postCallback(transport.boundPort!, packetId);
+      assert.equal(retry.status, 200);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].msgName, 'ProcessFulfillPacketCmd');
+      assert.equal(
+        (sent[0] as { payload: { paymentIntentId: string } }).payload
+          .paymentIntentId,
+        'intent-1'
+      );
+    } finally {
+      await transport.stop();
+    }
+  });
+});

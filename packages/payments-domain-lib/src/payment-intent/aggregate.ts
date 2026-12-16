@@ -1510,6 +1510,14 @@ export class PaymentIntentAggregate {
         );
         return [];
       }
+      if (existingPayment.state === 'COMPLETED') {
+        // ILP repeats a confirmation when its Fulfill is redelivered. The
+        // sender is already debited, so there is nothing left to do.
+        this._logger.debug(
+          `Ignoring repeated confirmation of completed payment ${paymentId}`
+        );
+        return [];
+      }
       errorContext = {
         sentAmount: existingPayment.sentAmount.toString(),
         walletAddressId: existingPayment.senderWalletAddressId,
@@ -1527,13 +1535,19 @@ export class PaymentIntentAggregate {
         );
       }
 
-      const payment = paymentIntent.confirmRemotePayment({ id: paymentId });
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this._appendToMap(
-        this.confirmedRemotePayments,
-        paymentIntent.id,
-        paymentId
-      );
+      // A payment is stored as CONFIRMED before this event is sent, so a
+      // repeated confirmation sends it again in case it never left. The
+      // ledger commits a transfer once, so a repeat debits nothing more.
+      let payment: IRemoteSentPayment = existingPayment;
+      if (existingPayment.state !== 'CONFIRMED') {
+        payment = paymentIntent.confirmRemotePayment({ id: paymentId });
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+        this._appendToMap(
+          this.confirmedRemotePayments,
+          paymentIntent.id,
+          paymentId
+        );
+      }
 
       return new RemotePaymentSendConfirmedEvent(
         {
@@ -1570,8 +1584,14 @@ export class PaymentIntentAggregate {
     this._logger.debug(
       `handleRejectRemotePaymentCommand — paymentId: ${cmd.payload.paymentId} paymentIntentId: ${cmd.payload.paymentIntentId} reason: ${cmd.payload.reason} rejectCode: ${cmd.payload.rejectCode}`
     );
-    const { paymentIntentId, paymentId, reason, rejectCode, rejectMessage } =
-      cmd.payload;
+    const {
+      paymentIntentId,
+      paymentId,
+      reason,
+      rejectCode,
+      rejectMessage,
+      sentAmount
+    } = cmd.payload;
     let errorContext: PaymentCompleteFailedAdditionalData = {};
 
     try {
@@ -1618,7 +1638,8 @@ export class PaymentIntentAggregate {
 
       const payment = paymentIntent.rejectRemotePayment({
         id: paymentId,
-        reason
+        reason,
+        sentAmount: sentAmount !== undefined ? BigInt(sentAmount) : undefined
       });
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
       this._appendToMap(
@@ -1639,6 +1660,7 @@ export class PaymentIntentAggregate {
           peerId: payment.peerId,
           requestId: cmd.requestId,
           debitAmount: String(payment.debitAmount),
+          sentAmount: String(payment.sentAmount),
           assetCode: payment.assetCode,
           assetScale: payment.assetScale
         },
@@ -3102,6 +3124,7 @@ export class PaymentIntentAggregate {
           id: string;
           state: SentPaymentState;
           failReason?: string;
+          sentAmount: bigint;
         }[];
       }[] = [];
 
@@ -3121,7 +3144,12 @@ export class PaymentIntentAggregate {
           sentPayments: this._collectRemotePayments(
             paymentIntent.sentPayments,
             paymentIds,
-            (p) => ({ id: p.id, state: p.state, failReason: p.failReason })
+            (p) => ({
+              id: p.id,
+              state: p.state,
+              failReason: p.failReason,
+              sentAmount: p.sentAmount
+            })
           )
         });
       }

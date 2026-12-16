@@ -697,6 +697,9 @@ export type RemotePaymentSendRejectedPayload = {
   peerId: string;
   requestId: string;
   debitAmount: string;
+  // What the payment's fulfilled packets sent before it failed (RZB-2). The
+  // ledger keeps it and releases the rest. Absent means nothing was sent.
+  sentAmount?: string;
   assetCode: string;
   assetScale: number;
 };

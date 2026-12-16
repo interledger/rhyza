@@ -124,7 +124,14 @@ export class IntegrationEventHandler {
         transferId: evt.payload.ledgerTransferId,
         transferDirection: 'OUTGOING',
         paymentIntentId: evt.payload.paymentIntentId,
-        paymentId: evt.payload.paymentId
+        paymentId: evt.payload.paymentId,
+        // What was sent before the payment failed stays with the peer
+        // (RZB-2).
+        ...(evt.payload.sentAmount !== undefined &&
+          evt.payload.sentAmount !== '0' && {
+            keptAmount: evt.payload.sentAmount,
+            keptAmountScale: evt.payload.assetScale
+          })
       })
     );
   }

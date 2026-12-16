@@ -45,6 +45,16 @@ export class RedisTransportCorrelationStore
     );
   }
 
+  async getOutboundCorrelation(
+    packetId: string
+  ): Promise<OutboundPacketCorrelation | undefined> {
+    const raw = await this._redis.get(`${OUTBOUND_KEY_PREFIX}${packetId}`);
+    if (!raw) {
+      return undefined;
+    }
+    return JSON.parse(raw) as OutboundPacketCorrelation;
+  }
+
   async takeOutboundCorrelation(
     packetId: string
   ): Promise<OutboundPacketCorrelation | undefined> {

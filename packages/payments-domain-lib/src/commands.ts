@@ -320,6 +320,8 @@ export type RejectRemotePaymentCmdPayload = {
   reason?: string;
   rejectCode?: string;
   rejectMessage?: string;
+  // What the payment's fulfilled packets sent before it failed (RZB-2).
+  sentAmount?: string;
 };
 
 export class RejectRemotePaymentCmd extends PaymentIntentCommand {

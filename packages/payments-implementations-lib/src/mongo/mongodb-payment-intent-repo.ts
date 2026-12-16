@@ -1033,6 +1033,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         id: string;
         state: SentPaymentState;
         failReason?: string;
+        sentAmount: bigint;
       }[];
     }[]
   ): Promise<void> {
@@ -1048,6 +1049,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
             update: {
               $set: {
                 state: payment.state,
+                sentAmount: payment.sentAmount,
                 ...(payment.failReason
                   ? { failReason: payment.failReason }
                   : {})

@@ -22,6 +22,12 @@ export class InMemoryTransportCorrelationStore
     return this._outboundByPacketId.has(packetId);
   }
 
+  async getOutboundCorrelation(
+    packetId: string
+  ): Promise<OutboundPacketCorrelation | undefined> {
+    return this._outboundByPacketId.get(packetId);
+  }
+
   async takeOutboundCorrelation(
     packetId: string
   ): Promise<OutboundPacketCorrelation | undefined> {

@@ -54,6 +54,10 @@ message PbCommitOrRejectCmdPayload{
   string transfer_direction = 3;// only 'INCOMING' | 'OUTGOING';
   string payment_intent_id = 4;
   string payment_id = 5;
+  // RejectTransferCmd only: the part of an outgoing transfer that was sent
+  // (RZB-2), kept for the peer.
+  optional string kept_amount = 6;
+  optional uint32 kept_amount_scale = 7;
 }
 
 // same for all liquidity commands DepositToPeerCmd, WithdrawFromPeerCmd, DepositToAseCmd and WithdrawFromAseCmd
