@@ -46,6 +46,9 @@ test('PalWalletAddressPasskey.create rejects invalid input', () => {
     { credentialId: 'a'.repeat(1365) },
     { publicKey: '' },
     { publicKey: 'has=padding' },
+    { publicKey: 'a' },
+    { publicKey: 'YWF' },
+    { credentialId: 'YR' },
     { rpId: '' },
     { transports: 'internal' as unknown as string[] },
     { transports: [''] }
