@@ -1,6 +1,7 @@
 'use strict';
 
 import Fastify, { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import { trustProxy } from './trust-proxy';
 import { PalClient } from 'pal-client-lib';
 import { PaymentsClient } from 'payments-client-lib';
 import { AuthClient } from 'auth-client-lib';
@@ -81,6 +82,7 @@ export class OpenPaymentsResourceServer {
     console.log(`Connected to Auth service at ${AUTH_GRPC_URL}`);
 
     this.server = Fastify({
+      trustProxy: trustProxy(),
       // If logger is not a PinoLogger, enable Fastify's default logging
       logger: PinoLogger.isPinoLogger(this.logger) ? undefined : true,
       loggerInstance: PinoLogger.isPinoLogger(this.logger)

@@ -13,10 +13,12 @@ import {
   AssetAggregate,
   AssetNotFoundError,
   DuplicateWalletAddressKeyError,
+  DuplicateWalletAddressPasskeyError,
   WalletAddressKeyAlreadyRevokedError,
   FxAggregate,
   ILedgerReadSideRepository,
   InvalidWalletAddressJwkError,
+  InvalidWalletAddressPasskeyError,
   PeerAggregate,
   PeerNotFoundError,
   WalletAddressAggregate,
@@ -24,7 +26,9 @@ import {
   WalletAddressAlreadyActiveError,
   WalletAddressAlreadyInactiveError,
   WalletAddressKeyNotFoundError,
-  WalletAddressNotFoundError
+  WalletAddressNotFoundError,
+  WalletAddressPasskeyAlreadyRevokedError,
+  WalletAddressPasskeyNotFoundError
 } from 'pal-domain-lib';
 import {
   AssetActivatedEvent,
@@ -386,6 +390,24 @@ export class PalGrpcServer {
         this._walletAddressGrpcHandler
       )
     );
+    this._requestHandlerRegistry.register(
+      PalGrpcService.addWalletAddressPasskey,
+      this._walletAddressGrpcHandler.handleAddWalletAddressPasskeyRequest.bind(
+        this._walletAddressGrpcHandler
+      )
+    );
+    this._requestHandlerRegistry.register(
+      PalGrpcService.getWalletAddressPasskeys,
+      this._walletAddressGrpcHandler.handleGetWalletAddressPasskeysRequest.bind(
+        this._walletAddressGrpcHandler
+      )
+    );
+    this._requestHandlerRegistry.register(
+      PalGrpcService.revokeWalletAddressPasskey,
+      this._walletAddressGrpcHandler.handleRevokeWalletAddressPasskeyRequest.bind(
+        this._walletAddressGrpcHandler
+      )
+    );
 
     // peer requests
     this._requestHandlerRegistry.register(
@@ -601,19 +623,24 @@ export class PalGrpcServer {
         err instanceof AssetNotFoundError ||
         err instanceof WalletAddressAliasNotFoundError ||
         err instanceof WalletAddressNotFoundError ||
-        err instanceof WalletAddressKeyNotFoundError
+        err instanceof WalletAddressKeyNotFoundError ||
+        err instanceof WalletAddressPasskeyNotFoundError
       ) {
         callback({
           code: grpc.status.NOT_FOUND,
           message: (err as Error).message
         });
-      } else if (err instanceof DuplicateWalletAddressKeyError) {
+      } else if (
+        err instanceof DuplicateWalletAddressKeyError ||
+        err instanceof DuplicateWalletAddressPasskeyError
+      ) {
         callback({
           code: grpc.status.ALREADY_EXISTS,
           message: err.message
         });
       } else if (
         err instanceof WalletAddressKeyAlreadyRevokedError ||
+        err instanceof WalletAddressPasskeyAlreadyRevokedError ||
         err instanceof WalletAddressAlreadyActiveError ||
         err instanceof WalletAddressAlreadyInactiveError
       ) {
@@ -621,7 +648,10 @@ export class PalGrpcServer {
           code: grpc.status.FAILED_PRECONDITION,
           message: err.message
         });
-      } else if (err instanceof InvalidWalletAddressJwkError) {
+      } else if (
+        err instanceof InvalidWalletAddressJwkError ||
+        err instanceof InvalidWalletAddressPasskeyError
+      ) {
         callback({
           code: grpc.status.INVALID_ARGUMENT,
           message: err.message

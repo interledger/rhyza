@@ -21,7 +21,11 @@ import {
   PalClientWalletAddressKeyNotFoundError,
   PalClientWalletAddressKeyAlreadyRevokedError,
   PalClientDuplicateWalletAddressKeyError,
-  PalClientInvalidWalletAddressJwkError
+  PalClientInvalidWalletAddressJwkError,
+  PalClientDuplicateWalletAddressPasskeyError,
+  PalClientInvalidWalletAddressPasskeyError,
+  PalClientWalletAddressPasskeyAlreadyRevokedError,
+  PalClientWalletAddressPasskeyNotFoundError
 } from './local-types';
 import {
   PbCreateAssetRequest,
@@ -50,6 +54,13 @@ import {
   PbGetWalletAddressKeysRequest,
   PbGetWalletAddressKeysResponse,
   PbRevokeWalletAddressKeyRequest,
+  IPalWalletAddressPasskeyCreateDto,
+  IPalWalletAddressPasskeyDto,
+  PbGetWalletAddressPasskeysRequest,
+  PbGetWalletAddressPasskeysResponse,
+  walletAddressPasskeyFromPb,
+  addWalletAddressPasskeyRequestToPb,
+  PbRevokeWalletAddressPasskeyRequest,
   PbCreatePeerRequest,
   PbPeerCommsMethodDefinition,
   IPalPeerDto,
@@ -390,6 +401,109 @@ export class PalClient {
             if (error.code === grpc.status.FAILED_PRECONDITION) {
               return reject(
                 new PalClientWalletAddressKeyAlreadyRevokedError(error.message)
+              );
+            }
+            return reject(new PalClientUnknownError(error.message));
+          }
+
+          return resolve();
+        }
+      );
+    });
+  }
+
+  async addWalletAddressPasskey(
+    walletAddressId: string,
+    passkey: IPalWalletAddressPasskeyCreateDto
+  ): Promise<void> {
+    const request = addWalletAddressPasskeyRequestToPb(
+      walletAddressId,
+      passkey
+    );
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.addWalletAddressPasskey(
+        request,
+        (error: ServiceError | null) => {
+          if (error) {
+            if (error.code === grpc.status.NOT_FOUND) {
+              return reject(
+                new PalClientWalletAddressNotFoundError(error.message)
+              );
+            }
+            if (error.code === grpc.status.ALREADY_EXISTS) {
+              return reject(
+                new PalClientDuplicateWalletAddressPasskeyError(error.message)
+              );
+            }
+            if (error.code === grpc.status.INVALID_ARGUMENT) {
+              return reject(
+                new PalClientInvalidWalletAddressPasskeyError(error.message)
+              );
+            }
+            return reject(new PalClientUnknownError(error.message));
+          }
+
+          return resolve();
+        }
+      );
+    });
+  }
+
+  async getWalletAddressPasskeys(
+    walletAddressId: string
+  ): Promise<IPalWalletAddressPasskeyDto[]> {
+    const request = new PbGetWalletAddressPasskeysRequest().setWalletAddressId(
+      walletAddressId
+    );
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.getWalletAddressPasskeys(
+        request,
+        (
+          error: ServiceError | null,
+          response: PbGetWalletAddressPasskeysResponse
+        ) => {
+          if (error) {
+            if (error.code === grpc.status.NOT_FOUND) {
+              return reject(
+                new PalClientWalletAddressNotFoundError(error.message)
+              );
+            }
+            return reject(new PalClientUnknownError(error.message));
+          }
+
+          return resolve(
+            response.getPasskeysList().map(walletAddressPasskeyFromPb)
+          );
+        }
+      );
+    });
+  }
+
+  async revokeWalletAddressPasskey(
+    walletAddressId: string,
+    credentialId: string
+  ): Promise<void> {
+    const request = new PbRevokeWalletAddressPasskeyRequest()
+      .setWalletAddressId(walletAddressId)
+      .setCredentialId(credentialId);
+
+    return new Promise((resolve, reject) => {
+      this._grpcClient.revokeWalletAddressPasskey(
+        request,
+        (error: ServiceError | null) => {
+          if (error) {
+            if (error.code === grpc.status.NOT_FOUND) {
+              return reject(
+                new PalClientWalletAddressPasskeyNotFoundError(error.message)
+              );
+            }
+            if (error.code === grpc.status.FAILED_PRECONDITION) {
+              return reject(
+                new PalClientWalletAddressPasskeyAlreadyRevokedError(
+                  error.message
+                )
               );
             }
             return reject(new PalClientUnknownError(error.message));

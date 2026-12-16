@@ -38,6 +38,16 @@ import {
     WalletAddressKeyCreateResponseFromJSON,
     WalletAddressKeyCreateResponseToJSON,
 } from '../models/WalletAddressKeyCreateResponse';
+import {
+    type WalletAddressPasskeyCreate,
+    WalletAddressPasskeyCreateFromJSON,
+    WalletAddressPasskeyCreateToJSON,
+} from '../models/WalletAddressPasskeyCreate';
+import {
+    type WalletAddressPasskeysResponse,
+    WalletAddressPasskeysResponseFromJSON,
+    WalletAddressPasskeysResponseToJSON,
+} from '../models/WalletAddressPasskeysResponse';
 
 export interface ActivateWalletAddressRequest {
     id: string;
@@ -52,13 +62,27 @@ export interface CreateWalletAddressKeyRequest {
     jsonWebKey: JsonWebKey;
 }
 
+export interface CreateWalletAddressPasskeyRequest {
+    id: string;
+    walletAddressPasskeyCreate: WalletAddressPasskeyCreate;
+}
+
 export interface DeactivateWalletAddressRequest {
+    id: string;
+}
+
+export interface GetWalletAddressPasskeysRequest {
     id: string;
 }
 
 export interface RevokeWalletAddressKeyRequest {
     id: string;
     keyId: string;
+}
+
+export interface RevokeWalletAddressPasskeyRequest {
+    id: string;
+    credentialId: string;
 }
 
 /**
@@ -219,6 +243,62 @@ export class WalletAddressesApi extends runtime.BaseAPI {
     }
 
     /**
+     * Creates request options for createWalletAddressPasskey without sending the request
+     */
+    async createWalletAddressPasskeyRequestOpts(requestParameters: CreateWalletAddressPasskeyRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling createWalletAddressPasskey().'
+            );
+        }
+
+        if (requestParameters['walletAddressPasskeyCreate'] == null) {
+            throw new runtime.RequiredError(
+                'walletAddressPasskeyCreate',
+                'Required parameter "walletAddressPasskeyCreate" was null or undefined when calling createWalletAddressPasskey().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        headerParameters['Content-Type'] = 'application/json';
+
+
+        let urlPath = `/wallet-addresses/{id}/passkeys`;
+        urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: WalletAddressPasskeyCreateToJSON(requestParameters['walletAddressPasskeyCreate']),
+        };
+    }
+
+    /**
+     * Register a WebAuthn credential (passkey) for Secure Payment Confirmation on a wallet address. Rhyza stores the credential ID and public key as given and does not parse the key. The same credential can be registered on several wallet addresses, but only once on each, and a credential revoked on a wallet address cannot be registered on it again. Use the internal Rhyza id returned from `POST /wallet-addresses`.
+     * Register Wallet Address Passkey
+     */
+    async createWalletAddressPasskeyRaw(requestParameters: CreateWalletAddressPasskeyRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
+        const requestOptions = await this.createWalletAddressPasskeyRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.VoidApiResponse(response);
+    }
+
+    /**
+     * Register a WebAuthn credential (passkey) for Secure Payment Confirmation on a wallet address. Rhyza stores the credential ID and public key as given and does not parse the key. The same credential can be registered on several wallet addresses, but only once on each, and a credential revoked on a wallet address cannot be registered on it again. Use the internal Rhyza id returned from `POST /wallet-addresses`.
+     * Register Wallet Address Passkey
+     */
+    async createWalletAddressPasskey(id: string, walletAddressPasskeyCreate: WalletAddressPasskeyCreate, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
+        await this.createWalletAddressPasskeyRaw({ id: id, walletAddressPasskeyCreate: walletAddressPasskeyCreate }, initOverrides);
+    }
+
+    /**
      * Creates request options for deactivateWalletAddress without sending the request
      */
     async deactivateWalletAddressRequestOpts(requestParameters: DeactivateWalletAddressRequest): Promise<runtime.RequestOpts> {
@@ -262,6 +342,53 @@ export class WalletAddressesApi extends runtime.BaseAPI {
      */
     async deactivateWalletAddress(id: string, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
         await this.deactivateWalletAddressRaw({ id: id }, initOverrides);
+    }
+
+    /**
+     * Creates request options for getWalletAddressPasskeys without sending the request
+     */
+    async getWalletAddressPasskeysRequestOpts(requestParameters: GetWalletAddressPasskeysRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling getWalletAddressPasskeys().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+
+        let urlPath = `/wallet-addresses/{id}/passkeys`;
+        urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * List the passkeys registered for a wallet address, including revoked ones. When the wallet address has no passkeys, `passkeys` is an empty array.
+     * List Wallet Address Passkeys
+     */
+    async getWalletAddressPasskeysRaw(requestParameters: GetWalletAddressPasskeysRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<WalletAddressPasskeysResponse>> {
+        const requestOptions = await this.getWalletAddressPasskeysRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => WalletAddressPasskeysResponseFromJSON(jsonValue));
+    }
+
+    /**
+     * List the passkeys registered for a wallet address, including revoked ones. When the wallet address has no passkeys, `passkeys` is an empty array.
+     * List Wallet Address Passkeys
+     */
+    async getWalletAddressPasskeys(id: string, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<WalletAddressPasskeysResponse> {
+        const response = await this.getWalletAddressPasskeysRaw({ id: id }, initOverrides);
+        return await response.value();
     }
 
     /**
@@ -316,6 +443,60 @@ export class WalletAddressesApi extends runtime.BaseAPI {
      */
     async revokeWalletAddressKey(id: string, keyId: string, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
         await this.revokeWalletAddressKeyRaw({ id: id, keyId: keyId }, initOverrides);
+    }
+
+    /**
+     * Creates request options for revokeWalletAddressPasskey without sending the request
+     */
+    async revokeWalletAddressPasskeyRequestOpts(requestParameters: RevokeWalletAddressPasskeyRequest): Promise<runtime.RequestOpts> {
+        if (requestParameters['id'] == null) {
+            throw new runtime.RequiredError(
+                'id',
+                'Required parameter "id" was null or undefined when calling revokeWalletAddressPasskey().'
+            );
+        }
+
+        if (requestParameters['credentialId'] == null) {
+            throw new runtime.RequiredError(
+                'credentialId',
+                'Required parameter "credentialId" was null or undefined when calling revokeWalletAddressPasskey().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+
+        let urlPath = `/wallet-addresses/{id}/passkeys/{credentialId}/revoke`;
+        urlPath = urlPath.replace('{id}', encodeURIComponent(String(requestParameters['id'])));
+        urlPath = urlPath.replace('{credentialId}', encodeURIComponent(String(requestParameters['credentialId'])));
+
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+
+    /**
+     * Soft-revoke a wallet address passkey. The passkey record is kept so the credential cannot be registered again.
+     * Revoke Wallet Address Passkey
+     */
+    async revokeWalletAddressPasskeyRaw(requestParameters: RevokeWalletAddressPasskeyRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
+        const requestOptions = await this.revokeWalletAddressPasskeyRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+
+        return new runtime.VoidApiResponse(response);
+    }
+
+    /**
+     * Soft-revoke a wallet address passkey. The passkey record is kept so the credential cannot be registered again.
+     * Revoke Wallet Address Passkey
+     */
+    async revokeWalletAddressPasskey(id: string, credentialId: string, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {
+        await this.revokeWalletAddressPasskeyRaw({ id: id, credentialId: credentialId }, initOverrides);
     }
 
 }

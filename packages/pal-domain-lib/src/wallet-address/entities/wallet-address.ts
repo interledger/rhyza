@@ -1,10 +1,17 @@
-import { IPalJsonWebKeyDto, IPalWalletAddressDto } from 'pal-public-types-lib';
+import {
+  IPalJsonWebKeyDto,
+  IPalWalletAddressDto,
+  IPalWalletAddressPasskeyCreateDto
+} from 'pal-public-types-lib';
 import { PalWalletAddressAlias } from './wallet-address-alias';
 import { PalWalletAddressKey } from './wallet-address-key';
+import { PalWalletAddressPasskey } from './wallet-address-passkey';
 import {
   CannotCreateDuplicateWalletAddressAliasError,
   DuplicateWalletAddressKeyError,
-  WalletAddressKeyNotFoundError
+  DuplicateWalletAddressPasskeyError,
+  WalletAddressKeyNotFoundError,
+  WalletAddressPasskeyNotFoundError
 } from '../errors';
 
 export class PalWalletAddress implements IPalWalletAddressDto {
@@ -15,6 +22,7 @@ export class PalWalletAddress implements IPalWalletAddressDto {
   private _isActive: boolean;
   private readonly _aliases: PalWalletAddressAlias[];
   private readonly _keys: PalWalletAddressKey[];
+  private readonly _passkeys: PalWalletAddressPasskey[];
 
   constructor(
     id: string,
@@ -31,6 +39,7 @@ export class PalWalletAddress implements IPalWalletAddressDto {
     this._isActive = isActive == true || isActive == undefined;
     this._aliases = [];
     this._keys = [];
+    this._passkeys = [];
   }
 
   static fromDto(json: IPalWalletAddressDto): PalWalletAddress {
@@ -46,6 +55,13 @@ export class PalWalletAddress implements IPalWalletAddressDto {
     );
     if (json.keys) {
       newObj.loadKeys(json.keys.map(PalWalletAddressKey.fromObject));
+    }
+    if (json.passkeys) {
+      newObj.loadPasskeys(
+        json.passkeys.map((passkey) =>
+          PalWalletAddressPasskey.fromObject(passkey)
+        )
+      );
     }
     return newObj;
   }
@@ -102,6 +118,15 @@ export class PalWalletAddress implements IPalWalletAddressDto {
     this._keys.push(...keys);
   }
 
+  get passkeys(): PalWalletAddressPasskey[] {
+    return this._passkeys;
+  }
+
+  loadPasskeys(passkeys: PalWalletAddressPasskey[]): void {
+    this._passkeys.length = 0;
+    this._passkeys.push(...passkeys);
+  }
+
   addAlias(domain: string | null, pathName: string): void {
     const existing = this._aliases.find(
       (alias) => alias.pathName === pathName && alias.domain === domain
@@ -141,5 +166,35 @@ export class PalWalletAddress implements IPalWalletAddressDto {
     }
 
     return key.revoke();
+  }
+
+  addPasskey(
+    passkey: IPalWalletAddressPasskeyCreateDto
+  ): PalWalletAddressPasskey {
+    const created = PalWalletAddressPasskey.create(this._id, passkey);
+
+    const existing = this._passkeys.find(
+      (stored) => stored.credentialId === created.credentialId
+    );
+    if (existing) {
+      throw new DuplicateWalletAddressPasskeyError(
+        `Passkey ${created.credentialId} is already registered for wallet ${this._id}`
+      );
+    }
+
+    this._passkeys.push(created);
+    return created;
+  }
+
+  getPasskey(credentialId: string): PalWalletAddressPasskey {
+    const passkey = this._passkeys.find(
+      (stored) => stored.credentialId === credentialId
+    );
+    if (!passkey) {
+      throw new WalletAddressPasskeyNotFoundError(
+        `Passkey ${credentialId} does not exist for wallet ${this._id}`
+      );
+    }
+    return passkey;
   }
 }

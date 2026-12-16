@@ -1,11 +1,15 @@
 import {
   IPalWalletAddressDto,
-  IPalWalletAddressKeyDto
+  IPalWalletAddressKeyDto,
+  IPalWalletAddressPasskeyDto
 } from 'pal-public-types-lib';
 import {
   DuplicateWalletAddressKeyError,
+  DuplicateWalletAddressPasskeyError,
+  WalletAddressPasskeyAlreadyRevokedError,
   IPalWalletAddressRepository,
-  IPalWalletAddressWithKeysDto
+  IPalWalletAddressWithKeysDto,
+  IPalWalletAddressWithPasskeysDto
 } from '../../../src';
 
 export class MockWalletRepo implements IPalWalletAddressRepository {
@@ -14,6 +18,7 @@ export class MockWalletRepo implements IPalWalletAddressRepository {
     IPalWalletAddressDto
   >();
   private _keys: Map<string, IPalWalletAddressKeyDto[]> = new Map();
+  private _passkeys: Map<string, IPalWalletAddressPasskeyDto[]> = new Map();
 
   store(wallet: IPalWalletAddressDto): Promise<void> {
     this._data.set(wallet.id, {
@@ -47,6 +52,37 @@ export class MockWalletRepo implements IPalWalletAddressRepository {
     return Promise.resolve();
   }
 
+  insertPasskey(passkey: IPalWalletAddressPasskeyDto): Promise<void> {
+    // Mirrors the unique (walletAddressId, credentialId) Mongo index.
+    const existing = this._passkeys.get(passkey.walletAddressId) ?? [];
+    if (existing.some((s) => s.credentialId === passkey.credentialId)) {
+      throw new DuplicateWalletAddressPasskeyError(
+        `Passkey ${passkey.credentialId} is already registered`
+      );
+    }
+    this._passkeys.set(passkey.walletAddressId, [...existing, passkey]);
+    return Promise.resolve();
+  }
+
+  revokePasskey(passkey: IPalWalletAddressPasskeyDto): Promise<void> {
+    const existing = this._passkeys.get(passkey.walletAddressId) ?? [];
+    const stored = existing.find(
+      (s) => s.credentialId === passkey.credentialId && !s.revoked
+    );
+    if (!stored) {
+      throw new WalletAddressPasskeyAlreadyRevokedError(
+        `Passkey ${passkey.credentialId} is already revoked`
+      );
+    }
+    this._passkeys.set(
+      passkey.walletAddressId,
+      existing.map((s) =>
+        s === stored ? { ...s, revoked: true, revokedAt: passkey.revokedAt } : s
+      )
+    );
+    return Promise.resolve();
+  }
+
   fetch(ids: string[]): Promise<IPalWalletAddressDto[]> {
     const ret = Array.from(this._data.values())
       .filter((item) => ids.includes(item.id))
@@ -61,6 +97,18 @@ export class MockWalletRepo implements IPalWalletAddressRepository {
     return Promise.resolve({
       ...wallet,
       keys: [...(this._keys.get(id) ?? [])]
+    });
+  }
+
+  fetchWithPasskeys(
+    id: string
+  ): Promise<IPalWalletAddressWithPasskeysDto | null> {
+    const wallet = this._data.get(id);
+    if (!wallet) return Promise.resolve(null);
+
+    return Promise.resolve({
+      ...wallet,
+      passkeys: [...(this._passkeys.get(id) ?? [])]
     });
   }
 

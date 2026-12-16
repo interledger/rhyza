@@ -8,12 +8,16 @@ import {
   PalClient,
   PalClientLedgerInsufficientFundsForWithdrawalError,
   PalClientDuplicateWalletAddressKeyError,
+  PalClientDuplicateWalletAddressPasskeyError,
+  PalClientInvalidWalletAddressPasskeyError,
   PalClientPeerAlreadyActiveError,
   PalClientPeerAlreadyInactiveError,
   PalClientPeerNotFoundError,
   PalClientWalletAddressKeyAlreadyRevokedError,
   PalClientWalletAddressKeyNotFoundError,
   PalClientWalletAddressNotFoundError,
+  PalClientWalletAddressPasskeyAlreadyRevokedError,
+  PalClientWalletAddressPasskeyNotFoundError,
   parseAddressToDomainAndPathName
 } from '../../src';
 import { IPalPeerDto } from 'pal-public-types-lib';
@@ -895,6 +899,119 @@ test('pal client - add wallet address key for missing wallet should fail', async
   } catch (e) {
     assert.ok(e instanceof PalClientWalletAddressNotFoundError);
   }
+});
+
+const PASSKEY = {
+  credentialId: `${testPrefix}_credential-1`,
+  publicKey: 'pQECAyYgASFYIBX0Gc4l-Lw8dGS8QfqF1Y0kSvEt9Q8q7t7xQyQZPZbq',
+  rpId: 'wallet.example',
+  transports: ['internal']
+};
+
+test('pal client - add wallet address passkey', async () => {
+  await client.addWalletAddressPasskey(createdWalletAddressId, PASSKEY);
+});
+
+test('pal client - add duplicate wallet address passkey should fail', async () => {
+  await assert.rejects(
+    () => client.addWalletAddressPasskey(createdWalletAddressId, PASSKEY),
+    PalClientDuplicateWalletAddressPasskeyError
+  );
+});
+
+test('pal client - add passkey registered on another wallet should succeed', async () => {
+  const otherWallet = await client.createWalletAddress(
+    ALIAS_DOMAIN,
+    `${ALIAS_PATHNAME}-passkey`,
+    PUBLIC_NAME,
+    STORED_ASSET_CODE
+  );
+
+  await client.addWalletAddressPasskey(otherWallet.id, PASSKEY);
+
+  const passkeys = await client.getWalletAddressPasskeys(otherWallet.id);
+  assert.deepEqual(
+    passkeys.map(({ credentialId }) => credentialId),
+    [PASSKEY.credentialId]
+  );
+});
+
+test('pal client - add invalid wallet address passkey should fail', async () => {
+  await assert.rejects(
+    () =>
+      client.addWalletAddressPasskey(createdWalletAddressId, {
+        ...PASSKEY,
+        credentialId: 'not base64url'
+      }),
+    PalClientInvalidWalletAddressPasskeyError
+  );
+});
+
+test('pal client - add wallet address passkey for missing wallet should fail', async () => {
+  await assert.rejects(
+    () => client.addWalletAddressPasskey('missing-wallet', PASSKEY),
+    PalClientWalletAddressNotFoundError
+  );
+});
+
+test('pal client - list wallet address passkeys', async () => {
+  const passkeys = await client.getWalletAddressPasskeys(
+    createdWalletAddressId
+  );
+
+  assert.deepEqual(passkeys, [
+    { walletAddressId: createdWalletAddressId, ...PASSKEY, revoked: false }
+  ]);
+});
+
+test('pal client - list passkeys for missing wallet should fail', async () => {
+  await assert.rejects(
+    () => client.getWalletAddressPasskeys('missing-wallet'),
+    PalClientWalletAddressNotFoundError
+  );
+});
+
+test('pal client - revoke wallet address passkey', async () => {
+  await client.revokeWalletAddressPasskey(
+    createdWalletAddressId,
+    PASSKEY.credentialId
+  );
+
+  const [passkey] = await client.getWalletAddressPasskeys(
+    createdWalletAddressId
+  );
+  assert.equal(passkey.revoked, true);
+  assert.ok(passkey.revokedAt instanceof Date);
+});
+
+test('pal client - revoke revoked wallet address passkey should fail', async () => {
+  await assert.rejects(
+    () =>
+      client.revokeWalletAddressPasskey(
+        createdWalletAddressId,
+        PASSKEY.credentialId
+      ),
+    PalClientWalletAddressPasskeyAlreadyRevokedError
+  );
+});
+
+test('pal client - re-add revoked wallet address passkey should fail', async () => {
+  await assert.rejects(
+    () => client.addWalletAddressPasskey(createdWalletAddressId, PASSKEY),
+    PalClientDuplicateWalletAddressPasskeyError
+  );
+});
+
+test('pal client - revoke missing wallet address passkey should fail', async () => {
+  await assert.rejects(
+    () => client.revokeWalletAddressPasskey(createdWalletAddressId, 'missing'),
+    PalClientWalletAddressPasskeyNotFoundError
+  );
+  await assert.rejects(
+    () =>
+      client.revokeWalletAddressPasskey('missing-wallet', PASSKEY.credentialId),
+    PalClientWalletAddressPasskeyNotFoundError
+  );
 });
 
 /*

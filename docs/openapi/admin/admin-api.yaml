@@ -364,6 +364,131 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /wallet-addresses/{id}/passkeys:
+    post:
+      summary: Register Wallet Address Passkey
+      description: >-
+        Register a WebAuthn credential (passkey) for Secure Payment
+        Confirmation on a wallet address. Rhyza stores the credential ID and
+        public key as given and does not parse the key. The same credential
+        can be registered on several wallet addresses, but only once on each,
+        and a credential revoked on a wallet address cannot be registered on
+        it again. Use the internal Rhyza id returned from
+        `POST /wallet-addresses`.
+      tags:
+        - wallet-addresses
+      operationId: createWalletAddressPasskey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The internal Rhyza id of the wallet address.
+          schema:
+            type: string
+      requestBody:
+        description: The passkey to register for the wallet address.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletAddressPasskeyCreate'
+      responses:
+        '201':
+          description: The passkey is registered.
+        '400':
+          description: The passkey is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Wallet address not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >-
+            A passkey with this credential ID is already registered for this
+            wallet address, including one that was revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      summary: List Wallet Address Passkeys
+      description: >-
+        List the passkeys registered for a wallet address, including revoked
+        ones. When the wallet address has no passkeys, `passkeys` is an empty
+        array.
+      tags:
+        - wallet-addresses
+      operationId: getWalletAddressPasskeys
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The internal Rhyza id of the wallet address.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletAddressPasskeysResponse'
+        '404':
+          description: Wallet address not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /wallet-addresses/{id}/passkeys/{credentialId}/revoke:
+    post:
+      summary: Revoke Wallet Address Passkey
+      description: >-
+        Soft-revoke a wallet address passkey. The passkey record is kept so
+        the credential cannot be registered again.
+      tags:
+        - wallet-addresses
+      operationId: revokeWalletAddressPasskey
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The internal Rhyza id of the wallet address.
+          schema:
+            type: string
+        - name: credentialId
+          in: path
+          required: true
+          description: The base64url credential ID of the passkey to revoke.
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]+$'
+            maxLength: 1364
+      responses:
+        '204':
+          description: The passkey is revoked.
+        '400':
+          description: The credential ID is not a valid base64url string.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Wallet address or passkey not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The passkey is already revoked.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /grants:
     get:
       summary: List Grants
@@ -1242,6 +1367,79 @@ components:
         id:
           type: string
           description: The unique identifier of the created wallet address key.
+    WalletAddressPasskeyCreate:
+      type: object
+      description: >-
+        A WebAuthn credential (passkey) used for Secure Payment Confirmation.
+      required:
+        - credentialId
+        - publicKey
+        - rpId
+      additionalProperties: false
+      properties:
+        credentialId:
+          type: string
+          description: The base64url-encoded WebAuthn credential ID.
+          pattern: '^[A-Za-z0-9_-]+$'
+          maxLength: 1364
+        publicKey:
+          type: string
+          description: The base64url-encoded COSE public key of the credential.
+          pattern: '^[A-Za-z0-9_-]+$'
+        rpId:
+          type: string
+          description: The WebAuthn relying party ID the passkey is registered under.
+          minLength: 1
+        transports:
+          type: array
+          description: >-
+            The authenticator transports reported at registration, such as
+            `internal` or `hybrid`.
+          items:
+            type: string
+            minLength: 1
+    WalletAddressPasskey:
+      type: object
+      description: >-
+        A WebAuthn credential (passkey) registered for Secure Payment
+        Confirmation.
+      required:
+        - credentialId
+        - publicKey
+        - rpId
+        - revoked
+      properties:
+        credentialId:
+          type: string
+          description: The base64url-encoded WebAuthn credential ID.
+        publicKey:
+          type: string
+          description: The base64url-encoded COSE public key of the credential.
+        rpId:
+          type: string
+          description: The WebAuthn relying party ID the passkey is registered under.
+        transports:
+          type: array
+          description: The authenticator transports reported at registration.
+          items:
+            type: string
+        revoked:
+          type: boolean
+          description: Whether the passkey is revoked.
+        revokedAt:
+          type: string
+          format: date-time
+          description: When the passkey was revoked. Only set for revoked passkeys.
+    WalletAddressPasskeysResponse:
+      type: object
+      description: Response schema for listing wallet address passkeys.
+      required:
+        - passkeys
+      properties:
+        passkeys:
+          type: array
+          items:
+            $ref: '#/components/schemas/WalletAddressPasskey'
     PaymentIntentCreate:
       type: object
       description: Schema for creating a new payment intent.
