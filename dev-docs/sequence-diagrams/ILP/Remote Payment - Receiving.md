@@ -34,23 +34,22 @@ sequenceDiagram
 
     PAL -->> PBC: Read InboundPaymentValidatedEvent
     PAL ->> PAL: Reserve funds under the ledger transfer id
-    PAL ->> PAL: Publish LedgerIncomingTransferReservedEvent
 
-    alt Reserve failed
+    opt Reserve failed
     PAL ->> PAL: Publish LedgerIncomingTransferInsufficientFundsErrorEvent/<br>LedgerIncomingTransferReserveFailedEvent
     PBC -->> PAL: Read reserve failure
     PBC ->> PBC: Mark payment as failed
     PBC ->> PBC: Publish InboundPaymentReserveFailedEvent
     ILPBC -->> PBC: Read InboundPaymentReserveFailedEvent
     ILPBC ->> Peer: Reject packet
+    Note over Peer, PAL: The flow ends here
     end
 
+    PAL ->> PAL: Publish LedgerIncomingTransferReservedEvent
     PBC -->> PAL: Read LedgerIncomingTransferReservedEvent
     Note over PBC, ASE: Accepted automatically for now. Design: mark pending acceptance,<br>notify the ASE via Notifications, ASE accepts through the Admin API.
-    PBC ->> PBC: Mark payment as accepted (ACCEPTED)
-    PBC ->> PBC: Publish InboundPaymentAcceptedEvent
 
-    alt Intent no longer CREATED or past its expiry, or packet expires within 1s
+    opt Intent no longer CREATED or past its expiry, or packet expires within 1s
     PBC ->> PBC: Mark payment as failed
     PBC ->> PBC: Publish InboundPaymentAcceptFailedEvent
     par
@@ -60,7 +59,11 @@ sequenceDiagram
     PAL -->> PBC: Read InboundPaymentAcceptFailedEvent
     PAL ->> PAL: Void reservation
     end
+    Note over Peer, PAL: The flow ends here
     end
+
+    PBC ->> PBC: Mark payment as accepted (ACCEPTED)
+    PBC ->> PBC: Publish InboundPaymentAcceptedEvent
 
     ILPBC -->> PBC: Read InboundPaymentAcceptedEvent
     ILPBC ->> ILPBC: Create fulfillment
