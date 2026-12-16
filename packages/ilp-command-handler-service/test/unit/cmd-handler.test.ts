@@ -813,30 +813,76 @@ describe('IlpCommandHandler — remote payment sending', () => {
   const eventsNamed = (producer: MockProducer, name: string) =>
     producer.sent.filter((m) => m.msgName === name);
 
-  test('a fulfill processed twice confirms the payment once', async () => {
+  test('a fulfill processed again confirms the payment again', async () => {
     const { producer, consumer, repo } = await startedHandler();
     const { dispatch, fulfillment } = await startRemotePayment(
       consumer,
       producer
     );
     const packetId = dispatch.payload.packetId;
+    const fulfill = processFulfill(packetId, fulfillment);
+    await consumer.deliver([fulfill]);
     producer.sent.length = 0;
 
-    await consumer.deliver([processFulfill(packetId, fulfillment)]);
-    await consumer.deliver([
-      processFulfill(packetId, fulfillment),
-      processFulfill(packetId, fulfillment)
-    ]);
+    await consumer.deliver([fulfill]);
 
-    assert.equal(
-      eventsNamed(producer, ILPPaymentConfirmedEvent.name).length,
-      1
-    );
+    const confirmed = eventsNamed(
+      producer,
+      ILPPaymentConfirmedEvent.name
+    ) as ILPPaymentConfirmedEvent[];
+    assert.equal(confirmed.length, 1);
+    assert.equal(confirmed[0].payload.paymentIntentId, 'intent-1');
+    assert.equal(confirmed[0].payload.paymentId, 'pay-1');
+    assert.equal(confirmed[0].payload.confirmedAt, fulfill.payload.fulfilledAt);
     assert.equal(eventsNamed(producer, ILPPaymentFailedEvent.name).length, 0);
     const stored = await repo.fetchPacketById(packetId);
     assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(stored.state, 'FULFILLED');
     assert.equal(stored.lateFulfilledAt, undefined);
+  });
+
+  test('a confirmation whose send failed is sent when the fulfill is redelivered', async (context) => {
+    const { producer, consumer } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const fulfill = processFulfill(dispatch.payload.packetId, fulfillment);
+    producer.sent.length = 0;
+    context.mock.method(
+      producer,
+      'send',
+      async () => {
+        throw new Error('broker unavailable');
+      },
+      { times: 1 }
+    );
+
+    await assert.rejects(consumer.deliver([fulfill]), /broker unavailable/);
+    assert.deepEqual(producer.sent, []);
+    await consumer.deliver([fulfill]);
+
+    assert.equal(
+      eventsNamed(producer, ILPPaymentConfirmedEvent.name).length,
+      1
+    );
+  });
+
+  test('a wrong fulfill for a fulfilled packet confirms nothing', async () => {
+    const { producer, consumer } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    await consumer.deliver([processFulfill(packetId, fulfillment)]);
+    producer.sent.length = 0;
+
+    await consumer.deliver([
+      processFulfill(packetId, Buffer.alloc(32, 1).toString('base64'))
+    ]);
+
+    assert.deepEqual(producer.sent, []);
   });
 
   test('an R00 after the fulfill changes nothing', async () => {

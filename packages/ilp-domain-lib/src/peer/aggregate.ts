@@ -1078,8 +1078,16 @@ export class IlpPeerAggregate {
   // so a command can come twice: the peer retried its callback, or a send
   // that failed was written anyway. A Fulfill can also follow the R00 that
   // the expiry worker produced first. Throwing would only redeliver it, and
-  // hold up the commands behind it, so a Fulfill for a finished packet is
-  // recorded as late if it may have paid the packet, and dropped otherwise.
+  // hold up the commands behind it.
+  //
+  // A packet is stored as fulfilled before its confirmation is sent, so a
+  // Fulfill can also come again because that send never happened. A matching
+  // one confirms the payment again: Payments accepts a repeat, but without
+  // any confirmation the sender is never debited. The repeat has no
+  // destination amount, since the secret that decrypts it is gone.
+  //
+  // On a packet that failed, a matching Fulfill is recorded as late, since
+  // the peer may have paid it. Any other Fulfill is dropped.
   private async processFulfillForFinishedPacket(
     stored: IPacketCorrelation,
     payload: ProcessFulfillPacketCmd['payload']
@@ -1087,10 +1095,22 @@ export class IlpPeerAggregate {
     if (
       stored.kind !== 'PAYMENT' ||
       stored.inboundPrepare ||
-      stored.state === 'FULFILLED' ||
       !fulfillmentMatches(payload.fulfillment, stored.executionCondition)
     ) {
       return [];
+    }
+    if (stored.state === 'FULFILLED') {
+      return [
+        new ILPPaymentConfirmedEvent(
+          {
+            peerId: stored.peerId,
+            paymentIntentId: stored.paymentIntentId,
+            paymentId: stored.paymentId,
+            confirmedAt: payload.fulfilledAt
+          },
+          stored.requestId
+        )
+      ];
     }
     const recorded = PacketCorrelation.fromObject(stored)
       .recordLateFulfill(timeOf(payload.fulfilledAt))
