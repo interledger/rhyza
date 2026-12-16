@@ -155,6 +155,16 @@ export class LedgerStateEventHandler {
       return;
     }
 
+    // Loading the ledger can read past the current batch. Its version is then
+    // ahead of the batch's last event, whose offset would be wrong for the
+    // snapshot. Wait for the batch that catches up.
+    if (BigInt(lastStateEvent.aggregateVersion) !== ledger.version) {
+      this._logger.debug(
+        `Snapshot postponed for ledger ${ledger.id} v${ledger.version} - the last state event received is v${lastStateEvent.aggregateVersion}`
+      );
+      return;
+    }
+
     // take snapshot
     const snapshot = ledger.executeSnapshot();
 
