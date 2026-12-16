@@ -21,10 +21,18 @@ sequenceDiagram
     PBC ->> PBC: Fetch payment intent
     PBC ->> PBC: Validate & persist payment
 
-    opt Packet would pass the incomingAmount
+    opt Validation fails
     PBC ->> PBC: Publish InboundPaymentValidationFailedEvent
     ILPBC -->> PBC: Read InboundPaymentValidationFailedEvent
+    alt Packet would pass the incomingAmount
     ILPBC ->> Peer: Reject with F99, the stream's total and what it may still send
+    else Payment intent unknown, completed or expired
+    ILPBC ->> Peer: Reject with F99, closing the STREAM connection
+    else Packet already received
+    Note over Peer, ILPBC: No reject, it would settle the first delivery
+    else Anything else, such as no FX rate
+    ILPBC ->> Peer: Reject with T00, the sender may retry
+    end
     Note over Peer, PBC: Nothing is added, and the flow ends here
     end
 

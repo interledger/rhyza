@@ -414,6 +414,69 @@ describe('IlpEventHandler', () => {
     });
   });
 
+  describe('a packet Payments refused at validation', () => {
+    async function rejectsFor(
+      errorName: string
+    ): Promise<RejectInboundPaymentCmd[]> {
+      const producer = new MockProducer();
+      const consumer = new MockConsumer();
+      await new IlpEventHandler(
+        consumer,
+        producer,
+        new ConsoleLogger()
+      ).start();
+      await consumer.deliver([
+        new InboundPaymentValidationFailedEvent(
+          {
+            paymentIntentId: 'intent-1',
+            inboundPaymentId: 'rp-1',
+            packetId: 'packet-in-1',
+            peerId: 'peer-1',
+            errorName,
+            errorType: 'FailedPrecondition',
+            message: 'refused'
+          },
+          'req-1'
+        )
+      ]);
+      return producer.sent as RejectInboundPaymentCmd[];
+    }
+
+    for (const errorName of [
+      'PaymentIntentNotFoundError',
+      'PaymentIntentInvalidState',
+      'PaymentIntentExpired',
+      'InvalidPaymentAmountError'
+    ]) {
+      test(`${errorName} is rejected for good, with F99`, async () => {
+        const sent = await rejectsFor(errorName);
+
+        assert.equal(sent.length, 1);
+        const [cmd] = sent;
+        assert.equal(cmd.msgName, RejectInboundPaymentCmd.name);
+        assert.equal(cmd.msgKey, 'packet-in-1');
+        assert.equal(cmd.requestId, 'req-1');
+        assert.equal(cmd.payload.peerId, 'peer-1');
+        assert.equal(cmd.payload.packetId, 'packet-in-1');
+        assert.equal(cmd.payload.rejectCode, 'F99');
+      });
+    }
+
+    for (const errorName of ['RatesError', 'PeerNotFoundError', 'Error']) {
+      test(`${errorName} is rejected without a final code, so the sender can retry`, async () => {
+        const sent = await rejectsFor(errorName);
+
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].msgName, RejectInboundPaymentCmd.name);
+        assert.equal(sent[0].payload.rejectCode, undefined);
+      });
+    }
+
+    test('a replayed packet gets no reject, which would settle its first delivery', async () => {
+      assert.deepEqual(await rejectsFor('DuplicatePaymentIdError'), []);
+    });
+  });
+
   test('skips InboundPaymentFailedEvent without packet/peer correlation', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();

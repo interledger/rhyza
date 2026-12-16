@@ -87,6 +87,7 @@ function setup() {
   return {
     repo,
     aggregate,
+    sent: producer.sent,
     connect: () => fake.issueCredentials('intent-1'),
     async prepare(
       destinationIlpAddress: string,
@@ -232,23 +233,23 @@ describe('IlpPeerAggregate — the stream a packet pays into', () => {
   });
 });
 
-describe('IlpPeerAggregate — STREAM totals on replies', () => {
-  const fulfill = (
-    packetId: string,
-    streamTotals?: { totalReceived: string; receiveMax?: string }
-  ) =>
-    new FulfillInboundPaymentCmd({
-      peerId: 'peer-1',
-      packetId,
-      paymentIntentId: 'intent-1',
-      inboundPaymentId: 'inbound-1',
-      requestId: crypto.randomUUID(),
-      receiveAmount: '200',
-      receiveAssetCode: USD.assetCode,
-      receiveAssetScale: USD.assetScale,
-      streamTotals
-    });
+const fulfill = (
+  packetId: string,
+  streamTotals?: { totalReceived: string; receiveMax?: string }
+) =>
+  new FulfillInboundPaymentCmd({
+    peerId: 'peer-1',
+    packetId,
+    paymentIntentId: 'intent-1',
+    inboundPaymentId: 'inbound-1',
+    requestId: crypto.randomUUID(),
+    receiveAmount: '200',
+    receiveAssetCode: USD.assetCode,
+    receiveAssetScale: USD.assetScale,
+    streamTotals
+  });
 
+describe('IlpPeerAggregate — STREAM totals on replies', () => {
   test('a fulfill carries the stream total and Receive Max beside the packet amount', async () => {
     const node = setup();
     const { ilpAddress, sharedSecret } = node.connect();
@@ -372,5 +373,47 @@ describe('IlpPeerAggregate — STREAM totals on replies', () => {
       'a close would tell the sender to stop instead of resizing'
     );
     assert.equal((await node.repo.fetchPacketById('p1'))?.state, 'REJECTED');
+  });
+});
+
+describe('IlpPeerAggregate — a packet Payments refused', () => {
+  const reject = (packetId: string) =>
+    new RejectInboundPaymentCmd({
+      peerId: 'peer-1',
+      packetId,
+      paymentIntentId: 'intent-1',
+      inboundPaymentId: 'inbound-1',
+      requestId: crypto.randomUUID(),
+      rejectCode: 'F99'
+    });
+
+  test('gets F99 with a STREAM reply that closes the connection', async () => {
+    const node = setup();
+    const { ilpAddress, sharedSecret } = node.connect();
+    await node.prepare(ilpAddress, 'p1', payment(sharedSecret));
+
+    await node.aggregate.handleBatch([reject('p1')]);
+
+    const { rejectCode, stream } = node.lastReply(sharedSecret);
+    assert.equal(rejectCode, 'F99');
+    assert.equal(+stream.ilpPacketType, IlpPacketType.Reject);
+    assert.ok(
+      stream.frames.some((frame) => frame instanceof ConnectionCloseFrame),
+      'without a close the sender would go on sending'
+    );
+    assert.equal((await node.repo.fetchPacketById('p1'))?.state, 'REJECTED');
+  });
+
+  test('gets no reject once it is fulfilled', async () => {
+    const node = setup();
+    const { ilpAddress, sharedSecret } = node.connect();
+    await node.prepare(ilpAddress, 'p1', payment(sharedSecret));
+    await node.aggregate.handleBatch([fulfill('p1')]);
+    const sentBefore = node.sent.length;
+
+    await node.aggregate.handleBatch([reject('p1')]);
+
+    assert.equal(node.sent.length, sentBefore);
+    assert.equal((await node.repo.fetchPacketById('p1'))?.state, 'FULFILLED');
   });
 });

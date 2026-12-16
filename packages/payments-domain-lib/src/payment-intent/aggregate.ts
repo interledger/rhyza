@@ -1758,6 +1758,13 @@ export class PaymentIntentAggregate {
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
 
+      // Before the PAL lookups below, which can fail for a redelivered packet.
+      paymentIntent.assertNewInboundPayment({
+        id: inboundPaymentId,
+        packetId,
+        peerId
+      });
+
       // Peer asset is resolved from PAL by peerId (prefetched into peersById),
       // not carried on the inbound ILP event.
       const peerByIdError = this.peerByIdFetchErrors.get(peerId);

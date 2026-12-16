@@ -26,6 +26,18 @@ import {
 } from 'payments-public-types-lib';
 import { PeerActivatedEvent, PeerDeactivatedEvent } from 'pal-public-types-lib';
 
+/**
+ * Refusals that sending the packet again can't change. Any other one, such as a
+ * missing FX rate, may pass, so it gets the aggregate's temporary code.
+ */
+const FINAL_VALIDATION_ERRORS: ReadonlySet<string> = new Set([
+  'PaymentIntentNotFoundError',
+  'PaymentIntentInvalidState',
+  'PaymentIntentExpired',
+  'InvalidPaymentAmountError'
+]);
+const REJECT_CODE_FINAL = 'F99';
+
 export class IlpEventHandler {
   constructor(
     private readonly _msgConsumer: IMessageConsumer,
@@ -150,12 +162,16 @@ export class IlpEventHandler {
       case InboundPaymentValidationFailedEvent.name: {
         const payload =
           message.payload as InboundPaymentValidationFailedEvent['payload'];
-        // TODO (RHY-215): the other validation failures get no reject yet.
-        if (!payload.overIncomingAmount) {
+        // A redelivered packet. The peer matches replies by Request-Id, so a
+        // reject would settle the first delivery, which may yet be fulfilled.
+        if (payload.errorName === 'DuplicatePaymentIdError') {
+          this._logger.debug(
+            `Packet ${payload.packetId} was already received; skipping wire reject`
+          );
           return undefined;
         }
         this._logger.debug(
-          `Packet ${payload.packetId} would pass the incomingAmount of ${payload.paymentIntentId}; dispatching reject`
+          `Packet ${payload.packetId} refused for ${payload.paymentIntentId} (${payload.errorName}); dispatching reject`
         );
         return new RejectInboundPaymentCmd({
           peerId: payload.peerId,
@@ -163,6 +179,10 @@ export class IlpEventHandler {
           paymentIntentId: payload.paymentIntentId,
           inboundPaymentId: payload.inboundPaymentId,
           requestId: message.requestId ?? crypto.randomUUID(),
+          rejectCode: FINAL_VALIDATION_ERRORS.has(payload.errorName)
+            ? REJECT_CODE_FINAL
+            : undefined,
+          rejectMessage: payload.message,
           overIncomingAmount: payload.overIncomingAmount
         });
       }

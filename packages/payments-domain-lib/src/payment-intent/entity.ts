@@ -1786,37 +1786,18 @@ export class PaymentIntent implements IPaymentIntent {
     return payment.toObject();
   }
 
-  addInboundPayment(args: {
+  /**
+   * Throws DuplicatePaymentIdError when the packet already has an inbound
+   * payment. Check it before anything else that can refuse the packet: a
+   * refusal is rejected to the peer, and a Reject for a redelivered packet
+   * would settle its first delivery.
+   */
+  assertNewInboundPayment(args: {
     id: string;
     packetId: string;
     peerId: string;
-    peerAssetCode: string;
-    peerAssetScale: number;
-    sourceAmount: bigint;
-    fxRate?: number;
-    expiresAt?: Date;
-    streamRef?: string;
-  }): IInboundPayment {
-    const { id, packetId, peerId, peerAssetCode, peerAssetScale, fxRate } =
-      args;
-
-    if (this._destination !== 'LOCAL') {
-      throw new PaymentIntentInvalidState(
-        'Payment intent destination must be local to receive a payment'
-      );
-    }
-
-    if (this.state !== 'CREATED') {
-      throw new PaymentIntentInvalidState(
-        `Payment intent is in an invalid state for receiving payment: ${this.state}`
-      );
-    }
-
-    if (this.isExpired) {
-      throw new PaymentIntentExpired(
-        `Payment intent is expired at: ${this.expiresAt.toISOString()}`
-      );
-    }
+  }): void {
+    const { id, packetId, peerId } = args;
 
     if (this._inboundPayments.find((rp) => rp.id === id)) {
       throw new DuplicatePaymentIdError(
@@ -1833,6 +1814,41 @@ export class PaymentIntent implements IPaymentIntent {
     ) {
       throw new DuplicatePaymentIdError(
         `Packet ${packetId} from peer ${peerId} already has an inbound payment for ${this.id} payment intent`
+      );
+    }
+  }
+
+  addInboundPayment(args: {
+    id: string;
+    packetId: string;
+    peerId: string;
+    peerAssetCode: string;
+    peerAssetScale: number;
+    sourceAmount: bigint;
+    fxRate?: number;
+    expiresAt?: Date;
+    streamRef?: string;
+  }): IInboundPayment {
+    const { id, packetId, peerId, peerAssetCode, peerAssetScale, fxRate } =
+      args;
+
+    this.assertNewInboundPayment({ id, packetId, peerId });
+
+    if (this._destination !== 'LOCAL') {
+      throw new PaymentIntentInvalidState(
+        'Payment intent destination must be local to receive a payment'
+      );
+    }
+
+    if (this.state !== 'CREATED') {
+      throw new PaymentIntentInvalidState(
+        `Payment intent is in an invalid state for receiving payment: ${this.state}`
+      );
+    }
+
+    if (this.isExpired) {
+      throw new PaymentIntentExpired(
+        `Payment intent is expired at: ${this.expiresAt.toISOString()}`
       );
     }
 

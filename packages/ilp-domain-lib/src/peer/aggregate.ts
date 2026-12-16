@@ -854,6 +854,11 @@ export class IlpPeerAggregate {
       return [];
     }
 
+    // The peer has its Fulfill, so a reject could only contradict it.
+    if (stored.state === 'FULFILLED') {
+      return [];
+    }
+
     if (stored.state === 'PENDING') {
       const rejected = PacketCorrelation.fromObject(stored).reject().toObject();
       await this.peerRepo.updatePacket(rejected);
