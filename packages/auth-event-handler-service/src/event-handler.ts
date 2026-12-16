@@ -103,11 +103,12 @@ export class AuthEventHandler {
       case PaymentFailedEvent.name: {
         const payload = message.payload as PaymentFailedEvent['payload'];
         if (!payload.grantId) return;
+        const unsent = unsentAmounts(payload);
         const cmd = new RevertGrantSpentAmountCmd(
           {
             id: payload.grantId,
-            debitAmountValue: payload.debitAmount ?? undefined,
-            receiveAmountValue: payload.receiveAmount ?? undefined,
+            debitAmountValue: unsent.debitAmount,
+            receiveAmountValue: unsent.receiveAmount,
             createdAt: payload.createdAt
           },
           crypto.randomUUID()
@@ -119,4 +120,31 @@ export class AuthEventHandler {
         this._logger.warn(`Unhandled event — msgName: ${message.msgName}`);
     }
   }
+}
+
+// A payment that failed after sending part of its amount spent that part of
+// its grant, so only the rest goes back (RZB-2). The receive amount goes back
+// in the same proportion, rounded so the grant never gets back more than was
+// not sent.
+export function unsentAmounts(
+  payload: Pick<
+    PaymentFailedEvent['payload'],
+    'debitAmount' | 'receiveAmount' | 'sentAmount'
+  >
+): { debitAmount?: string; receiveAmount?: string } {
+  const debit = payload.debitAmount ?? undefined;
+  const receive = payload.receiveAmount ?? undefined;
+  const sent = payload.sentAmount ? BigInt(payload.sentAmount) : 0n;
+  if (sent <= 0n || debit === undefined || BigInt(debit) <= 0n) {
+    return { debitAmount: debit, receiveAmount: receive };
+  }
+  const debitTotal = BigInt(debit);
+  const unsentDebit = sent >= debitTotal ? 0n : debitTotal - sent;
+  return {
+    debitAmount: unsentDebit.toString(),
+    receiveAmount:
+      receive === undefined
+        ? undefined
+        : ((BigInt(receive) * unsentDebit) / debitTotal).toString()
+  };
 }

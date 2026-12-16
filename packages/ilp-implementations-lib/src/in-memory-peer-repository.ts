@@ -1,8 +1,14 @@
-import { IPacketCorrelation, IPeer, IPeerRepository } from 'ilp-domain-lib';
+import {
+  IPacketCorrelation,
+  IPaymentSend,
+  IPeer,
+  IPeerRepository
+} from 'ilp-domain-lib';
 
 export class InMemoryPeerRepository implements IPeerRepository {
   private readonly _peers = new Map<string, IPeer>();
   private readonly _packets = new Map<string, IPacketCorrelation>();
+  private readonly _sends = new Map<string, IPaymentSend>();
 
   constructor(seedPeers: IPeer[] = []) {
     for (const peer of seedPeers) {
@@ -38,6 +44,15 @@ export class InMemoryPeerRepository implements IPeerRepository {
 
   async updatePacket(packet: IPacketCorrelation): Promise<void> {
     this._packets.set(packet.packetId, packet);
+  }
+
+  async fetchPaymentSend(paymentId: string): Promise<IPaymentSend | undefined> {
+    const send = this._sends.get(paymentId);
+    return send ? { ...send } : undefined;
+  }
+
+  async savePaymentSend(send: IPaymentSend): Promise<void> {
+    this._sends.set(send.paymentId, { ...send });
   }
 
   async fetchLateFulfilledPackets(

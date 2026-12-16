@@ -374,6 +374,8 @@ export interface IPaymentIntentRepository {
         id: string;
         state: SentPaymentState;
         failReason?: string;
+        // What the payment sent before a packet failed (RZB-2).
+        sentAmount: bigint;
       }[];
     }[]
   ): Promise<void>;

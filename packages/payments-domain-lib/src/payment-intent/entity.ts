@@ -708,13 +708,21 @@ class RemoteSentPayment extends BaseSentPayment {
     this._state = 'CONFIRMED';
   }
 
-  reject(reason?: string): void {
+  // `sentAmount` is what the payment's fulfilled packets sent before one
+  // failed (RZB-2). The ledger keeps it, and the payment fails with it.
+  reject(reason?: string, sentAmount: bigint = 0n): void {
     if (this._state !== 'SENDING') {
       throw new PaymentInvalidStateError(
         `Payment ${this._id} cannot be rejected from state ${this._state}`
       );
     }
+    if (sentAmount < 0n || sentAmount > this._debitAmount) {
+      throw new PaymentInvalidStateError(
+        `Payment ${this._id} cannot have sent ${sentAmount} of ${this._debitAmount}`
+      );
+    }
     this._state = 'REJECTED';
+    this._sentAmount = sentAmount;
     if (reason) {
       this._failReason = reason;
     }
@@ -1712,12 +1720,13 @@ export class PaymentIntent implements IPaymentIntent {
   rejectRemotePayment(args: {
     id: string;
     reason?: string;
+    sentAmount?: bigint;
   }): IRemoteSentPayment {
-    const { id, reason } = args;
+    const { id, reason, sentAmount } = args;
 
     const payment = this._findRemotePayment(id);
 
-    payment.reject(reason);
+    payment.reject(reason, sentAmount);
     return payment.toObject();
   }
 

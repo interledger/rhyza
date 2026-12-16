@@ -1,10 +1,16 @@
 import { Collection, CollectionInfo, Db, MongoClient } from 'mongodb';
 import { ILogger } from 'common-types-lib';
-import { IPacketCorrelation, IPeer, IPeerStore } from 'ilp-domain-lib';
+import {
+  IPacketCorrelation,
+  IPaymentSend,
+  IPeer,
+  IPeerStore
+} from 'ilp-domain-lib';
 
 const DB_NAME = 'ilp';
 const PEERS_COLLECTION_NAME = 'peers';
 const PACKETS_COLLECTION_NAME = 'packetCorrelations';
+const PAYMENT_SENDS_COLLECTION_NAME = 'paymentSends';
 const TIMEOUT_MS = 5_000;
 
 // Packets expire in ~30s, so this is purely an operational window
@@ -23,6 +29,7 @@ export class MongoDbPeerRepository implements IPeerStore {
   private _client!: MongoClient;
   private _peerCollection!: Collection<IPeer>;
   private _packetCollection!: Collection<IPacketCorrelation>;
+  private _sendCollection!: Collection<IPaymentSend>;
 
   constructor(connectionString: string, logger: ILogger) {
     this._connectionString = connectionString;
@@ -30,7 +37,12 @@ export class MongoDbPeerRepository implements IPeerStore {
   }
 
   private _checkInitialisedOrThrow(): boolean {
-    if (!this._client || !this._peerCollection || !this._packetCollection) {
+    if (
+      !this._client ||
+      !this._peerCollection ||
+      !this._packetCollection ||
+      !this._sendCollection
+    ) {
       throw new Error('MongoClient not initialised');
     }
     return true;
@@ -63,7 +75,22 @@ export class MongoDbPeerRepository implements IPeerStore {
             PACKETS_COLLECTION_NAME
           );
 
+      this._sendCollection = exists(PAYMENT_SENDS_COLLECTION_NAME)
+        ? db.collection<IPaymentSend>(PAYMENT_SENDS_COLLECTION_NAME)
+        : await db.createCollection<IPaymentSend>(
+            PAYMENT_SENDS_COLLECTION_NAME
+          );
+
       await this._peerCollection.createIndex({ peerId: 1 }, { unique: true });
+      await this._sendCollection.createIndex(
+        { paymentId: 1 },
+        { unique: true }
+      );
+      // A send lasts no longer than its packets, so it is kept as long.
+      await this._sendCollection.createIndex(
+        { expiresAt: 1 },
+        { expireAfterSeconds: PACKET_RETENTION_SECONDS }
+      );
       await this._packetCollection.createIndex(
         { packetId: 1 },
         { unique: true }
@@ -195,6 +222,40 @@ export class MongoDbPeerRepository implements IPeerStore {
       this._logger.error(e);
       throw new Error(
         `Unable to update packet ${packet.packetId} - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async fetchPaymentSend(paymentId: string): Promise<IPaymentSend | undefined> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      const doc = await this._sendCollection.findOne(
+        { paymentId },
+        { projection: { _id: 0 } }
+      );
+      return doc ?? undefined;
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to fetch the send of payment ${paymentId} - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async savePaymentSend(send: IPaymentSend): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      await this._sendCollection.replaceOne(
+        { paymentId: send.paymentId },
+        send,
+        { upsert: true }
+      );
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to save the send of payment ${send.paymentId} - error: ${(e as Error).message}`
       );
     }
   }

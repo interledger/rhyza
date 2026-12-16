@@ -546,6 +546,7 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
         id: string;
         state: SentPaymentState;
         failReason?: string;
+        sentAmount: bigint;
       }[];
     }[]
   ): Promise<void> {
@@ -558,6 +559,7 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
           throw new Error('Could not find payment in store');
         }
         foundPayment.state = payment.state;
+        foundPayment.sentAmount = payment.sentAmount;
         if (payment.failReason && isRemoteSentPayment(foundPayment)) {
           foundPayment.failReason = payment.failReason;
         }

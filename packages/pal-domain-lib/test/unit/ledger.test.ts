@@ -810,6 +810,136 @@ test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer', async () =>
   assert.ok(aggregate.verify());
 });
 
+// RZB-2: a payment that sent part of its amount before a packet failed
+// keeps that part with the peer, and releases the rest.
+async function reserveOutgoing(transferId: string): Promise<void> {
+  await aggregate.processCommands([
+    new CreateLedgerCmd({ id: EUR_LEDGER_ID }),
+    new CreateLedgerAccountForAssetCmd(EUR_LEDGER_ID, {
+      id: assetSystemAccId,
+      assetCode: EUR_LEDGER_ID
+    }),
+    new CreateLedgerAccountsForPeerCmd(EUR_LEDGER_ID, {
+      ...peerOneAccounts,
+      peerId: PEER_ONE_ID,
+      assetCode: EUR_LEDGER_ID
+    }),
+    new DepositToAseCmd({
+      requestId: '1',
+      peerId: PEER_ONE_ID,
+      assetCode: EUR_LEDGER_ID,
+      amount: DEPOSIT_AMOUNT.toString(),
+      amountScale: AMOUNT_SCALE
+    }),
+    new CheckBalanceAndReserveTransferCmd(EUR_LEDGER_ID, {
+      requestId: 'req1',
+      transferId,
+      amount: AMOUNT.toString(),
+      amountScale: AMOUNT_SCALE,
+      peerId: PEER_ONE_ID,
+      transferDirection: 'OUTGOING',
+      paymentIntentId: 'intent-1',
+      paymentId: 'payment-1'
+    })
+  ]);
+}
+
+function rejectKeeping(transferId: string, keptAmount: bigint) {
+  return new RejectTransferCmd(EUR_LEDGER_ID, {
+    requestId: 'req1',
+    transferId,
+    transferDirection: 'OUTGOING',
+    paymentIntentId: 'intent-1',
+    paymentId: 'payment-1',
+    keptAmount: keptAmount.toString(),
+    keptAmountScale: AMOUNT_SCALE
+  });
+}
+
+test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer keeps what was sent with the peer', async () => {
+  const transferId = crypto.randomUUID();
+  await reserveOutgoing(transferId);
+  const KEPT = (AMOUNT * 2n) / 5n;
+
+  await aggregate.processCommands(rejectKeeping(transferId, KEPT));
+
+  const lastDomainEvent = mockProducer.messages.at(-1) as DomainEvent;
+  assert.equal(
+    lastDomainEvent.msgName,
+    LedgerOutgoingTransferRejectedEvent.name
+  );
+  assert.equal(lastDomainEvent.payload.transferId, transferId);
+
+  assertAccountsBalances([
+    {
+      accId: peerOneAccounts.aseClearingAccId,
+      debitedBalance: AMOUNT + KEPT,
+      creditedBalance: AMOUNT
+    },
+    {
+      accId: peerOneAccounts.peerClearingAccId,
+      debitedBalance: 0n,
+      creditedBalance: KEPT
+    },
+    {
+      accId: peerOneAccounts.suspenseAccId,
+      debitedBalance: AMOUNT,
+      creditedBalance: AMOUNT
+    }
+  ]);
+  assert.ok(aggregate.verify());
+
+  // The reservation is gone: neither commit nor reject finds it again.
+  await aggregate.processCommands(rejectKeeping(transferId, KEPT));
+  assert.notEqual(
+    (mockProducer.messages.at(-1) as DomainEvent).msgName,
+    LedgerOutgoingTransferRejectedEvent.name
+  );
+});
+
+test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer keeping all of it moves it all to the peer', async () => {
+  const transferId = crypto.randomUUID();
+  await reserveOutgoing(transferId);
+
+  await aggregate.processCommands(rejectKeeping(transferId, AMOUNT));
+
+  assertAccountsBalances([
+    {
+      accId: peerOneAccounts.peerClearingAccId,
+      debitedBalance: 0n,
+      creditedBalance: AMOUNT
+    }
+  ]);
+  assert.ok(aggregate.verify());
+});
+
+test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer refuses to keep more than was reserved', async () => {
+  const transferId = crypto.randomUUID();
+  await reserveOutgoing(transferId);
+
+  await aggregate.processCommands(rejectKeeping(transferId, AMOUNT + 1n));
+
+  const lastDomainEvent = mockProducer.messages.at(-1) as DomainEvent;
+  assert.notEqual(
+    lastDomainEvent.msgName,
+    LedgerOutgoingTransferRejectedEvent.name
+  );
+  assert.match(String(lastDomainEvent.payload.errorMessage), /Kept amount/);
+  // Nothing moved: the reservation still stands.
+  assertAccountsBalances([
+    {
+      accId: peerOneAccounts.peerClearingAccId,
+      debitedBalance: 0n,
+      creditedBalance: 0n
+    },
+    {
+      accId: peerOneAccounts.suspenseAccId,
+      debitedBalance: 0n,
+      creditedBalance: AMOUNT
+    }
+  ]);
+});
+
 test('PAL Ledger Domain HighLevel API - Outgoing - Commit Transfer with wrong transferId should fail', async () => {
   const transferId = crypto.randomUUID();
   // run setup commands

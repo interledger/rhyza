@@ -6,8 +6,11 @@ import {
   IMessageProducer,
   IMessageProducerAcks
 } from 'common-types-lib';
-import { ILPQuoteReceivedEvent } from 'ilp-domain-lib';
-import { CompleteRemoteQuoteCmd } from 'payments-domain-lib';
+import { ILPPaymentFailedEvent, ILPQuoteReceivedEvent } from 'ilp-domain-lib';
+import {
+  CompleteRemoteQuoteCmd,
+  RejectRemotePaymentCmd
+} from 'payments-domain-lib';
 import { PaymentsEventHandler } from '../../src/event-handler';
 
 class MockProducer implements IMessageProducer {
@@ -78,6 +81,34 @@ describe('PaymentsEventHandler — a remote quote answered', () => {
       assert.equal(payload.receiveAmountValue, '9');
       assert.equal(payload.probeSourceAmount, sourceAmount);
       assert.equal(cmd.requestId, 'req-1');
+    });
+  }
+});
+
+// RZB-2: what a payment's packets sent before one failed goes with the
+// failure, so the payment keeps it.
+describe('PaymentsEventHandler — a remote payment that failed', () => {
+  for (const sentAmount of ['20', undefined]) {
+    it(`rejects the payment with ${sentAmount ?? 'no'} sent amount`, async () => {
+      const cmd = await commandFor(
+        new ILPPaymentFailedEvent(
+          {
+            peerId: 'peer-1',
+            paymentIntentId: 'intent-1',
+            paymentId: 'pay-1',
+            failedAt: new Date().toISOString(),
+            reason: 'REJECTED',
+            rejectCode: 'F02',
+            sentAmount
+          },
+          'req-1'
+        )
+      );
+      assert.equal(cmd.msgName, RejectRemotePaymentCmd.name);
+      const { payload } = cmd as RejectRemotePaymentCmd;
+      assert.equal(payload.paymentId, 'pay-1');
+      assert.equal(payload.rejectCode, 'F02');
+      assert.equal(payload.sentAmount, sentAmount);
     });
   }
 });

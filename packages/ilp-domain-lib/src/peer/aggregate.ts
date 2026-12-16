@@ -24,6 +24,15 @@ import {
   PacketCorrelation,
   QuoteProbe
 } from '../packet';
+import {
+  IPaymentSend,
+  PaymentSendState,
+  endSend,
+  limitPacketSize,
+  nextPacket,
+  recordPacketFulfilled,
+  recordPacketSent
+} from '../send';
 import { PacketNotFound } from '../packet/errors';
 import {
   REJECT_CODE_AMOUNT_TOO_LARGE,
@@ -57,7 +66,8 @@ import {
   ILPPaymentReceivedEvent,
   ILPPaymentFulfillmentSentEvent,
   ILPPaymentFulfillmentFailedEvent,
-  ILPPaymentFailureReason
+  ILPPaymentFailureReason,
+  ILPPaymentFailedPayload
 } from './events';
 import { IPeer, IPeerRepository } from './interfaces';
 
@@ -518,45 +528,178 @@ export class IlpPeerAggregate {
       ];
     }
 
+    // A redelivered start must not begin the payment again: its send
+    // already counts what was sent.
+    if (await this.peerRepo.fetchPaymentSend(payload.paymentId)) {
+      return [];
+    }
+
+    return this.continueSend({
+      paymentId: payload.paymentId,
+      paymentIntentId: payload.paymentIntentId,
+      peerId: peer.peerId,
+      requestId: cmd.requestId,
+      destinationIlpAddress: payload.destinationIlpAddress,
+      assetCode: payload.assetCode,
+      assetScale: payload.assetScale,
+      amount: payload.amount,
+      sentAmount: '0',
+      deliveredAmount: '0',
+      minDestinationAmount: payload.minDestinationAmount,
+      sequence: 0,
+      sharedSecret: payload.sharedSecret,
+      expiresAt: new Date(payload.expiresAt),
+      state: PaymentSendState.SENDING
+    });
+  }
+
+  // Sends the payment's next packet, or ends the payment when all of it is
+  // sent (RZB-2). Packets go one at a time: the next leaves when this one is
+  // fulfilled.
+  private async continueSend(
+    send: IPaymentSend,
+    destinationAsset?: { assetCode?: string; assetScale?: number }
+  ): Promise<IMessage[]> {
+    const next = nextPacket(send);
+    if (!next) {
+      await this.peerRepo.savePaymentSend(
+        endSend(send, PaymentSendState.COMPLETED)
+      );
+      const delivered = BigInt(send.deliveredAmount);
+      return [
+        new ILPPaymentConfirmedEvent(
+          {
+            peerId: send.peerId,
+            paymentIntentId: send.paymentIntentId,
+            paymentId: send.paymentId,
+            confirmedAt: new Date().toISOString(),
+            ...(delivered > 0n && {
+              destinationAmount: send.deliveredAmount,
+              destinationAssetCode: destinationAsset?.assetCode,
+              destinationAssetScale: destinationAsset?.assetScale
+            })
+          },
+          send.requestId
+        )
+      ];
+    }
+
+    const sharedSecret = send.sharedSecret
+      ? parseSharedSecret(send.sharedSecret)
+      : undefined;
+    if (!sharedSecret) {
+      return this.failSend(send, {
+        failedAt: new Date().toISOString(),
+        reason: ILPPaymentFailureReason.REJECTED,
+        rejectMessage: 'missing STREAM shared secret'
+      });
+    }
+    // A later packet isn't sent past the payment's deadline: the payment
+    // ends with what it sent. The first goes as it always has, and the
+    // connector expires it.
+    if (send.sequence > 0 && packetHasExpired(send.expiresAt)) {
+      return this.failSend(send, {
+        failedAt: new Date().toISOString(),
+        reason: ILPPaymentFailureReason.EXPIRED
+      });
+    }
+
     const packetId = crypto.randomUUID();
-    // The receiver must get at least the packet's amount at the probed rate,
-    // in its own asset (RZB-2). Without a quote there is no rate, so the floor
-    // stays the amount sent, which holds only on a same-asset direct link.
+    // The receiver must get at least the packet's share of the quote's
+    // receive amount, in its own asset (RZB-2). Without a quote the floor is
+    // the amount sent, which holds only on a same-asset direct link.
     const encoded = encodeOutgoingStreamPrepare({
       sharedSecret,
-      minDestinationAmount: payload.minDestinationAmount ?? payload.amount
+      minDestinationAmount: next.minDestinationAmount.toString(),
+      sequence: next.sequence
     });
 
     const correlation = PacketCorrelation.createPayment({
       packetId,
-      peerId: peer.peerId,
-      paymentIntentId: payload.paymentIntentId,
-      expiresAt: new Date(payload.expiresAt),
-      paymentId: payload.paymentId,
-      requestId: cmd.requestId,
+      peerId: send.peerId,
+      paymentIntentId: send.paymentIntentId,
+      expiresAt: send.expiresAt,
+      paymentId: send.paymentId,
+      requestId: send.requestId,
       executionCondition: encoded.executionCondition.toString('base64'),
-      sharedSecret: payload.sharedSecret,
-      amount: payload.amount
+      sharedSecret: send.sharedSecret,
+      amount: next.amount.toString()
     });
     await this.peerRepo.storePacket(correlation.toObject());
+    await this.peerRepo.savePaymentSend(recordPacketSent(send, next));
 
     await this.peeringClient.dispatch({
       type: 'PAYMENT',
-      peerId: peer.peerId,
+      peerId: send.peerId,
       packetId,
-      paymentIntentId: payload.paymentIntentId,
-      paymentId: payload.paymentId,
-      destinationIlpAddress: payload.destinationIlpAddress,
-      amount: payload.amount,
-      assetCode: payload.assetCode,
-      assetScale: payload.assetScale,
-      expiresAt: payload.expiresAt,
-      sharedSecret: payload.sharedSecret,
+      paymentIntentId: send.paymentIntentId,
+      paymentId: send.paymentId,
+      destinationIlpAddress: send.destinationIlpAddress,
+      amount: next.amount.toString(),
+      assetCode: send.assetCode,
+      assetScale: send.assetScale,
+      expiresAt: send.expiresAt.toISOString(),
+      sharedSecret: send.sharedSecret!,
       executionCondition: encoded.executionCondition.toString('base64'),
       data: encoded.data.toString('base64')
     });
 
     return [];
+  }
+
+  // Ends the payment with what its fulfilled packets sent. A payment that
+  // sent part of its amount fails with that part (RZB-2).
+  private async failSend(
+    send: IPaymentSend,
+    failure: Pick<
+      ILPPaymentFailedPayload,
+      'failedAt' | 'reason' | 'rejectCode' | 'rejectMessage'
+    >
+  ): Promise<IMessage[]> {
+    await this.peerRepo.savePaymentSend(endSend(send, PaymentSendState.FAILED));
+    return [
+      new ILPPaymentFailedEvent(
+        {
+          peerId: send.peerId,
+          paymentIntentId: send.paymentIntentId,
+          paymentId: send.paymentId,
+          ...failure,
+          sentAmount: send.sentAmount
+        },
+        send.requestId
+      )
+    ];
+  }
+
+  // A payment packet that failed ends its payment. Packets sent before
+  // payment sends were kept have no send, and fail as they always did.
+  private async paymentPacketFailed(
+    packet: IPacketCorrelation & { kind: 'PAYMENT' },
+    failure: Pick<
+      ILPPaymentFailedPayload,
+      'failedAt' | 'reason' | 'rejectCode' | 'rejectMessage'
+    >
+  ): Promise<IMessage[]> {
+    const send = await this.activeSend(packet.paymentId);
+    if (send) return this.failSend(send, failure);
+    return [
+      new ILPPaymentFailedEvent(
+        {
+          peerId: packet.peerId,
+          paymentIntentId: packet.paymentIntentId,
+          paymentId: packet.paymentId,
+          ...failure
+        },
+        packet.requestId
+      )
+    ];
+  }
+
+  private async activeSend(
+    paymentId: string
+  ): Promise<IPaymentSend | undefined> {
+    const send = await this.peerRepo.fetchPaymentSend(paymentId);
+    return send?.state === PaymentSendState.SENDING ? send : undefined;
   }
 
   private async handleProcessPreparePacket(
@@ -997,18 +1140,10 @@ export class IlpPeerAggregate {
           expired = expired.recordLateFulfill(timeOf(payload.fulfilledAt));
         }
         await this.peerRepo.updatePacket(expired.toObject());
-        return [
-          new ILPPaymentFailedEvent(
-            {
-              peerId: stored.peerId,
-              paymentIntentId: stored.paymentIntentId,
-              paymentId: stored.paymentId,
-              failedAt: payload.fulfilledAt,
-              reason: 'EXPIRED'
-            },
-            stored.requestId
-          )
-        ];
+        return this.paymentPacketFailed(stored, {
+          failedAt: payload.fulfilledAt,
+          reason: 'EXPIRED'
+        });
       }
 
       if (!fulfillmentMatches(payload.fulfillment, stored.executionCondition)) {
@@ -1016,18 +1151,10 @@ export class IlpPeerAggregate {
           .reject()
           .toObject();
         await this.peerRepo.updatePacket(rejected);
-        return [
-          new ILPPaymentFailedEvent(
-            {
-              peerId: stored.peerId,
-              paymentIntentId: stored.paymentIntentId,
-              paymentId: stored.paymentId,
-              failedAt: payload.fulfilledAt,
-              reason: 'REJECTED'
-            },
-            stored.requestId
-          )
-        ];
+        return this.paymentPacketFailed(stored, {
+          failedAt: payload.fulfilledAt,
+          reason: 'REJECTED'
+        });
       }
     }
 
@@ -1052,6 +1179,23 @@ export class IlpPeerAggregate {
               destinationAssetScale: streamReply.assetScale
             }
           : undefined;
+
+      const send = await this.activeSend(transitioned.paymentId);
+      if (send) {
+        return this.continueSend(
+          recordPacketFulfilled(
+            send,
+            BigInt(transitioned.amount ?? '0'),
+            destination?.destinationAmount !== undefined
+              ? BigInt(destination.destinationAmount)
+              : undefined
+          ),
+          {
+            assetCode: destination?.destinationAssetCode,
+            assetScale: destination?.destinationAssetScale
+          }
+        );
+      }
 
       return [
         new ILPPaymentConfirmedEvent(
@@ -1172,23 +1316,30 @@ export class IlpPeerAggregate {
       ];
     }
 
-    return [
-      new ILPPaymentFailedEvent(
-        {
-          peerId: transitioned.peerId,
-          paymentIntentId: transitioned.paymentIntentId,
-          paymentId: transitioned.paymentId,
-          failedAt: payload.rejectedAt,
-          reason:
-            payload.rejectCode === REJECT_CODE_TRANSFER_TIMED_OUT
-              ? 'EXPIRED'
-              : 'REJECTED',
-          rejectCode: payload.rejectCode,
-          rejectMessage: payload.rejectMessage
-        },
-        transitioned.requestId
-      )
-    ];
+    // A packet refused with F08 is sent again, smaller, and every later
+    // packet of the payment stays at or below what the F08 named (RZB-2).
+    const send = await this.activeSend(transitioned.paymentId);
+    const limit =
+      send &&
+      payload.rejectCode === REJECT_CODE_AMOUNT_TOO_LARGE &&
+      payload.data
+        ? decodeAmountTooLargeData(Buffer.from(payload.data, 'base64'))
+        : undefined;
+    const smaller =
+      limit && amountWithinLimit(BigInt(transitioned.amount ?? '0'), limit);
+    if (send && smaller) {
+      return this.continueSend(limitPacketSize(send, smaller));
+    }
+
+    return this.paymentPacketFailed(transitioned, {
+      failedAt: payload.rejectedAt,
+      reason:
+        payload.rejectCode === REJECT_CODE_TRANSFER_TIMED_OUT
+          ? 'EXPIRED'
+          : 'REJECTED',
+      rejectCode: payload.rejectCode,
+      rejectMessage: payload.rejectMessage
+    });
   }
 
   private async handleExpirePacket(cmd: ExpirePacketCmd): Promise<IMessage[]> {
@@ -1220,17 +1371,9 @@ export class IlpPeerAggregate {
       ];
     }
 
-    return [
-      new ILPPaymentFailedEvent(
-        {
-          peerId: transitioned.peerId,
-          paymentIntentId: transitioned.paymentIntentId,
-          paymentId: transitioned.paymentId,
-          failedAt: payload.expiredAt,
-          reason: 'EXPIRED'
-        },
-        transitioned.requestId
-      )
-    ];
+    return this.paymentPacketFailed(transitioned, {
+      failedAt: payload.expiredAt,
+      reason: 'EXPIRED'
+    });
   }
 }

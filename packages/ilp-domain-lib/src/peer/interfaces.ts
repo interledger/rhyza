@@ -1,4 +1,5 @@
 import type { IPacketCorrelation } from '../packet/interfaces';
+import type { IPaymentSend } from '../send';
 
 // ILP peer connector configuration
 // The ILP BC only owns the connector configuration needed to exchange packets
@@ -44,6 +45,9 @@ export interface IPeerStore extends IPeerReader {
     peerId: string,
     since: Date
   ): Promise<IPacketCorrelation[]>;
+  // An outgoing payment's send, by its payment id (RZB-2).
+  fetchPaymentSend(paymentId: string): Promise<IPaymentSend | undefined>;
+  savePaymentSend(send: IPaymentSend): Promise<void>;
 }
 
 export type IPeerRepository = IPeerStore;

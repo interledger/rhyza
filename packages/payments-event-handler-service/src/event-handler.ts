@@ -307,7 +307,8 @@ export class PaymentsEventHandler {
             paymentId: payload.paymentId,
             reason: payload.reason,
             rejectCode: payload.rejectCode,
-            rejectMessage: payload.rejectMessage
+            rejectMessage: payload.rejectMessage,
+            sentAmount: payload.sentAmount
           },
           message.requestId ?? ''
         );

@@ -1565,8 +1565,14 @@ export class PaymentIntentAggregate {
     this._logger.debug(
       `handleRejectRemotePaymentCommand — paymentId: ${cmd.payload.paymentId} paymentIntentId: ${cmd.payload.paymentIntentId} reason: ${cmd.payload.reason} rejectCode: ${cmd.payload.rejectCode}`
     );
-    const { paymentIntentId, paymentId, reason, rejectCode, rejectMessage } =
-      cmd.payload;
+    const {
+      paymentIntentId,
+      paymentId,
+      reason,
+      rejectCode,
+      rejectMessage,
+      sentAmount
+    } = cmd.payload;
     let errorContext: PaymentCompleteFailedAdditionalData = {};
 
     try {
@@ -1613,7 +1619,8 @@ export class PaymentIntentAggregate {
 
       const payment = paymentIntent.rejectRemotePayment({
         id: paymentId,
-        reason
+        reason,
+        sentAmount: sentAmount !== undefined ? BigInt(sentAmount) : undefined
       });
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
       this._appendToMap(
@@ -1634,6 +1641,7 @@ export class PaymentIntentAggregate {
           peerId: payment.peerId,
           requestId: cmd.requestId,
           debitAmount: String(payment.debitAmount),
+          sentAmount: String(payment.sentAmount),
           assetCode: payment.assetCode,
           assetScale: payment.assetScale
         },
@@ -3036,6 +3044,7 @@ export class PaymentIntentAggregate {
           id: string;
           state: SentPaymentState;
           failReason?: string;
+          sentAmount: bigint;
         }[];
       }[] = [];
 
@@ -3055,7 +3064,12 @@ export class PaymentIntentAggregate {
           sentPayments: this._collectRemotePayments(
             paymentIntent.sentPayments,
             paymentIds,
-            (p) => ({ id: p.id, state: p.state, failReason: p.failReason })
+            (p) => ({
+              id: p.id,
+              state: p.state,
+              failReason: p.failReason,
+              sentAmount: p.sentAmount
+            })
           )
         });
       }
