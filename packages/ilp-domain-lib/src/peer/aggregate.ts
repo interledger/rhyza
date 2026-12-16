@@ -94,6 +94,9 @@ const REJECT_CODE_TRANSFER_TIMED_OUT = 'R00';
 // Each F08 names a smaller amount, so a few rounds reach any limit a path
 // sets; a path that keeps refusing gets the quote failed instead.
 const MAX_PROBE_RETRIES_AFTER_F08 = 3;
+// The same bound for a payment's packets: F08s in a row, with no packet
+// fulfilled between them, before the payment ends (RZB-2).
+const MAX_PACKET_RESENDS_AFTER_F08 = 3;
 
 function isIncomingMoney(
   reply: IncomingMoney | { code?: string; fulfillment?: Buffer }
@@ -1455,7 +1458,11 @@ export class IlpPeerAggregate {
         : undefined;
     const smaller =
       limit && amountWithinLimit(BigInt(transitioned.amount ?? '0'), limit);
-    if (send && smaller) {
+    if (
+      send &&
+      smaller &&
+      (send.resentAfterF08 ?? 0) < MAX_PACKET_RESENDS_AFTER_F08
+    ) {
       return this.continueSend(limitPacketSize(send, smaller));
     }
 

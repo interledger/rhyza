@@ -1918,6 +1918,60 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(latest(started).payload.amount, '25');
   });
 
+  test('F08s in a row end the payment after three resends, with what was sent', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 50n)
+    );
+    await fulfill(started, latest(started));
+    // A peer that keeps naming a little less.
+    for (const max of [45n, 40n, 35n, 30n]) {
+      const packet = latest(started);
+      await reject(
+        started,
+        packet,
+        'F08',
+        amountTooLargeData(BigInt(packet.payload.amount), max)
+      );
+    }
+
+    assert.deepEqual(
+      packets(started).map((d) => d.payload.amount),
+      ['100', '50', '50', '45', '40', '35']
+    );
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.rejectCode, 'F08');
+    assert.equal(failed.payload.sentAmount, '50');
+  });
+
+  test('a fulfilled packet starts the count of F08 resends again', async () => {
+    const started = await startPayment({ amount: '100' });
+    for (const max of [50n, 40n, 30n]) {
+      const packet = latest(started);
+      await reject(
+        started,
+        packet,
+        'F08',
+        amountTooLargeData(BigInt(packet.payload.amount), max)
+      );
+    }
+    await fulfill(started, latest(started));
+    const packet = latest(started);
+    await reject(
+      started,
+      packet,
+      'F08',
+      amountTooLargeData(BigInt(packet.payload.amount), 20n)
+    );
+
+    assert.equal(outcome(started), undefined, 'still sending');
+    assert.equal(latest(started).payload.amount, '20');
+  });
+
   test('a packet that fails ends the payment with what was sent', async () => {
     const started = await startPayment();
     await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));

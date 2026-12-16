@@ -29,6 +29,11 @@ export interface IPaymentSend {
   minDestinationAmount?: string;
   // The largest packet a peer on the path takes, from its F08.
   maxPacketAmount?: string;
+  // Packets sent again, smaller, after an F08, since the last fulfilled
+  // one. A peer that keeps naming a slightly smaller amount ends the
+  // payment after a few, instead of getting packets back to back until the
+  // deadline.
+  resentAfterF08?: number;
   // The STREAM sequence of the last packet sent. One set of credentials
   // serves the whole payment, so each packet takes the next sequence.
   sequence: number;
@@ -97,6 +102,7 @@ export function recordPacketFulfilled(
 ): IPaymentSend {
   return {
     ...send,
+    resentAfterF08: 0,
     sentAmount: (BigInt(send.sentAmount) + amount).toString(),
     deliveredAmount: (
       BigInt(send.deliveredAmount) + (deliveredAmount ?? 0n)
@@ -113,7 +119,11 @@ export function limitPacketSize(
     send.maxPacketAmount !== undefined ? BigInt(send.maxPacketAmount) : null;
   const max =
     current !== null && current < maxPacketAmount ? current : maxPacketAmount;
-  return { ...send, maxPacketAmount: max.toString() };
+  return {
+    ...send,
+    maxPacketAmount: max.toString(),
+    resentAfterF08: (send.resentAfterF08 ?? 0) + 1
+  };
 }
 
 export function endSend(
