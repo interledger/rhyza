@@ -9,6 +9,7 @@ import {
 } from 'auth-client-lib';
 import { pathNameFromWalletAddress } from 'pal-client-lib';
 import { OpenPaymentsResourceServerRouteError } from './errors.js';
+import { IJsonWebKey } from 'common-types-lib';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -16,6 +17,8 @@ declare module 'fastify' {
     grantId: string | null;
     // Only set when introspecting with `returnSpentAmounts`.
     grantSpentAmounts: GrantSpentAmountsResult | null;
+    // The client the grant was issued to: a wallet address, or its key.
+    grantClient: string | IJsonWebKey | null;
   }
 }
 
@@ -139,6 +142,7 @@ export async function introspectToken(
   request.grantAccess = null;
   request.grantId = null;
   request.grantSpentAmounts = null;
+  request.grantClient = null;
 
   try {
     const token = extractGnapToken(request);
@@ -198,6 +202,7 @@ export async function introspectToken(
     request.grantAccess = tokenInfo.access[0]!;
     request.grantId = tokenInfo.grantId;
     request.grantSpentAmounts = tokenInfo.spentAmounts ?? null;
+    request.grantClient = tokenInfo.client ?? null;
   } catch (err) {
     if (
       err instanceof OpenPaymentsResourceServerRouteError &&
