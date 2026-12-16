@@ -223,7 +223,8 @@ export class Ledger {
       transferId: cmd.payload.transferId,
       paymentIntentId: cmd.payload.paymentIntentId,
       paymentId: cmd.payload.paymentId,
-      errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`
+      errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`,
+      notFound
     };
 
     const direction = cmd.payload.transferDirection;

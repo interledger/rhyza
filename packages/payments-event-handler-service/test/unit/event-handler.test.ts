@@ -44,6 +44,16 @@ class MockProducer implements IMessageProducer {
   async destroy(): Promise<void> {}
 }
 
+class RecordingLogger extends NullLogger {
+  readonly lines: { level: 'info' | 'error'; text: string }[] = [];
+  override info(...args: unknown[]): void {
+    this.lines.push({ level: 'info', text: args.join(' ') });
+  }
+  override error(...args: unknown[]): void {
+    this.lines.push({ level: 'error', text: args.join(' ') });
+  }
+}
+
 class MockConsumer implements IMessageConsumer {
   private _batchCb?: (messages: IMessage[]) => Promise<void>;
   setCallbackFn(): void {}
@@ -85,15 +95,13 @@ const ilpInbound = {
 describe('PaymentsEventHandler inbound payments', () => {
   let consumer: MockConsumer;
   let producer: MockProducer;
+  let logger: RecordingLogger;
 
   beforeEach(async () => {
     consumer = new MockConsumer();
     producer = new MockProducer();
-    await new PaymentsEventHandler(
-      consumer,
-      producer,
-      new NullLogger()
-    ).start();
+    logger = new RecordingLogger();
+    await new PaymentsEventHandler(consumer, producer, logger).start();
   });
 
   it('validates a received payment with a new ledger transfer id', async () => {
@@ -193,6 +201,30 @@ describe('PaymentsEventHandler inbound payments', () => {
       await consumer.deliver([new Event('USD', ledgerFailure)]);
 
       assert.equal(producer.sent.length, 0);
+    });
+
+    it(`logs ${Event.name} for a replay, a transfer no longer pending, as info`, async () => {
+      await consumer.deliver([
+        new Event('USD', { ...ledgerFailure, notFound: 'PENDING' })
+      ]);
+
+      assert.equal(producer.sent.length, 0);
+      assert.deepEqual(
+        logger.lines.map((line) => line.level),
+        ['info']
+      );
+    });
+
+    it(`logs ${Event.name} as an error when a reservation may still be held`, async () => {
+      await consumer.deliver([
+        new Event('USD', { ...ledgerFailure, notFound: 'ACCOUNT' })
+      ]);
+
+      assert.equal(producer.sent.length, 0);
+      assert.deepEqual(
+        logger.lines.map((line) => line.level),
+        ['error']
+      );
     });
   }
 });

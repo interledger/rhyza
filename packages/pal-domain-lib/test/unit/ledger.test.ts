@@ -2473,6 +2473,12 @@ test('PAL Ledger Domain HighLevel API - Incoming - Releasing one of two transfer
     mockProducer.messages.slice(sentBefore).map((msg) => msg.msgName),
     [LedgerIncomingTransferRejectFailedEvent.name]
   );
+  // It says the transfer is no longer pending, so Payments can tell a
+  // replay from a reservation that is still held.
+  assert.equal(
+    (mockProducer.messages.at(-1) as DomainEvent).payload.notFound,
+    'PENDING'
+  );
 });
 
 test('PAL Ledger Domain HighLevel API - Incoming - Withdraw Peer liquidity', async () => {

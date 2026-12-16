@@ -252,13 +252,20 @@ export class PaymentsEventHandler {
       }
       case LedgerIncomingTransferCommitFailedEvent.name:
       case LedgerIncomingTransferRejectFailedEvent.name: {
-        // The fulfill already went out, or the reservation is still held.
-        // TODO: needs reconciliation.
         const payload =
           message.payload as LedgerHighLevelFailureResponseEventPayload;
-        this._logger.error(
-          `${message.msgName} for inbound payment ${payload.paymentId} of payment intent ${payload.paymentIntentId}, transfer ${payload.transferId}: ${payload.errorMessage}`
-        );
+        const what = `${message.msgName} for inbound payment ${payload.paymentId} of payment intent ${payload.paymentIntentId}, transfer ${payload.transferId}: ${payload.errorMessage}`;
+        if (payload.notFound === 'PENDING') {
+          // Nothing is held. The accept, fail and mark-fulfilled handlers
+          // send their event again on replay, so PAL commits or voids again
+          // and the ledger refuses: that is expected. (If the ledger lost the
+          // transfer instead, see RHY-293.)
+          this._logger.info(`${what} (already settled, or never reserved)`);
+          break;
+        }
+        // The fulfill may already have gone out, and the reservation is still
+        // held. TODO: needs reconciliation.
+        this._logger.error(what);
         break;
       }
       case LedgerOutgoingTransferReservedEvent.name: {
