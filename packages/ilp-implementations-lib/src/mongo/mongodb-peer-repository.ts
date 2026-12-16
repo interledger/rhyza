@@ -4,7 +4,8 @@ import {
   IPacketCorrelation,
   IPaymentSend,
   IPeer,
-  IPeerStore
+  IPeerStore,
+  PaymentSendConflict
 } from 'ilp-domain-lib';
 
 const DB_NAME = 'ilp';
@@ -12,6 +13,7 @@ const PEERS_COLLECTION_NAME = 'peers';
 const PACKETS_COLLECTION_NAME = 'packetCorrelations';
 const PAYMENT_SENDS_COLLECTION_NAME = 'paymentSends';
 const TIMEOUT_MS = 5_000;
+const DUPLICATE_KEY_ERROR_CODE = 11000;
 
 // Packets expire in ~30s, so this is purely an operational window
 // for reconciling a payment against the transport record
@@ -86,6 +88,8 @@ export class MongoDbPeerRepository implements IPeerStore {
         { paymentId: 1 },
         { unique: true }
       );
+      // The send timer looks for sends still sending (RZB-2).
+      await this._sendCollection.createIndex({ state: 1 });
       // A send lasts no longer than its packets, so it is kept as long.
       await this._sendCollection.createIndex(
         { expiresAt: 1 },
@@ -246,16 +250,58 @@ export class MongoDbPeerRepository implements IPeerStore {
   async savePaymentSend(send: IPaymentSend): Promise<void> {
     this._checkInitialisedOrThrow();
 
-    try {
-      await this._sendCollection.replaceOne(
-        { paymentId: send.paymentId },
-        send,
-        { upsert: true }
+    // Replaces the send only as it was read: same revision, or none for a
+    // new send and one saved before sends had revisions. A send saved since
+    // matches nothing, and the upsert then collides with its paymentId.
+    const conflict = () =>
+      new PaymentSendConflict(
+        `The send of payment ${send.paymentId} changed since it was read`
       );
+    let matched: number;
+    try {
+      const result = await this._sendCollection.replaceOne(
+        {
+          paymentId: send.paymentId,
+          revision:
+            send.revision === undefined ? { $exists: false } : send.revision
+        },
+        { ...send, revision: (send.revision ?? 0) + 1 },
+        { upsert: send.revision === undefined }
+      );
+      matched = result.matchedCount + result.upsertedCount;
     } catch (e) {
+      if ((e as { code?: number }).code === DUPLICATE_KEY_ERROR_CODE) {
+        throw conflict();
+      }
       this._logger.error(e);
       throw new Error(
         `Unable to save the send of payment ${send.paymentId} - error: ${(e as Error).message}`
+      );
+    }
+    if (matched === 0) throw conflict();
+  }
+
+  async fetchWakeablePaymentSends(
+    now: Date,
+    limit: number
+  ): Promise<IPaymentSend[]> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      return await this._sendCollection
+        .find(
+          {
+            state: 'SENDING',
+            $or: [{ retryAt: { $lte: now } }, { expiresAt: { $lte: now } }]
+          },
+          { projection: { _id: 0 } }
+        )
+        .limit(limit)
+        .toArray();
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to fetch the sends waiting on the clock - error: ${(e as Error).message}`
       );
     }
   }

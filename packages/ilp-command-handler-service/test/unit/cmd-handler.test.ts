@@ -25,6 +25,7 @@ import {
   ExpirePacketCmd,
   createFakeResolveStreamCredentials,
   type IncomingMoney,
+  type PaymentSendOptions,
   StreamServer,
   IlpPeerAggregate,
   ILPPeerCreatedEvent,
@@ -165,7 +166,7 @@ const startQuote = () =>
     'req-1'
   );
 
-async function startedHandler() {
+async function startedHandler(sendOptions?: PaymentSendOptions) {
   const producer = new MockProducer();
   const consumer = new MockConsumer();
   const repo = new InMemoryPeerRepository([PEER]);
@@ -176,7 +177,8 @@ async function startedHandler() {
     peeringClient,
     fake.resolveStreamCredentials,
     fake.streamServer,
-    fake.serverAddress
+    fake.serverAddress,
+    sendOptions
   );
   const handler = new IlpCommandHandler(
     consumer,
@@ -1348,7 +1350,7 @@ describe('IlpCommandHandler — remote payment sending', () => {
     assert.equal(event.requestId, 'req-pay-1');
   });
 
-  test('an R00 reject on a payment yields ILPPaymentFailedEvent with reason EXPIRED', async () => {
+  test('an R00 reject on a payment does not fail it', async () => {
     const { producer, consumer } = await startedHandler();
     const sharedSecret = Buffer.alloc(32, 9).toString('base64url');
 
@@ -1381,12 +1383,12 @@ describe('IlpCommandHandler — remote payment sending', () => {
       })
     ]);
 
-    const event = producer.sent.find(
-      (m) => m.msgName === ILPPaymentFailedEvent.name
-    ) as ILPPaymentFailedEvent;
-    assert.ok(event, 'expected ILPPaymentFailedEvent');
-    assert.equal(event.payload.reason, 'EXPIRED');
-    assert.equal(event.payload.rejectCode, 'R00');
+    // A timeout backs off and goes again (RZB-2); the payment's deadline,
+    // not one packet's, ends it as expired.
+    assert.equal(
+      producer.sent.some((m) => m.msgName === ILPPaymentFailedEvent.name),
+      false
+    );
   });
 });
 
@@ -1878,10 +1880,12 @@ describe('IlpCommandHandler — a probe refused with F08 (RZB-2)', () => {
 // Then it goes as packets no larger than the F08 named, one at a time, with
 // one set of STREAM credentials and a sequence that goes up.
 describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () => {
+  // These check how packets are sized and how a command delivered again is
+  // handled, one packet at a time. Several in flight are tested below.
   async function startPayment(
     options: { amount?: string; minDestinationAmount?: string } = {}
   ) {
-    const handler = await startedHandler();
+    const handler = await startedHandler({ maxPacketsInFlight: 1 });
     const receiver = createRemoteReceiver();
     await handler.consumer.deliver([
       new StartRemotePaymentCmd(
@@ -2176,15 +2180,19 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(packets(started).length, 4, 'no packet after the failure');
   });
 
-  test('an R00 ends the payment as expired, with what was sent', async () => {
+  test('an R00 is a timeout: the payment backs off, and nothing ends', async () => {
     const started = await startPayment();
     await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
     await fulfill(started, latest(started));
+    const before = packets(started).length;
     await reject(started, latest(started), 'R00');
 
-    const failed = outcome(started) as ILPPaymentFailedEvent;
-    assert.equal(failed.payload.reason, 'EXPIRED');
-    assert.equal(failed.payload.sentAmount, '10');
+    assert.equal(outcome(started), undefined);
+    assert.equal(packets(started).length, before, 'not before the backoff');
+    const kept = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(kept?.sentAmount, '10');
+    assert.equal(kept?.failuresInARow, 1);
+    assert.ok(kept?.retryAt, 'it backs off');
   });
 
   test('a payment whose first packet fails has sent nothing', async () => {
@@ -2269,9 +2277,9 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     await started.consumer.deliver([start]);
     const kept = await started.repo.fetchPaymentSend('pay-1');
     assert.equal(packets(started).length, 1);
-    assert.equal(
-      latest(started).payload.packetId,
-      kept?.currentPacket?.packetId
+    assert.deepEqual(
+      kept?.inFlight?.map((p) => p.packetId),
+      [latest(started).payload.packetId]
     );
     const confirmed = (await sendTheRest(started)) as ILPPaymentConfirmedEvent;
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);

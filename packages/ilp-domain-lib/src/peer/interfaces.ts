@@ -48,7 +48,12 @@ export interface IPeerStore extends IPeerReader {
   updatePacket(packet: IPacketCorrelation): Promise<void>;
   // An outgoing payment's send, by its payment id (RZB-2).
   fetchPaymentSend(paymentId: string): Promise<IPaymentSend | undefined>;
+  // Saves the send if no other save came since it was read, by its
+  // revision, and throws PaymentSendConflict if one did.
   savePaymentSend(send: IPaymentSend): Promise<void>;
+  // Sends still sending that wait on the clock: their backoff has ended, or
+  // their deadline has passed, at `now`. At most `limit`.
+  fetchWakeablePaymentSends(now: Date, limit: number): Promise<IPaymentSend[]>;
 }
 
 export type IPeerRepository = IPeerStore;
