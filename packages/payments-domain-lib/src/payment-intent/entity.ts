@@ -2032,6 +2032,23 @@ export class PaymentIntent implements IPaymentIntent {
     return { finalized, inboundPayment: inboundPayment.toObject() };
   }
 
+  /** The payment a validate command already added, if it is still VALIDATED. */
+  findValidatedInboundPayment(args: {
+    id: string;
+    packetId: string;
+    peerId: string;
+  }): IInboundPayment | undefined {
+    return this._inboundPayments
+      .find(
+        (inbound) =>
+          inbound.state === 'VALIDATED' &&
+          inbound.id === args.id &&
+          inbound.packetId === args.packetId &&
+          inbound.peerId === args.peerId
+      )
+      ?.toObject();
+  }
+
   private _findInboundPayment(id: string): InboundPayment {
     const inboundPayment = this._inboundPayments.find((rp) => rp.id === id);
     if (!inboundPayment) {

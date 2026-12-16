@@ -1474,6 +1474,35 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         assert.equal(payload.errorName, 'InvalidPaymentAmountError');
       });
 
+      // Its event may have been lost. Nothing else would reserve the packet's
+      // amount or free the room it takes.
+      it('repeats InboundPaymentValidatedEvent when the command comes again', async () => {
+        const intent = { ...makeLocalIntent(), incomingAmount: 100n };
+        await repo.storeMany([intent]);
+        const cmd = makeValidateInboundPaymentCmd({
+          paymentIntentId: intent.id,
+          sourceAmount: '100'
+        });
+
+        const first = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+        const second = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+
+        assert.equal(
+          second.events[0].msgName,
+          InboundPaymentValidatedEvent.name
+        );
+        assert.deepEqual(
+          (second.events[0] as InboundPaymentValidatedEvent).payload,
+          (first.events[0] as InboundPaymentValidatedEvent).payload
+        );
+        assert.equal(
+          repo.getAll().find((i) => i.id === intent.id)?.inboundPayments.length,
+          1
+        );
+      });
+
       it('fails with DuplicatePaymentIdError on duplicate inbound payment id', async () => {
         const intent = makeLocalIntent();
         await repo.storeMany([intent]);

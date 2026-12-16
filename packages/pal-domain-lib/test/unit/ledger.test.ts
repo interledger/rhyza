@@ -2343,7 +2343,7 @@ test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer', async () =
   ]);
 });
 
-test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer twice reserves once', async () => {
+test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer twice reserves once and confirms it twice', async () => {
   // run setup commands
   await aggregate.processCommands([
     new CreateLedgerCmd({ id: EUR_LEDGER_ID }),
@@ -2386,7 +2386,18 @@ test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer twice reserv
   const reservedEvents = mockProducer.messages
     .slice(sentBefore)
     .filter((msg) => msg.msgName === LedgerIncomingTransferReservedEvent.name);
-  assert.equal(reservedEvents.length, 1);
+  // the first confirmation may have been lost, and the payment waits for it
+  assert.deepEqual(
+    reservedEvents.map(
+      (msg) => (msg as LedgerIncomingTransferReservedEvent).payload
+    ),
+    Array(2).fill({
+      requestId: 'req3',
+      transferId: '1',
+      paymentIntentId: 'intent-1',
+      paymentId: 'payment-1'
+    })
+  );
 
   assertAccountsBalances([
     {

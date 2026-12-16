@@ -596,11 +596,13 @@ export class Ledger {
   private async _processReserveTransferCmd(
     cmd: ReserveTransferCmd
   ): Promise<void> {
-    // Idempotent: a transfer id that is already reserved is left alone.
+    // Idempotent: a transfer id that is already reserved is left alone. Its
+    // event is sent again, in case the first was lost.
     if (this._pendingTransfers.has(cmd.payload.transferId)) {
       this._logger.debug(
         `Ledger ${this._id} - transfer ${cmd.payload.transferId} already reserved`
       );
+      this._recordTransferReserved(cmd);
       return;
     }
 
@@ -645,6 +647,10 @@ export class Ledger {
       })
     );
 
+    this._recordTransferReserved(cmd);
+  }
+
+  private _recordTransferReserved(cmd: ReserveTransferCmd): void {
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,

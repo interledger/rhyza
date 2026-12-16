@@ -1764,6 +1764,19 @@ export class PaymentIntentAggregate {
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
 
+      const alreadyValidated = paymentIntent.findValidatedInboundPayment({
+        id: inboundPaymentId,
+        packetId,
+        peerId
+      });
+      if (alreadyValidated) {
+        return this._toInboundPaymentValidatedEvent(
+          paymentIntent,
+          alreadyValidated,
+          cmd.requestId
+        );
+      }
+
       // Peer asset is resolved from PAL by peerId (prefetched into peersById),
       // not carried on the inbound ILP event.
       const peerByIdError = this.peerByIdFetchErrors.get(peerId);
@@ -1811,24 +1824,9 @@ export class PaymentIntentAggregate {
         inboundPaymentId
       );
 
-      return new InboundPaymentValidatedEvent(
-        {
-          paymentIntentId: paymentIntent.id,
-          inboundPaymentId: inboundPayment.id,
-          packetId,
-          peerId,
-          requestId: cmd.requestId,
-          ledgerTransferId: inboundPayment.ledgerTransferId,
-          sourceAmount: String(inboundPayment.sourceAmount),
-          peerAssetCode,
-          peerAssetScale,
-          receiveAmount: String(inboundPayment.receiveAmount),
-          receiveAssetCode: paymentIntent.assetCode,
-          receiveAssetScale: paymentIntent.assetScale,
-          receiverWalletAddressId: paymentIntent.receiverWalletAddressId,
-          state: inboundPayment.state,
-          createdAt: inboundPayment.createdAt
-        },
+      return this._toInboundPaymentValidatedEvent(
+        paymentIntent,
+        inboundPayment,
         cmd.requestId
       );
     } catch (err) {
@@ -1847,6 +1845,33 @@ export class PaymentIntentAggregate {
         cmd.requestId
       );
     }
+  }
+
+  private _toInboundPaymentValidatedEvent(
+    paymentIntent: PaymentIntent,
+    inboundPayment: IInboundPayment,
+    requestId: string
+  ): InboundPaymentValidatedEvent {
+    return new InboundPaymentValidatedEvent(
+      {
+        paymentIntentId: paymentIntent.id,
+        inboundPaymentId: inboundPayment.id,
+        packetId: inboundPayment.packetId,
+        peerId: inboundPayment.peerId,
+        requestId,
+        ledgerTransferId: inboundPayment.ledgerTransferId,
+        sourceAmount: String(inboundPayment.sourceAmount),
+        peerAssetCode: inboundPayment.peerAssetCode,
+        peerAssetScale: inboundPayment.peerAssetScale,
+        receiveAmount: String(inboundPayment.receiveAmount),
+        receiveAssetCode: paymentIntent.assetCode,
+        receiveAssetScale: paymentIntent.assetScale,
+        receiverWalletAddressId: paymentIntent.receiverWalletAddressId,
+        state: inboundPayment.state,
+        createdAt: inboundPayment.createdAt
+      },
+      requestId
+    );
   }
 
   private _overIncomingAmount(
@@ -1882,8 +1907,8 @@ export class PaymentIntentAggregate {
   }
 
   // The state is stored before its event is sent, so a command whose event was
-  // lost comes again. The accept, fail and mark-fulfilled handlers then change
-  // nothing, and repeat the event of the state the payment is in.
+  // lost comes again. The validate, accept, fail and mark-fulfilled handlers
+  // then change nothing, and repeat the event of the state the payment is in.
   private handleAcceptInboundPaymentCommand(
     cmd: AcceptInboundPaymentCmd
   ): IMessage[] {
