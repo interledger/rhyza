@@ -1851,7 +1851,11 @@ describe('IlpCommandHandler — a probe refused with F08 (RZB-2)', () => {
 // one set of STREAM credentials and a sequence that goes up.
 describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () => {
   async function startPayment(
-    options: { amount?: string; minDestinationAmount?: string } = {}
+    options: {
+      amount?: string;
+      minDestinationAmount?: string;
+      expiresAt?: Date;
+    } = {}
   ) {
     const handler = await startedHandler();
     const receiver = createRemoteReceiver();
@@ -1865,7 +1869,9 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
           amount: options.amount ?? '35',
           assetCode: 'USD',
           assetScale: 9,
-          expiresAt: new Date(Date.now() + 30_000).toISOString(),
+          expiresAt: (
+            options.expiresAt ?? new Date(Date.now() + 30_000)
+          ).toISOString(),
           sharedSecret: receiver.credentials.sharedSecret.toString('base64url'),
           minDestinationAmount: options.minDestinationAmount
         },
@@ -2157,6 +2163,22 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     const failed = outcome(started) as ILPPaymentFailedEvent;
     assert.equal(failed.payload.reason, 'EXPIRED');
     assert.equal(failed.payload.sentAmount, '10');
+  });
+
+  // RHY-296: Payments expires the payment a grace period after the deadline
+  // it gave ILP, so no packet of the payment may outlive that deadline.
+  test('every packet keeps to the deadline Payments gave the payment', async () => {
+    const deadline = new Date(Date.now() + 20_000);
+    const started = await startPayment({ expiresAt: deadline });
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+    await sendTheRest(started);
+
+    const all = packets(started);
+    assert.equal(all.length, 5);
+    assert.deepEqual(
+      all.map((d) => d.payload.expiresAt),
+      Array(5).fill(deadline.toISOString())
+    );
   });
 
   test('a payment whose first packet fails has sent nothing', async () => {

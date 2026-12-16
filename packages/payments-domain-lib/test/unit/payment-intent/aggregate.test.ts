@@ -4290,6 +4290,75 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         );
       });
 
+      // RHY-296: expiry is final. A late failure that sent part of the
+      // payment is logged for reconciliation, as a late fulfill is.
+      describe('a late ILP failure that sent part of the payment', () => {
+        class RecordingLogger extends NullLogger {
+          errors: unknown[][] = [];
+          override error(...args: unknown[]): void {
+            this.errors.push(args);
+          }
+        }
+
+        async function lateFailure(sentAmount: string | undefined) {
+          const logger = new RecordingLogger();
+          const late = new PaymentIntentAggregate(
+            repo,
+            mockPalService,
+            mockRemotePaymentIntentService,
+            logger
+          );
+          const { paymentIntentId, paymentId } = await storeRemotePayment(
+            'EXPIRED',
+            PAST()
+          );
+          const { events } = await late.handleBatch([
+            new RejectRemotePaymentCmd(
+              {
+                paymentIntentId,
+                paymentId,
+                reason: 'EXPIRED',
+                rejectCode: 'R00',
+                sentAmount
+              },
+              crypto.randomUUID()
+            )
+          ]);
+          await late.flush();
+          return {
+            events,
+            logger,
+            stored: storedPayment(paymentIntentId, paymentId)
+          };
+        }
+
+        it('is logged for reconciliation, with what was sent, and changes nothing', async () => {
+          const { events, logger, stored } = await lateFailure('200');
+
+          assert.equal(events.length, 0);
+          assert.equal(stored.state, 'EXPIRED');
+          assert.equal(stored.sentAmount, 0n);
+          assert.equal(logger.errors.length, 1);
+          const [context, message] = logger.errors[0] as [
+            Record<string, unknown>,
+            string
+          ];
+          assert.equal(context.sentAmount, '200');
+          assert.equal(context.ledgerTransferId, 'ledger-pal-1');
+          assert.match(message, /needs reconciliation/);
+        });
+
+        for (const sentAmount of ['0', undefined]) {
+          it(`is ignored quietly when it sent nothing (sentAmount ${sentAmount})`, async () => {
+            const { events, logger, stored } = await lateFailure(sentAmount);
+
+            assert.equal(events.length, 0);
+            assert.equal(stored.state, 'EXPIRED');
+            assert.equal(logger.errors.length, 0);
+          });
+        }
+      });
+
       it('fails an expired payment once PAL releases it, keeping the expiry reason', async () => {
         const { paymentIntentId, paymentId } = await storeRemotePayment(
           'SENDING',

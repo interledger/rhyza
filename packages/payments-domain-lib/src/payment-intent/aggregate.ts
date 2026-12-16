@@ -1612,8 +1612,27 @@ export class PaymentIntentAggregate {
         );
       }
       if (existingPayment.state === 'EXPIRED') {
-        // Expiry already started releasing the reservation; ILP's late
-        // failure has nothing left to do.
+        // Expiry is final: it already started releasing the reservation, so
+        // ILP's late failure changes nothing. A failure that sent part of
+        // the payment (RZB-2) means the peer was paid money the sender won't
+        // be debited for. Like a late fulfill, it is logged for
+        // reconciliation (RHY-296).
+        if (sentAmount !== undefined && BigInt(sentAmount) > 0n) {
+          this._logger.error(
+            {
+              paymentIntentId,
+              paymentId,
+              ledgerTransferId: existingPayment.ledgerTransferId,
+              peerId: existingPayment.peerId,
+              debitAmount: String(existingPayment.debitAmount),
+              sentAmount,
+              assetCode: existingPayment.assetCode,
+              expiresAt: existingPayment.expiresAt?.toISOString()
+            },
+            `Payment ${paymentId} sent ${sentAmount} before ILP reported it failed after it expired; needs reconciliation`
+          );
+          return [];
+        }
         this._logger.debug(
           `Ignoring ILP failure for already expired payment ${paymentId}`
         );
