@@ -3508,7 +3508,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
       function makeRemoteIntentWithPayment(
         paymentIntentId: string,
         paymentId: string,
-        paymentState: 'SENDING' | 'CONFIRMED' | 'PROCESSING'
+        paymentState: 'SENDING' | 'CONFIRMED' | 'COMPLETED' | 'PROCESSING'
       ): IPaymentIntent {
         return {
           id: paymentIntentId,
@@ -3571,6 +3571,56 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           .find((i) => i.id === paymentIntentId)
           ?.sentPayments.find((p) => p.id === paymentId);
         assert.equal(stored?.state, 'CONFIRMED');
+      });
+
+      // ILP sends a confirmation again when its Fulfill is redelivered.
+      it('emits RemotePaymentSendConfirmedEvent again for a CONFIRMED payment', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'CONFIRMED')
+        ]);
+
+        const cmd = new ConfirmRemotePaymentCmd(
+          { paymentIntentId, paymentId },
+          crypto.randomUUID()
+        );
+        const { events } = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+
+        assert.equal(events.length, 1);
+        assert.equal(events[0].msgName, RemotePaymentSendConfirmedEvent.name);
+        const payload = (events[0] as RemotePaymentSendConfirmedEvent).payload;
+        assert.equal(payload.paymentId, paymentId);
+        // The same transfer, so the ledger commits it only once.
+        assert.equal(payload.ledgerTransferId, 'ledger-pal-1');
+        const stored = repo
+          .getAll()
+          .find((i) => i.id === paymentIntentId)
+          ?.sentPayments.find((p) => p.id === paymentId);
+        assert.equal(stored?.state, 'CONFIRMED');
+      });
+
+      it('ignores a repeated confirmation of a COMPLETED payment', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'COMPLETED')
+        ]);
+
+        const cmd = new ConfirmRemotePaymentCmd(
+          { paymentIntentId, paymentId },
+          crypto.randomUUID()
+        );
+        const { events } = await aggregate.handleBatch([cmd]);
+        await aggregate.flush();
+
+        assert.deepEqual(events, []);
+        const stored = repo
+          .getAll()
+          .find((i) => i.id === paymentIntentId)
+          ?.sentPayments.find((p) => p.id === paymentId);
+        assert.equal(stored?.state, 'COMPLETED');
       });
 
       it('fails when payment state is not SENDING', async () => {

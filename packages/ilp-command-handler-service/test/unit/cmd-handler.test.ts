@@ -797,6 +797,167 @@ describe('IlpCommandHandler — remote payment sending', () => {
     assert.equal(fulfilled.lateFulfilledAt, undefined);
   });
 
+  // The connector can produce a command twice: a peer retries a callback
+  // whose command was written although its send failed, or a callback and
+  // the expiry worker race. A repeat must not throw, since that redelivers
+  // the batch forever and holds up the partition (RHY-287).
+  function processFulfill(packetId: string, fulfillment: string) {
+    return new ProcessFulfillPacketCmd({
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      packetId,
+      fulfilledAt: new Date().toISOString(),
+      fulfillment
+    });
+  }
+
+  const eventsNamed = (producer: MockProducer, name: string) =>
+    producer.sent.filter((m) => m.msgName === name);
+
+  test('a fulfill processed again confirms the payment again', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    const fulfill = processFulfill(packetId, fulfillment);
+    await consumer.deliver([fulfill]);
+    producer.sent.length = 0;
+
+    await consumer.deliver([fulfill]);
+
+    const confirmed = eventsNamed(
+      producer,
+      ILPPaymentConfirmedEvent.name
+    ) as ILPPaymentConfirmedEvent[];
+    assert.equal(confirmed.length, 1);
+    assert.equal(confirmed[0].payload.paymentIntentId, 'intent-1');
+    assert.equal(confirmed[0].payload.paymentId, 'pay-1');
+    assert.equal(confirmed[0].payload.confirmedAt, fulfill.payload.fulfilledAt);
+    assert.equal(eventsNamed(producer, ILPPaymentFailedEvent.name).length, 0);
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'FULFILLED');
+    assert.equal(stored.lateFulfilledAt, undefined);
+  });
+
+  test('a confirmation whose send failed is sent when the fulfill is redelivered', async (context) => {
+    const { producer, consumer } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const fulfill = processFulfill(dispatch.payload.packetId, fulfillment);
+    producer.sent.length = 0;
+    context.mock.method(
+      producer,
+      'send',
+      async () => {
+        throw new Error('broker unavailable');
+      },
+      { times: 1 }
+    );
+
+    await assert.rejects(consumer.deliver([fulfill]), /broker unavailable/);
+    assert.deepEqual(producer.sent, []);
+    await consumer.deliver([fulfill]);
+
+    assert.equal(
+      eventsNamed(producer, ILPPaymentConfirmedEvent.name).length,
+      1
+    );
+  });
+
+  test('a wrong fulfill for a fulfilled packet confirms nothing', async () => {
+    const { producer, consumer } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    await consumer.deliver([processFulfill(packetId, fulfillment)]);
+    producer.sent.length = 0;
+
+    await consumer.deliver([
+      processFulfill(packetId, Buffer.alloc(32, 1).toString('base64'))
+    ]);
+
+    assert.deepEqual(producer.sent, []);
+  });
+
+  test('an R00 after the fulfill changes nothing', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    await consumer.deliver([processFulfill(packetId, fulfillment)]);
+    producer.sent.length = 0;
+
+    await consumer.deliver([expiryReject(packetId)]);
+
+    assert.deepEqual(producer.sent, []);
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'FULFILLED');
+  });
+
+  test('a reject processed twice fails the payment once', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch } = await startRemotePayment(consumer, producer);
+    const packetId = dispatch.payload.packetId;
+    producer.sent.length = 0;
+    const reject = () =>
+      new ProcessRejectPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId,
+        rejectCode: 'F06',
+        rejectMessage: 'unexpected payment',
+        rejectedAt: new Date().toISOString()
+      });
+
+    await consumer.deliver([reject()]);
+    await consumer.deliver([reject(), expiryReject(packetId)]);
+
+    const failed = eventsNamed(
+      producer,
+      ILPPaymentFailedEvent.name
+    ) as ILPPaymentFailedEvent[];
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].payload.rejectCode, 'F06');
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'REJECTED');
+  });
+
+  test('a fulfill that comes after the R00 is recorded as late, and a wrong one is not', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+    const packetId = dispatch.payload.packetId;
+    const wrong = Buffer.alloc(32, 1).toString('base64');
+    await consumer.deliver([expiryReject(packetId)]);
+    producer.sent.length = 0;
+
+    await consumer.deliver([processFulfill(packetId, wrong)]);
+    const notRecorded = await repo.fetchPacketById(packetId);
+    assert.ok(notRecorded?.kind === 'PAYMENT');
+    assert.equal(notRecorded.lateFulfilledAt, undefined);
+
+    await consumer.deliver([processFulfill(packetId, fulfillment)]);
+
+    assert.deepEqual(producer.sent, []);
+    const stored = await repo.fetchPacketById(packetId);
+    assert.ok(stored?.kind === 'PAYMENT');
+    assert.equal(stored.state, 'REJECTED');
+    assert.ok(stored.lateFulfilledAt);
+  });
+
   test('outbound payment correlation stores the STREAM shared secret', async () => {
     const { producer, consumer, repo } = await startedHandler();
     const { dispatch, sharedSecret } = await startRemotePayment(
@@ -2143,17 +2304,53 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(outcome(started), undefined);
   });
 
-  test('an answer delivered again after the payment ended changes nothing', async () => {
+  // The confirmation may never have left (RHY-287), and Payments accepts a
+  // repeat.
+  test('the last Fulfill delivered again after the payment completed confirms it again', async () => {
     const started = await startPayment();
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 20n));
+    await fulfill(started, latest(started));
     const last = await fulfill(started, latest(started));
-    const sent = started.producer.sent.length;
+    const count = packets(started).length;
+    assert.equal(outcome(started)?.msgName, ILPPaymentConfirmedEvent.name);
+    started.producer.sent.length = 0;
 
     await started.consumer.deliver([last]);
+    const again = outcome(started) as ILPPaymentConfirmedEvent;
+    assert.equal(again.msgName, ILPPaymentConfirmedEvent.name);
+    assert.equal(again.payload.paymentId, 'pay-1');
+    assert.equal(count, 3);
+    assert.equal(packets(started).length, 0, 'no packet goes again');
+    const kept = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(kept?.state, 'COMPLETED');
+    assert.equal(kept?.sentAmount, '35');
+  });
+
+  test('a Fulfill delivered again while the payment is sending does not confirm it', async () => {
+    const started = await startPayment();
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+    const first = await fulfill(started, latest(started));
+
+    await started.consumer.deliver([first]);
+    assert.equal(outcome(started), undefined);
+    const kept = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(kept?.state, 'SENDING');
+    assert.equal(kept?.sentAmount, '10');
+  });
+
+  test('an answer delivered again after the payment failed partly paid changes nothing', async () => {
+    const started = await startPayment();
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+    const first = await fulfill(started, latest(started));
+    const last = await reject(started, latest(started), 'F02');
+    const sent = started.producer.sent.length;
+
+    await started.consumer.deliver([first]);
+    await started.consumer.deliver([last]);
     assert.equal(started.producer.sent.length, sent);
-    assert.equal(
-      (await started.repo.fetchPaymentSend('pay-1'))?.state,
-      'COMPLETED'
-    );
+    const kept = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(kept?.state, 'FAILED');
+    assert.equal(kept?.sentAmount, '10');
   });
 
   test('the send drops its STREAM secret when it ends', async () => {
@@ -2182,6 +2379,24 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
     assert.equal(failed.payload.sentAmount, undefined);
     assert.equal(packets(started).length, 1);
+  });
+
+  test('a repeated answer to a packet sent before sends were kept does not throw', async () => {
+    const fulfilled = await startPayment();
+    withoutSends(fulfilled);
+    const fulfillment = await fulfill(fulfilled, latest(fulfilled));
+    const r00 = rejectOf(latest(fulfilled), 'R00');
+    fulfilled.producer.sent.length = 0;
+    await fulfilled.consumer.deliver([r00]);
+    assert.deepEqual(fulfilled.producer.sent, []);
+    await fulfilled.consumer.deliver([fulfillment]);
+    assert.equal(outcome(fulfilled)?.msgName, ILPPaymentConfirmedEvent.name);
+
+    const rejected = await startPayment();
+    withoutSends(rejected);
+    const rejection = await reject(rejected, latest(rejected), 'F02');
+    await rejected.consumer.deliver([rejection]);
+    assert.equal(outcome(rejected)?.msgName, ILPPaymentFailedEvent.name);
   });
 
   test('a packet sent before sends were kept confirms its payment as before', async () => {

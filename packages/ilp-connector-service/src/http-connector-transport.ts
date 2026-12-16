@@ -360,8 +360,21 @@ export class HttpConnectorTransport implements IConnectorTransport {
         return;
       }
 
-      res.writeHead(200).end();
-      void this._deliverResponse(response);
+      // Answered only once the response is handed on and its command
+      // acknowledged: a 200 before then would let a failure lose a Fulfill
+      // the peer has paid, with no retry (RHY-287). A failure gets 500, so
+      // the peer tries again until the Prepare expires.
+      this._deliverResponse(response).then(
+        () => {
+          res.writeHead(200).end();
+        },
+        (err: unknown) => {
+          this._logger.warn(
+            `Callback for packet ${response.packetId} from peer ${peerId} could not be handled, answering 500: ${(err as Error).message}`
+          );
+          res.writeHead(500).end();
+        }
+      );
     });
   }
 

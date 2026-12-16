@@ -1236,7 +1236,15 @@ export class IlpPeerAggregate {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
     const route = await this.answerFor(stored, (packet) => packet.fulfill());
-    if (route.kind === 'done') return route.events;
+    if (route.kind === 'done') {
+      return [
+        ...route.events,
+        ...(await this.processFulfillForFinishedPacket(stored, payload))
+      ];
+    }
+    if (route.kind === 'legacy' && stored.state !== 'PENDING') {
+      return this.processFulfillForFinishedPacket(stored, payload);
+    }
     const again = route.kind === 'count' && route.again;
 
     // Read before transitioning: going terminal drops the secret so it isn't
@@ -1250,6 +1258,7 @@ export class IlpPeerAggregate {
 
     if (stored.kind === 'PAYMENT' && again && stored.state !== 'FULFILLED') {
       // It failed before: it had expired, or its Fulfill didn't match.
+      await this.processFulfillForFinishedPacket(stored, payload);
       return this.paymentPacketFailed(stored, {
         failedAt: payload.fulfilledAt,
         reason: stored.state === 'EXPIRED' ? 'EXPIRED' : 'REJECTED'
@@ -1343,6 +1352,58 @@ export class IlpPeerAggregate {
     return [];
   }
 
+  // The connector produces a packet's command before it forgets the packet,
+  // so a command can come twice: the peer retried its callback, or a send
+  // that failed was written anyway. A Fulfill can also follow the R00 that
+  // the expiry worker produced first. Throwing would only redeliver it, and
+  // hold up the commands behind it.
+  //
+  // A payment's send is stored as completed before its confirmation is sent,
+  // so a Fulfill can also come again because the confirmation never left. A
+  // matching one confirms the payment again: Payments accepts a repeat, but
+  // without any confirmation the sender is never debited. The repeat has no
+  // destination amount, since the secret that decrypts it is gone. A
+  // fulfilled packet doesn't confirm a payment that is still sending, or
+  // that failed partly paid (RZB-2).
+  //
+  // On a packet that failed, a matching Fulfill is recorded as late, since
+  // the peer may have paid it. Any other Fulfill is dropped.
+  private async processFulfillForFinishedPacket(
+    stored: IPacketCorrelation,
+    payload: ProcessFulfillPacketCmd['payload']
+  ): Promise<IMessage[]> {
+    if (
+      stored.kind !== 'PAYMENT' ||
+      stored.inboundPrepare ||
+      stored.state === 'PENDING' ||
+      !fulfillmentMatches(payload.fulfillment, stored.executionCondition)
+    ) {
+      return [];
+    }
+    if (stored.state === 'FULFILLED') {
+      // A packet sent before sends were kept has none, and was the whole
+      // payment.
+      const send = await this.peerRepo.fetchPaymentSend(stored.paymentId);
+      if (send && send.state !== PaymentSendState.COMPLETED) return [];
+      return [
+        new ILPPaymentConfirmedEvent(
+          {
+            peerId: stored.peerId,
+            paymentIntentId: stored.paymentIntentId,
+            paymentId: stored.paymentId,
+            confirmedAt: payload.fulfilledAt
+          },
+          stored.requestId
+        )
+      ];
+    }
+    const recorded = PacketCorrelation.fromObject(stored)
+      .recordLateFulfill(timeOf(payload.fulfilledAt))
+      .toObject();
+    await this.peerRepo.updatePacket(recorded);
+    return [];
+  }
+
   // A Fulfill the connector got after it had given up on the packet. It
   // only records the packet as late-fulfilled: the payment has failed, or
   // will at its R00, so there is nothing to confirm. Anything that isn't a
@@ -1381,6 +1442,15 @@ export class IlpPeerAggregate {
     }
     const route = await this.answerFor(stored, (packet) => packet.reject());
     if (route.kind === 'done') return route.events;
+    // A Reject (an R00 included) that lost the race with the packet's
+    // Fulfill, or a repeat for a packet that has no send: the packet's
+    // outcome is already decided.
+    if (
+      stored.state === 'FULFILLED' ||
+      (route.kind === 'legacy' && stored.state !== 'PENDING')
+    ) {
+      return [];
+    }
     const again = route.kind === 'count' && route.again;
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.

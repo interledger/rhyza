@@ -1510,6 +1510,14 @@ export class PaymentIntentAggregate {
         );
         return [];
       }
+      if (existingPayment.state === 'COMPLETED') {
+        // ILP repeats a confirmation when its Fulfill is redelivered. The
+        // sender is already debited, so there is nothing left to do.
+        this._logger.debug(
+          `Ignoring repeated confirmation of completed payment ${paymentId}`
+        );
+        return [];
+      }
       errorContext = {
         sentAmount: existingPayment.sentAmount.toString(),
         walletAddressId: existingPayment.senderWalletAddressId,
@@ -1527,13 +1535,19 @@ export class PaymentIntentAggregate {
         );
       }
 
-      const payment = paymentIntent.confirmRemotePayment({ id: paymentId });
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this._appendToMap(
-        this.confirmedRemotePayments,
-        paymentIntent.id,
-        paymentId
-      );
+      // A payment is stored as CONFIRMED before this event is sent, so a
+      // repeated confirmation sends it again in case it never left. The
+      // ledger commits a transfer once, so a repeat debits nothing more.
+      let payment: IRemoteSentPayment = existingPayment;
+      if (existingPayment.state !== 'CONFIRMED') {
+        payment = paymentIntent.confirmRemotePayment({ id: paymentId });
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+        this._appendToMap(
+          this.confirmedRemotePayments,
+          paymentIntent.id,
+          paymentId
+        );
+      }
 
       return new RemotePaymentSendConfirmedEvent(
         {
