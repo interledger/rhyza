@@ -308,6 +308,34 @@ describe('IlpCommandHandler — peer creation/update', () => {
     assert.equal(event.requestId, 'req-update-1');
   });
 
+  test('UpdatePeerCmd without isActive keeps the peer active or inactive', async () => {
+    const { producer, consumer } = await startedHandler();
+
+    await consumer.deliver([
+      new DeactivatePeerCmd({ peerId: 'peer-1' }, 'req-deactivate-first'),
+      new UpdatePeerCmd(
+        {
+          peerId: 'peer-1',
+          http: {
+            outgoing: {
+              endpoint: 'https://peer.example/ilp',
+              callbackEndpoint: 'https://peer.example/ilp/callback',
+              authToken: 'rotated'
+            }
+          }
+        },
+        'req-update-keeps'
+      )
+    ]);
+
+    const event = producer.sent.find(
+      (m) => m.requestId === 'req-update-keeps'
+    ) as ILPPeerUpdatedEvent;
+    assert.equal(event.msgName, ILPPeerUpdatedEvent.name);
+    assert.equal(event.payload.http.outgoing.authToken, 'rotated');
+    assert.equal(event.payload.isActive, false);
+  });
+
   test('UpdatePeerCmd for an unknown peer yields ILPPeerUpdateFailedEvent', async () => {
     const { producer, consumer } = await startedHandler();
 

@@ -1,3 +1,140 @@
+# API Changelog 0.0.26 vs. 0.0.27
+
+
+## API Changes
+
+### POST /assets
+-  added the optional property `code` to the response with the `409` status
+
+
+### GET /grants
+-  added the optional property `code` to the response with the `400` status
+
+
+### GET /grants/{id}
+-  added the optional property `code` to the response with the `404` status
+
+
+### POST /grants/{id}/revoke
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### POST /liquidity/deposit
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `404` status
+
+
+### GET /payment-intents
+-  added the optional property `code` to the response with the `400` status
+
+
+### POST /payment-intents
+-  added the optional property `code` to the response with the `404` status
+
+
+### GET /payment-intents/{id}
+-  added the optional property `code` to the response with the `404` status
+
+
+### POST /payment-intents/{id}/complete
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### GET /payment-intents/{intentId}/payments/{id}
+-  added the optional property `code` to the response with the `404` status
+
+
+### GET /payment-intents/{intentId}/quotes/{id}
+-  added the optional property `code` to the response with the `404` status
+
+
+### GET /payments
+-  added the optional property `code` to the response with the `400` status
+
+
+### POST /payments
+-  added the optional property `code` to the response with the `404` status
+
+
+### POST /peers
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `409` status
+-  added the optional property `code` to the response with the `502` status
+-  added the optional property `isActive` to the response with the `201` status
+-  added the success response with the status `200`
+
+
+### GET /peers/{id}
+-  endpoint added
+
+
+### POST /peers/{id}/activate
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### GET /peers/{id}/balances
+-  added the optional property `code` to the response with the `404` status
+
+
+### POST /peers/{id}/deactivate
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### PUT /peers/{id}/http
+-  endpoint added
+
+
+### GET /peers/{id}/late-fulfills
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `404` status
+
+
+### POST /quotes
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `404` status
+
+
+### POST /rates
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `500` status
+
+
+### POST /wallet-addresses
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### POST /wallet-addresses/{id}/activate
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### POST /wallet-addresses/{id}/deactivate
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### POST /wallet-addresses/{id}/keys
+-  added the optional property `code` to the response with the `400` status
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+### POST /wallet-addresses/{id}/keys/{keyId}/revoke
+-  added the optional property `code` to the response with the `404` status
+-  added the optional property `code` to the response with the `409` status
+
+
+
+
+## Info
+-  the API version changed from `0.0.26` to `0.0.27`
+
+
 # API Changelog 0.0.25 vs. 0.0.26
 
 

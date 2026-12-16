@@ -180,10 +180,12 @@ export class IlpPeerAggregate {
       throw new UnknownPeer(`Peer ${input.peerId} not found`);
     }
 
+    // Left out, the peer stays active or inactive as it is: a caller that
+    // read it first could undo an activation mirrored from PAL since.
     const entity = Peer.create({
       peerId: input.peerId,
       http: input.http,
-      isActive: input.isActive
+      isActive: input.isActive ?? existing.isActive
     });
 
     const stored = entity.toObject();
