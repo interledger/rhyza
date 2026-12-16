@@ -1722,6 +1722,51 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           });
         }
 
+        // Reserving again after the transfer settled would hold the amount.
+        for (const state of [
+          'ACCEPTED',
+          'FULFILLED',
+          'FINALIZED',
+          'FAILED'
+        ] as const) {
+          it(`does not repeat InboundPaymentValidatedEvent for a ${state} inbound payment`, async () => {
+            const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
+              inboundPaymentState: state
+            });
+            await repo.storeMany([intent]);
+
+            mockPalService.setPeerById({
+              peerId: 'peer-1',
+              assetCode: 'USD',
+              assetScale: 2
+            });
+
+            const { events } = await aggregate.handleBatch([
+              new ValidateInboundPaymentCmd(
+                {
+                  id: inboundPaymentId,
+                  paymentIntentId: intent.id,
+                  packetId: 'packet-1',
+                  peerId: 'peer-1',
+                  sourceAmount: '100',
+                  ledgerTransferId: 'transfer-1'
+                },
+                crypto.randomUUID()
+              )
+            ]);
+
+            assert.deepEqual(
+              events.map((e) => e.msgName),
+              [InboundPaymentValidationFailedEvent.name]
+            );
+            assert.equal(
+              (events[0] as InboundPaymentValidationFailedEvent).payload
+                .errorName,
+              'DuplicatePaymentIdError'
+            );
+          });
+        }
+
         for (const state of ['FULFILLED', 'FINALIZED'] as const) {
           it(`does nothing for a ${state} inbound payment`, async () => {
             const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
