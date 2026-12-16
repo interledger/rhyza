@@ -1619,6 +1619,14 @@ export class PaymentIntentAggregate {
         );
         return [];
       }
+      if (existingPayment.state === 'FAILED') {
+        // ILP repeats a failure when its command is redelivered. The
+        // reservation is already released, so there is nothing left to do.
+        this._logger.debug(
+          `Ignoring repeated failure of failed payment ${paymentId}`
+        );
+        return [];
+      }
       errorContext = {
         sentAmount: existingPayment.sentAmount.toString(),
         walletAddressId: existingPayment.senderWalletAddressId,
@@ -1636,17 +1644,23 @@ export class PaymentIntentAggregate {
         );
       }
 
-      const payment = paymentIntent.rejectRemotePayment({
-        id: paymentId,
-        reason,
-        sentAmount: sentAmount !== undefined ? BigInt(sentAmount) : undefined
-      });
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this._appendToMap(
-        this.rejectedRemotePayments,
-        paymentIntent.id,
-        paymentId
-      );
+      // A payment is stored as REJECTED before this event is sent, so a
+      // repeated failure sends it again in case it never left. The ledger
+      // releases a transfer once, so a repeat moves nothing more.
+      let payment: IRemoteSentPayment = existingPayment;
+      if (existingPayment.state !== 'REJECTED') {
+        payment = paymentIntent.rejectRemotePayment({
+          id: paymentId,
+          reason,
+          sentAmount: sentAmount !== undefined ? BigInt(sentAmount) : undefined
+        });
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+        this._appendToMap(
+          this.rejectedRemotePayments,
+          paymentIntent.id,
+          paymentId
+        );
+      }
 
       return new RemotePaymentSendRejectedEvent(
         {

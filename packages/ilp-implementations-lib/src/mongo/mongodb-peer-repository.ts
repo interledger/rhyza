@@ -52,7 +52,10 @@ export class MongoDbPeerRepository implements IPeerStore {
     this._logger.info(`Initializing ${this.constructor.name}...`);
     try {
       this._client = new MongoClient(this._connectionString, {
-        timeoutMS: TIMEOUT_MS
+        timeoutMS: TIMEOUT_MS,
+        // A field left undefined is left out, not stored as null, which
+        // would read back as a value.
+        ignoreUndefined: true
       });
       await this._client.connect();
       const db: Db = this._client.db(DB_NAME);

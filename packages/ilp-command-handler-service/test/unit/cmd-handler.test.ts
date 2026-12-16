@@ -932,7 +932,7 @@ describe('IlpCommandHandler — remote payment sending', () => {
     assert.equal(stored.state, 'FULFILLED');
   });
 
-  test('a reject processed twice fails the payment once', async () => {
+  test('a reject processed again fails the payment again, the way it first did', async () => {
     const { producer, consumer, repo } = await startedHandler();
     const { dispatch } = await startRemotePayment(consumer, producer);
     const packetId = dispatch.payload.packetId;
@@ -954,8 +954,12 @@ describe('IlpCommandHandler — remote payment sending', () => {
       producer,
       ILPPaymentFailedEvent.name
     ) as ILPPaymentFailedEvent[];
-    assert.equal(failed.length, 1);
-    assert.equal(failed[0].payload.rejectCode, 'F06');
+    // Payments takes the first and ignores the repeats, which are there in
+    // case the first never left.
+    assert.deepEqual(
+      failed.map((event) => event.payload.rejectCode),
+      ['F06', 'F06', 'F06']
+    );
     const stored = await repo.fetchPacketById(packetId);
     assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(stored.state, 'REJECTED');
@@ -979,7 +983,10 @@ describe('IlpCommandHandler — remote payment sending', () => {
 
     await consumer.deliver([processFulfill(packetId, fulfillment)]);
 
-    assert.deepEqual(producer.sent, []);
+    assert.equal(
+      eventsNamed(producer, ILPPaymentConfirmedEvent.name).length,
+      0
+    );
     const stored = await repo.fetchPacketById(packetId);
     assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(stored.state, 'REJECTED');
@@ -2366,16 +2373,21 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(kept?.sentAmount, '10');
   });
 
-  test('an answer delivered again after the payment failed partly paid changes nothing', async () => {
+  test('an answer delivered again after the payment failed partly paid reports the same failure', async () => {
     const started = await startPayment();
     await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
     const first = await fulfill(started, latest(started));
     const last = await reject(started, latest(started), 'F02');
-    const sent = started.producer.sent.length;
+    const failed = outcome(started);
+    assert.ok(failed);
+    started.producer.sent.length = 0;
 
-    await started.consumer.deliver([first]);
-    await started.consumer.deliver([last]);
-    assert.equal(started.producer.sent.length, sent);
+    for (const answer of [first, last]) {
+      await started.consumer.deliver([answer]);
+      assert.equal(packets(started).length, 0, 'no packet goes again');
+      assert.deepEqual(outcome(started)?.payload, failed.payload);
+      started.producer.sent.length = 0;
+    }
     const kept = await started.repo.fetchPaymentSend('pay-1');
     assert.equal(kept?.state, 'FAILED');
     assert.equal(kept?.sentAmount, '10');
@@ -2439,6 +2451,345 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(packets(started).length, 1);
   });
 });
+
+// ILP stores how a packet, payment or quote ended before it sends the event
+// that says so. When that send fails, Kafka delivers the command again, and
+// the result has to be reported then, without blocking the commands behind it.
+describe('IlpCommandHandler — a result whose event was lost', () => {
+  async function startedPayment() {
+    const started = await startedHandler();
+    const receiver = createRemoteReceiver();
+    const start = new StartRemotePaymentCmd(
+      {
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        paymentId: 'pay-1',
+        destinationIlpAddress: receiver.credentials.ilpAddress,
+        amount: '35',
+        assetCode: 'USD',
+        assetScale: 9,
+        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        sharedSecret: receiver.credentials.sharedSecret.toString('base64url')
+      },
+      'req-pay-1'
+    );
+    await started.consumer.deliver([start]);
+    const dispatch = probeDispatches(started.producer)[0];
+    const reply = createReplyForDispatch(
+      receiver.streamServer,
+      receiver.credentials.ilpAddress,
+      dispatch
+    );
+    assert.ok(isIncomingMoney(reply));
+    started.producer.sent.length = 0;
+    return {
+      ...started,
+      start,
+      packetId: dispatch.payload.packetId,
+      fulfillment: reply.accept().fulfillment.toString('base64')
+    };
+  }
+
+  async function startedQuote() {
+    const started = await startedHandler();
+    await started.consumer.deliver([startQuote()]);
+    const dispatch = probeDispatches(started.producer)[0];
+    started.producer.sent.length = 0;
+    return { ...started, dispatch, packetId: dispatch.payload.packetId };
+  }
+
+  function reject(packetId: string, rejectCode: string) {
+    return new ProcessRejectPacketCmd({
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      packetId,
+      rejectCode,
+      rejectMessage: `refused with ${rejectCode}`,
+      rejectedAt: new Date().toISOString()
+    });
+  }
+
+  function fulfill(packetId: string, fulfillment: string) {
+    return new ProcessFulfillPacketCmd({
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      packetId,
+      fulfilledAt: new Date().toISOString(),
+      fulfillment
+    });
+  }
+
+  function expire(packetId: string) {
+    return new ExpirePacketCmd({
+      peerId: 'peer-1',
+      packetId,
+      expiredAt: new Date().toISOString()
+    });
+  }
+
+  // Delivers `cmd` with its first send failing, then again as Kafka would.
+  async function deliverLosingTheFirstSend(
+    { producer, consumer }: Awaited<ReturnType<typeof startedHandler>>,
+    cmd: IMessage
+  ) {
+    const send = producer.send.bind(producer);
+    producer.send = async () => {
+      producer.send = send;
+      throw new Error('broker unavailable');
+    };
+    await assert.rejects(consumer.deliver([cmd]), /broker unavailable/);
+    assert.deepEqual(producer.sent, []);
+    await consumer.deliver([cmd]);
+  }
+
+  function only<T extends IMessage>(producer: MockProducer, name: string): T {
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [name]
+    );
+    return producer.sent[0] as T;
+  }
+
+  test('a payment refused by the peer is failed when its reject comes again', async () => {
+    const started = await startedPayment();
+    const cmd = reject(started.packetId, 'F02');
+
+    await deliverLosingTheFirstSend(started, cmd);
+
+    const failed = only<ILPPaymentFailedEvent>(
+      started.producer,
+      ILPPaymentFailedEvent.name
+    );
+    assert.equal(failed.requestId, 'req-pay-1');
+    assert.deepEqual(failed.payload, {
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1',
+      failedAt: cmd.payload.rejectedAt,
+      reason: 'REJECTED',
+      rejectCode: 'F02',
+      rejectMessage: 'refused with F02',
+      sentAmount: '0'
+    });
+  });
+
+  test('a payment whose packet expired is failed when the expiry comes again', async () => {
+    const started = await startedPayment();
+
+    await deliverLosingTheFirstSend(started, expire(started.packetId));
+
+    const failed = only<ILPPaymentFailedEvent>(
+      started.producer,
+      ILPPaymentFailedEvent.name
+    );
+    assert.equal(failed.payload.reason, 'EXPIRED');
+  });
+
+  test('a payment ended by a wrong fulfill is failed when that fulfill comes again', async () => {
+    const started = await startedPayment();
+
+    await deliverLosingTheFirstSend(
+      started,
+      fulfill(started.packetId, Buffer.alloc(32, 1).toString('base64'))
+    );
+
+    const failed = only<ILPPaymentFailedEvent>(
+      started.producer,
+      ILPPaymentFailedEvent.name
+    );
+    assert.equal(failed.payload.reason, 'REJECTED');
+  });
+
+  test('a start that comes again for a failed payment reports the failure', async () => {
+    const started = await startedPayment();
+    await started.consumer.deliver([reject(started.packetId, 'F02')]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([started.start]);
+
+    const failed = only<ILPPaymentFailedEvent>(
+      started.producer,
+      ILPPaymentFailedEvent.name
+    );
+    assert.equal(failed.payload.rejectCode, 'F02');
+  });
+
+  test('a later answer repeats how the payment ended, not its own reason', async () => {
+    const started = await startedPayment();
+    await started.consumer.deliver([reject(started.packetId, 'F02')]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([reject(started.packetId, 'R00')]);
+
+    const failed = only<ILPPaymentFailedEvent>(
+      started.producer,
+      ILPPaymentFailedEvent.name
+    );
+    assert.equal(failed.payload.reason, 'REJECTED');
+    assert.equal(failed.payload.rejectCode, 'F02');
+  });
+
+  test('a quote answered by the receiver is reported when its answer comes again', async () => {
+    const started = await startedQuote();
+
+    await deliverLosingTheFirstSend(
+      started,
+      answerProbe(started.dispatch, '92')
+    );
+
+    const received = only<ILPQuoteReceivedEvent>(
+      started.producer,
+      ILPQuoteReceivedEvent.name
+    );
+    assert.equal(received.requestId, 'req-1');
+    assert.equal(received.payload.quoteId, 'quote-1');
+    assert.equal(received.payload.destinationAmount, '92');
+    assert.equal(received.payload.sourceAmount, '100');
+  });
+
+  test('a refused quote is failed when its reject comes again', async () => {
+    const started = await startedQuote();
+
+    await deliverLosingTheFirstSend(started, reject(started.packetId, 'F02'));
+
+    const failed = only<ILPQuoteFailedEvent>(
+      started.producer,
+      ILPQuoteFailedEvent.name
+    );
+    assert.equal(failed.payload.rejectCode, 'F02');
+    assert.equal(failed.payload.expired, false);
+  });
+
+  test('an expired quote is failed when the expiry comes again', async () => {
+    const started = await startedQuote();
+
+    await deliverLosingTheFirstSend(started, expire(started.packetId));
+
+    const failed = only<ILPQuoteFailedEvent>(
+      started.producer,
+      ILPQuoteFailedEvent.name
+    );
+    assert.equal(failed.payload.expired, true);
+  });
+
+  test('a probe refused with F08 goes again, smaller, when sending it failed at first', async () => {
+    const started = await startedQuote();
+
+    await deliverLosingTheFirstSend(
+      started,
+      rejectWithF08(started.packetId, amountTooLargeData(100n, 10n))
+    );
+
+    const [smaller, ...others] = probeDispatches(started.producer);
+    assert.equal(others.length, 0);
+    assert.equal(smaller.payload.amount, '10');
+    assert.equal(
+      eventsOf(started.producer, ILPQuoteFailedEvent.name).length,
+      0
+    );
+  });
+
+  test('an F08 that comes again after the smaller probe left reports nothing', async () => {
+    const started = await startedQuote();
+    const f08 = rejectWithF08(started.packetId, amountTooLargeData(100n, 10n));
+    await started.consumer.deliver([f08]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([f08]);
+
+    assert.deepEqual(started.producer.sent, []);
+  });
+
+  test('an expiry after the packet settled does not block the commands behind it', async () => {
+    const started = await startedPayment();
+    await started.consumer.deliver([
+      fulfill(started.packetId, started.fulfillment)
+    ]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([expire(started.packetId), startQuote()]);
+
+    only(started.producer, DispatchPreparePacketCmd.name);
+    const stored = await started.repo.fetchPacketById(started.packetId);
+    assert.equal(stored?.state, 'FULFILLED');
+  });
+
+  test('an expiry after a quote was answered keeps the answer', async () => {
+    const started = await startedQuote();
+    await started.consumer.deliver([answerProbe(started.dispatch, '92')]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([expire(started.packetId)]);
+
+    const received = only<ILPQuoteReceivedEvent>(
+      started.producer,
+      ILPQuoteReceivedEvent.name
+    );
+    assert.equal(received.payload.destinationAmount, '92');
+  });
+
+  // The packet is stored as fulfilled, and then saving the send fails.
+  test('an expiry does not fail a payment whose fulfilled packet is not counted yet', async () => {
+    const started = await startedPayment();
+    const cmd = fulfill(started.packetId, started.fulfillment);
+    const save = started.repo.savePaymentSend.bind(started.repo);
+    started.repo.savePaymentSend = async () => {
+      started.repo.savePaymentSend = save;
+      throw new Error('database unavailable');
+    };
+    await assert.rejects(started.consumer.deliver([cmd]), /database/);
+
+    await started.consumer.deliver([expire(started.packetId)]);
+    assert.deepEqual(started.producer.sent, []);
+
+    await started.consumer.deliver([cmd]);
+    only(started.producer, ILPPaymentConfirmedEvent.name);
+  });
+
+  test("a reject naming a peer's own probe does not block the commands behind it", async () => {
+    const started = await startedHandler();
+    await started.repo.storePacket({
+      kind: 'QUOTE',
+      state: 'PENDING',
+      packetId: 'inbound-1',
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      quoteId: 'inbound-1',
+      requestId: 'req-inbound',
+      expiresAt: new Date(Date.now() + 30_000),
+      inboundPrepare: {
+        destinationIlpAddress: 'g.us.alice',
+        amount: '1',
+        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        executionCondition: '',
+        data: ''
+      }
+    });
+
+    await started.consumer.deliver([reject('inbound-1', 'F02'), startQuote()]);
+
+    only(started.producer, DispatchPreparePacketCmd.name);
+  });
+
+  test('a failed payment saved before failures were kept reports nothing again', async () => {
+    const started = await startedPayment();
+    const cmd = reject(started.packetId, 'F02');
+    await started.consumer.deliver([cmd]);
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.ok(send);
+    delete send.failure;
+    await started.repo.savePaymentSend(send);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([cmd]);
+
+    assert.deepEqual(started.producer.sent, []);
+  });
+});
+
+function eventsOf(producer: MockProducer, name: string): IMessage[] {
+  return producer.sent.filter((m) => m.msgName === name);
+}
 
 // RZB-2: each packet asks the receiver to get at least its amount at the
 // probed rate, in the receiver's asset: the quote's receive amount.

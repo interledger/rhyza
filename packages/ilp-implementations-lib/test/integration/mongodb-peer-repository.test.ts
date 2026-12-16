@@ -5,7 +5,7 @@ import * as assert from 'node:assert/strict';
 import { Db, MongoClient } from 'mongodb';
 import { GenericContainer, StartedTestContainer } from 'testcontainers';
 import { ConsoleLogger } from 'common-types-lib';
-import { IPacketCorrelation } from 'ilp-domain-lib';
+import { IPacketCorrelation, IPaymentSend } from 'ilp-domain-lib';
 import { MongoDbPeerRepository } from '../../src/mongo/mongodb-peer-repository';
 
 const MONGO_IMAGE = 'mongo:8';
@@ -31,7 +31,7 @@ function outboundPayment(
   };
 }
 
-describe('MongoDbPeerRepository.fetchLateFulfilledPackets', () => {
+describe('MongoDbPeerRepository', () => {
   let container: StartedTestContainer;
   let client: MongoClient;
   let db: Db;
@@ -117,5 +117,61 @@ describe('MongoDbPeerRepository.fetchLateFulfilledPackets', () => {
         (index) => index.key.peerId === 1 && index.key.lateFulfilledAt === 1
       )
     );
+  });
+
+  // Stored as null, a field left out would come back as a value: in an event
+  // sent again, or as a minimum that can't be read as an amount.
+  test('what a failed send leaves out stays left out', async () => {
+    const send: IPaymentSend = {
+      paymentId: 'pay-1',
+      paymentIntentId: 'intent-1',
+      peerId: 'peer-1',
+      requestId: 'req-1',
+      destinationIlpAddress: 'g.peer.bob',
+      assetCode: 'USD',
+      assetScale: 2,
+      amount: '35',
+      sentAmount: '10',
+      deliveredAmount: '0',
+      minDestinationAmount: undefined,
+      sequence: 2,
+      expiresAt: new Date(Date.now() + 30_000),
+      state: 'FAILED',
+      failure: {
+        failedAt: new Date().toISOString(),
+        reason: 'EXPIRED',
+        rejectCode: undefined,
+        rejectMessage: undefined
+      }
+    };
+    await repo.savePaymentSend(send);
+
+    const stored = await repo.fetchPaymentSend('pay-1');
+
+    assert.deepEqual(stored?.failure, {
+      failedAt: send.failure?.failedAt,
+      reason: 'EXPIRED'
+    });
+    assert.equal(stored?.minDestinationAmount, undefined);
+  });
+
+  test("an answered probe keeps its quote's result", async () => {
+    const probe: IPacketCorrelation = {
+      kind: 'QUOTE',
+      state: 'REJECTED',
+      packetId: 'probe-1',
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      quoteId: 'quote-1',
+      requestId: 'req-1',
+      expiresAt: new Date(Date.now() + 30_000),
+      result: { rejectCode: 'F02', rejectMessage: undefined, expired: false }
+    };
+    await repo.updatePacket(probe);
+
+    const stored = await repo.fetchPacketById('probe-1');
+
+    assert.ok(stored?.kind === 'QUOTE');
+    assert.deepEqual(stored.result, { rejectCode: 'F02', expired: false });
   });
 });

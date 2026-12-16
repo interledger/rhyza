@@ -48,6 +48,16 @@ export interface IPaymentSend {
   // No packet of the payment outlives this.
   expiresAt: Date;
   state: PaymentSendState;
+  // Why a FAILED send ended, kept so that a command that comes again reports
+  // it again. Sends that failed before this field existed have none.
+  failure?: SendFailure;
+}
+
+export interface SendFailure {
+  failedAt: string;
+  reason: 'REJECTED' | 'EXPIRED';
+  rejectCode?: string;
+  rejectMessage?: string;
 }
 
 export interface SentPacket {

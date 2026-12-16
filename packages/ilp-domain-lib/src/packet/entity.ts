@@ -3,7 +3,8 @@ import {
   IPacketCorrelation,
   InboundPrepareSnapshot,
   PacketState,
-  QuoteProbe
+  QuoteProbe,
+  QuoteResult
 } from './interfaces';
 
 export class PacketCorrelation {
@@ -63,6 +64,17 @@ export class PacketCorrelation {
   expire(): PacketCorrelation {
     this.assertPending();
     return this.withState('EXPIRED');
+  }
+
+  // Keeps how an outbound probe ended its quote.
+  withQuoteResult(result: QuoteResult): PacketCorrelation {
+    const data = this._data;
+    if (data.kind !== 'QUOTE' || data.inboundPrepare) {
+      throw new PacketInvalidState(
+        `Packet ${data.packetId} is not an outbound probe`
+      );
+    }
+    return new PacketCorrelation({ ...data, result });
   }
 
   // Records a Fulfill processed after the Prepare expired, on an outbound
