@@ -1011,6 +1011,42 @@ describe('IlpCommandHandler — remote quote receiving', () => {
     assert.ok(stored);
     assert.equal(stored.state, 'REJECTED');
   });
+
+  for (const first of [RejectInboundPaymentCmd, FulfillInboundPaymentCmd]) {
+    test(`a reject after ${first.name} is not sent to the peer`, async () => {
+      const { producer, consumer, credentials, fake } = await startedHandler();
+      const resolved = await fake.resolveStreamCredentials(
+        credentials.ilpAddress
+      );
+      assert.ok(resolved);
+      const { data, executionCondition } = fulfillablePrepareData(
+        resolved.sharedSecret
+      );
+      await consumer.deliver([
+        inboundProbe(credentials.ilpAddress, {
+          packetId: 'packet-answered',
+          data,
+          executionCondition
+        })
+      ]);
+      const payload = {
+        peerId: 'peer-1',
+        packetId: 'packet-answered',
+        paymentIntentId: PAYMENT_INTENT_ID,
+        inboundPaymentId: 'rp-1',
+        requestId: 'req-1',
+        receiveAmount: '100',
+        receiveAssetCode: 'USD',
+        receiveAssetScale: 2
+      };
+      await consumer.deliver([new first(payload)]);
+      producer.sent.length = 0;
+
+      await consumer.deliver([new RejectInboundPaymentCmd(payload)]);
+
+      assert.equal(rejectFor(producer), undefined);
+    });
+  }
 });
 
 describe('IlpCommandHandler — reused packet id', () => {

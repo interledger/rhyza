@@ -862,19 +862,31 @@ export class IlpPeerAggregate {
       return [];
     }
 
-    if (stored.state === 'PENDING') {
-      const rejected = PacketCorrelation.fromObject(stored).reject().toObject();
-      await this.peerRepo.updatePacket(rejected);
+    // The peer already has its answer.
+    if (stored.state !== 'PENDING') {
+      return [];
     }
 
-    const inboundPrepare = stored.inboundPrepare;
+    await this.sendInboundReject(stored, stored.inboundPrepare, payload);
+    // After sending, so that a command whose reject was lost sends it again.
+    await this.peerRepo.updatePacket(
+      PacketCorrelation.fromObject(stored).reject().toObject()
+    );
+    return [];
+  }
+
+  private async sendInboundReject(
+    stored: IPacketCorrelation,
+    inboundPrepare: InboundPrepareSnapshot,
+    payload: RejectInboundPaymentCmdPayload
+  ): Promise<void> {
     if (payload.overIncomingAmount) {
       await this.rejectOverIncomingAmount(
         stored,
         inboundPrepare,
         payload.overIncomingAmount
       );
-      return [];
+      return;
     }
 
     const rejectCode = payload.rejectCode ?? REJECT_CODE_INTERNAL;
@@ -895,11 +907,10 @@ export class IlpPeerAggregate {
         rejectCode,
         reply.data.toString('base64')
       );
-      return [];
+      return;
     }
 
     await this.rejectInbound(stored, rejectCode);
-    return [];
   }
 
   // No ConnectionClose frame: the sender may go on with packets that fit.
