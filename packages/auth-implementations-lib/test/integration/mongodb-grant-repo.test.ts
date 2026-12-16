@@ -108,7 +108,9 @@ describe('MongoDbGrantRepo grant page filters', () => {
       credentialIds: ['cred-1'],
       instrument: { displayName: 'Alice', icon: 'data:,' },
       payeeName: 'Shop',
-      total: { currency: 'USD', value: '5.00' }
+      total: { currency: 'USD', value: '5.00' },
+      payeeOrigin: 'https://shop.example',
+      frameOrigin: 'https://psp.example'
     };
 
     await repo.storeMany([

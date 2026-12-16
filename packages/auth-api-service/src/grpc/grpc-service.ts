@@ -313,6 +313,16 @@ export class AuthServiceServer {
         .getStartList()
         .map((s: any) => s.toString());
 
+      const spcOriginsMsg = call.request.getSpc();
+      const spc = spcOriginsMsg
+        ? {
+            origin: spcOriginsMsg.getOrigin(),
+            frameOrigin: spcOriginsMsg.hasFrameOrigin()
+              ? spcOriginsMsg.getFrameOrigin()
+              : undefined
+          }
+        : undefined;
+
       const signatureDataMsg = call.request.getSignatureData();
       if (!signatureDataMsg) {
         callback(new Error('Missing signature data'));
@@ -335,9 +345,11 @@ export class AuthServiceServer {
           client: call.request.getClient(),
           signatureData,
           subjectIds: subjectIds,
-          interact: finish
-            ? { start: startMethods, finish }
-            : { start: startMethods }
+          interact: {
+            start: startMethods,
+            ...(finish && { finish }),
+            ...(spc && { spc })
+          }
         },
         commandId
       );
@@ -810,6 +822,7 @@ export class AuthServiceServer {
             .setPayeeName(payload.spc.payeeName)
             .setTotalCurrency(payload.spc.total.currency)
             .setTotalValue(payload.spc.total.value)
+            .setPayeeOrigin(payload.spc.payeeOrigin)
         );
       }
 

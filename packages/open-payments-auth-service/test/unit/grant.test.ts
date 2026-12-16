@@ -211,8 +211,10 @@ describe('SPC', () => {
     credentialIds: ['cred-1'],
     instrument: { displayName: 'Alice', icon: 'data:image/png;base64,AA==' },
     payeeName: 'Shop',
+    payeeOrigin: 'https://shop.example',
     total: { currency: 'USD', value: '5.00' }
   };
+  const spcOrigins = { origin: 'https://shop.example' };
   const redirect = {
     redirect: `${AUTH_SERVER_URL}/interaction/grant-1/start`,
     finish: 'nonce'
@@ -221,7 +223,8 @@ describe('SPC', () => {
   // Validates request bodies against the Open Payments spec, as service.ts does.
   async function setupSpc(
     offered: typeof spc | undefined,
-    continueGrant?: (...args: unknown[]) => Promise<unknown>
+    continueGrant?: (...args: unknown[]) => Promise<unknown>,
+    onCreate: (options: unknown) => void = () => {}
   ) {
     const app = Fastify();
     const validator = new FastifyOpenApiValidator(authServerOpenApiJsonSchema);
@@ -230,15 +233,22 @@ describe('SPC', () => {
     app.setErrorHandler(createErrorHandler(new NullLogger()));
     await app.register(grantRoutes, {
       authClient: {
-        createGrant: async () => ({
-          id: 'grant-1',
-          continueId: 'continue-1',
-          continueToken: 'continue-token',
-          access: [],
-          subjectIds: [],
-          interactionNonce: 'nonce',
-          spc: offered
-        }),
+        createGrant: async (
+          _client: string,
+          _sig: unknown,
+          options: unknown
+        ) => {
+          onCreate(options);
+          return {
+            id: 'grant-1',
+            continueId: 'continue-1',
+            continueToken: 'continue-token',
+            access: [],
+            subjectIds: [],
+            interactionNonce: 'nonce',
+            spc: offered
+          };
+        },
         continueGrant
       } as unknown as AuthClient,
       openPaymentsAuthServerUrl: AUTH_SERVER_URL
@@ -255,6 +265,71 @@ describe('SPC', () => {
     },
     { start: ['spc', 'redirect'], offered: undefined, expected: redirect }
   ];
+
+  const spcGrantRequest = (interact: object) => ({
+    ...createGrantRequest(),
+    payload: {
+      client: 'https://wallet.example/shop',
+      access_token: {
+        access: [
+          {
+            type: 'outgoing-payment',
+            actions: ['create'],
+            identifier: 'https://wallet.example/alice',
+            limits: {
+              debitAmount: { value: '500', assetCode: 'USD', assetScale: 2 }
+            }
+          }
+        ]
+      },
+      interact
+    }
+  });
+
+  test('passes the declared origins on to the grant', async () => {
+    let options: unknown;
+    const app = await setupSpc(spc, undefined, (o) => (options = o));
+    const origins = { ...spcOrigins, frameOrigin: 'https://psp.example' };
+
+    const response = await app.inject(
+      spcGrantRequest({ start: ['spc', 'redirect'], spc: origins })
+    );
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual((options as { spc: unknown }).spc, origins);
+  });
+
+  const invalid: [string, object][] = [
+    ['interact.spc is missing for spc', { start: ['spc', 'redirect'] }],
+    ['interact.spc is missing for spc only', { start: ['spc'] }],
+    [
+      'the origin is not https',
+      { start: ['spc'], spc: { origin: 'http://shop.example' } }
+    ],
+    [
+      'the origin has a path',
+      { start: ['spc'], spc: { origin: 'https://shop.example/checkout' } }
+    ],
+    [
+      'the frame origin has a path',
+      {
+        start: ['spc'],
+        spc: { ...spcOrigins, frameOrigin: 'https://psp.example/pay' }
+      }
+    ]
+  ];
+
+  for (const [reason, interact] of invalid) {
+    test(`rejects the grant request when ${reason}`, async () => {
+      let called = false;
+      const app = await setupSpc(spc, undefined, () => (called = true));
+
+      const response = await app.inject(spcGrantRequest(interact));
+
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(called, false);
+    });
+  }
 
   for (const { start, offered, expected } of cases) {
     test(`answers start [${start}] with [${Object.keys(expected)}]`, async () => {
@@ -276,7 +351,7 @@ describe('SPC', () => {
               }
             ]
           },
-          interact: { start }
+          interact: { start, spc: spcOrigins }
         }
       });
 

@@ -4,7 +4,8 @@ import {
   AccessType,
   IGrant,
   ISpcAccount,
-  ISpcInteraction
+  ISpcInteraction,
+  ISpcOrigins
 } from './interfaces';
 
 const SPC_CHALLENGE_BYTES = 32;
@@ -19,6 +20,16 @@ export function hasStartMethod(
   method: 'REDIRECT' | 'SPC'
 ): boolean {
   return !!startMethods?.some((value) => value.toUpperCase() === method);
+}
+
+export function isHttpsOrigin(value: string | undefined): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === value;
+  } catch {
+    return false;
+  }
 }
 
 type SpcGrantInput = Pick<IGrant, 'accesses' | 'subjectIds'>;
@@ -66,13 +77,17 @@ export function createSpcInteraction(
   grant: SpcGrantInput,
   account: ISpcAccount | undefined,
   payeeName: string | undefined,
-  instrumentIcon: string
+  instrumentIcon: string,
+  origins: ISpcOrigins | undefined
 ): ISpcInteraction | undefined {
   const limits = getSpcPayer(grant) ? grant.accesses?.[0].limits : undefined;
   // SPC takes a single RP ID, so only offer the passkeys that share one.
   const rpId = account?.passkeys[0]?.rpId;
   if (!limits?.debitAmount || !account?.displayName || !rpId) return;
   if (!payeeName) return;
+  if (!origins || !isHttpsOrigin(origins.origin)) return;
+  if (origins.frameOrigin !== undefined && !isHttpsOrigin(origins.frameOrigin))
+    return;
 
   return {
     challenge: randomBytes(SPC_CHALLENGE_BYTES).toString('base64url'),
@@ -83,6 +98,8 @@ export function createSpcInteraction(
       .map((passkey) => passkey.credentialId),
     instrument: { displayName: account.displayName, icon: instrumentIcon },
     payeeName,
+    payeeOrigin: origins.origin,
+    ...(origins.frameOrigin && { frameOrigin: origins.frameOrigin }),
     total: {
       currency: limits.assetCode,
       value: formatSpcAmount(limits.debitAmount, limits.assetScale)

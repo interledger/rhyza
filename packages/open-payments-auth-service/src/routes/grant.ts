@@ -20,6 +20,7 @@ import {
   createAccessTokenResponse,
   createContinueResponse,
   createInteractResponse,
+  isHttpsOrigin,
   decodeCompoundId
 } from '../utils';
 import {
@@ -108,11 +109,31 @@ export async function grantRoutes(
 
       const startMethods: string[] = interact?.start ?? [];
 
+      const spc =
+        interact && 'spc' in interact && interact.spc
+          ? {
+              origin: interact.spc.origin,
+              frameOrigin: interact.spc.frameOrigin
+            }
+          : undefined;
+      if (
+        spc &&
+        (!isHttpsOrigin(spc.origin) ||
+          (spc.frameOrigin !== undefined && !isHttpsOrigin(spc.frameOrigin)))
+      ) {
+        throw new OpenPaymentsAuthServerRouteError(
+          400,
+          'interact.spc origins must be https origins without a path',
+          'invalid_request'
+        );
+      }
+
       const options: CreateGrantOptions = access?.length
-        ? { access, subjectIds, finish, start: startMethods }
+        ? { access, subjectIds, finish, spc, start: startMethods }
         : {
             subjectIds: subjectIds ?? [],
             finish,
+            spc,
             start: startMethods
           };
 

@@ -532,6 +532,8 @@ describe('GrantAggregate.handleBatch', () => {
           ]
         };
 
+        const spcOrigins = { origin: 'https://shop.example' };
+
         async function createSpcGrant(
           overrides: Partial<CreateGrantCmdPayload> = {},
           spcAccount: typeof account | undefined = account
@@ -552,7 +554,7 @@ describe('GrantAggregate.handleBatch', () => {
           );
           const cmd = await makeInteractiveGrantCmd(wallets, {
             access: [access],
-            interact: { start: ['spc'] },
+            interact: { start: ['spc'], spc: spcOrigins },
             ...overrides
           });
           const { events } = await spcAggregate.handleBatch([cmd]);
@@ -578,6 +580,7 @@ describe('GrantAggregate.handleBatch', () => {
               icon: 'https://wallet.example/icon.png'
             },
             payeeName: 'Bob',
+            payeeOrigin: 'https://shop.example',
             total: { currency: 'USD', value: '5.00' }
           });
           assert.equal(Buffer.from(challenge, 'base64url').length, 32);
@@ -606,6 +609,46 @@ describe('GrantAggregate.handleBatch', () => {
           assert.ok(stored);
           assert.equal(stored.spc, undefined);
         });
+
+        it('stores the frame origin the client declared', async () => {
+          const { stored } = await createSpcGrant({
+            interact: {
+              start: ['spc'],
+              spc: { ...spcOrigins, frameOrigin: 'https://psp.example' }
+            }
+          });
+
+          assert.equal(stored?.spc?.payeeOrigin, 'https://shop.example');
+          assert.equal(stored?.spc?.frameOrigin, 'https://psp.example');
+        });
+
+        const badOrigins: [string, CreateGrantCmdPayload['interact']][] = [
+          ['the client declares no origin', { start: ['spc'] }],
+          [
+            'the origin is not https',
+            { start: ['spc'], spc: { origin: 'http://shop.example' } }
+          ],
+          [
+            'the origin has a path',
+            { start: ['spc'], spc: { origin: 'https://shop.example/checkout' } }
+          ],
+          [
+            'the frame origin is not an origin',
+            {
+              start: ['spc'],
+              spc: { ...spcOrigins, frameOrigin: 'https://psp.example/pay' }
+            }
+          ]
+        ];
+
+        for (const [reason, interact] of badOrigins) {
+          it(`does not offer SPC when ${reason}`, async () => {
+            const { event, stored } = await createSpcGrant({ interact });
+
+            assert.equal(event.msgName, GrantCreateFailedEvent.name);
+            assert.equal(stored, undefined);
+          });
+        }
 
         it('lets the client also read the payment', async () => {
           const { stored } = await createSpcGrant({
@@ -702,7 +745,10 @@ describe('GrantAggregate.handleBatch', () => {
         for (const [reason, overrides, spcAccount] of refused) {
           it(`falls back to the redirect when ${reason}`, async () => {
             const { event, stored } = await createSpcGrant(
-              { ...overrides, interact: { start: ['spc', 'redirect'] } },
+              {
+                ...overrides,
+                interact: { start: ['spc', 'redirect'], spc: spcOrigins }
+              },
               spcAccount
             );
 

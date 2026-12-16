@@ -170,6 +170,13 @@ export interface ISpcInteraction {
     currency: string;
     value: string;
   };
+  payeeOrigin: string;
+  frameOrigin?: string;
+}
+
+export interface ISpcOrigins {
+  origin: string;
+  frameOrigin?: string;
 }
 
 export interface ISpcPasskey {

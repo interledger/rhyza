@@ -525,7 +525,8 @@ export class GrantAggregate {
       grant,
       account,
       payeeName,
-      this._spcInstrumentIcon
+      this._spcInstrumentIcon,
+      interact?.spc
     );
     if (spc) this.requestIdToSpcMap.set(cmd.requestId, spc);
   }

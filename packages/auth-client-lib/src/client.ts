@@ -13,6 +13,7 @@ import {
   SignatureData as PbSignatureData,
   SpcAssertion as PbSpcAssertion,
   SpcInteraction as PbSpcInteraction,
+  SpcOrigins as PbSpcOrigins,
   RevokeGrantResponse as PbRevokeGrantResponse,
   ContinueGrantResponse as PbContinueGrantResponse,
   RotateTokenResponse as PbRotateTokenResponse,
@@ -170,6 +171,11 @@ export class AuthClient {
     }
     if (options.finish) {
       request.setFinish(toPbGrantRequestFinish(options.finish));
+    }
+    if (options.spc) {
+      const spc = new PbSpcOrigins().setOrigin(options.spc.origin);
+      if (options.spc.frameOrigin) spc.setFrameOrigin(options.spc.frameOrigin);
+      request.setSpc(spc);
     }
 
     request.setSignatureData(this.toSignatureData(signatureData));
@@ -668,6 +674,7 @@ function fromPbSpcInteraction(spc: PbSpcInteraction): SpcInteractionResult {
       icon: spc.getInstrumentIcon()
     },
     payeeName: spc.getPayeeName(),
+    payeeOrigin: spc.getPayeeOrigin(),
     total: { currency: spc.getTotalCurrency(), value: spc.getTotalValue() }
   };
 }

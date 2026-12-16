@@ -169,3 +169,12 @@ export function allowEmptyJsonBody(server: FastifyInstance): void {
     }
   );
 }
+
+export function isHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === value;
+  } catch {
+    return false;
+  }
+}
