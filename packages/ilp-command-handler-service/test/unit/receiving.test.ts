@@ -48,7 +48,12 @@ import { IlpCommandHandler } from '../../src/cmd-handler';
 
 class MockProducer implements IMessageProducer {
   readonly sent: IMessage[] = [];
+  failNextSend = false;
   async send(message: IMessage | IMessage[]): Promise<IMessageProducerAcks[]> {
+    if (this.failNextSend) {
+      this.failNextSend = false;
+      throw new Error('broker unavailable');
+    }
     this.sent.push(...(Array.isArray(message) ? message : [message]));
     return [];
   }
@@ -699,6 +704,52 @@ describe('IlpCommandHandler — remote quote receiving', () => {
     assert.equal(repeated.payload.paymentIntentId, PAYMENT_INTENT_ID);
   });
 
+  // Whether a failed send arrived is unknown. Reporting a failure would release
+  // the money of a packet that may be fulfilled.
+  test('a fulfill that could not be sent reports no failure, and is sent when the command comes again', async () => {
+    const { producer, consumer, repo, credentials, fake } =
+      await startedHandler();
+    const resolved = await fake.resolveStreamCredentials(
+      credentials.ilpAddress
+    );
+    assert.ok(resolved);
+    const { data, executionCondition } = fulfillablePrepareData(
+      resolved.sharedSecret
+    );
+    await consumer.deliver([
+      inboundProbe(credentials.ilpAddress, {
+        packetId: 'packet-send-fails',
+        data,
+        executionCondition
+      })
+    ]);
+    producer.sent.length = 0;
+    const fulfill = new FulfillInboundPaymentCmd({
+      peerId: 'peer-1',
+      packetId: 'packet-send-fails',
+      paymentIntentId: PAYMENT_INTENT_ID,
+      inboundPaymentId: 'rp-1',
+      requestId: 'req-1',
+      receiveAmount: '100',
+      receiveAssetCode: 'USD',
+      receiveAssetScale: 2
+    });
+
+    producer.failNextSend = true;
+    await assert.rejects(consumer.deliver([fulfill]), /broker unavailable/);
+    assert.deepEqual(producer.sent, []);
+    assert.equal(
+      (await repo.fetchPacketById('packet-send-fails'))?.state,
+      'PENDING'
+    );
+
+    await consumer.deliver([fulfill]);
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [DispatchFulfillPacketCmd.name, ILPPaymentFulfillmentSentEvent.name]
+    );
+  });
+
   test('fulfill after FX puts Payments receive amount in STREAM prepareAmount', async () => {
     const { producer, consumer, credentials, fake } = await startedHandler();
     const resolved = await fake.resolveStreamCredentials(
@@ -1010,6 +1061,38 @@ describe('IlpCommandHandler — remote quote receiving', () => {
     const stored = await repo.fetchPacketById('packet-pay-reject');
     assert.ok(stored);
     assert.equal(stored.state, 'REJECTED');
+  });
+
+  test('a reject that could not be sent is sent when the command comes again', async () => {
+    const { producer, consumer, credentials, fake } = await startedHandler();
+    const resolved = await fake.resolveStreamCredentials(
+      credentials.ilpAddress
+    );
+    assert.ok(resolved);
+    const { data, executionCondition } = fulfillablePrepareData(
+      resolved.sharedSecret
+    );
+    await consumer.deliver([
+      inboundProbe(credentials.ilpAddress, {
+        packetId: 'packet-reject-fails',
+        data,
+        executionCondition
+      })
+    ]);
+    const reject = new RejectInboundPaymentCmd({
+      peerId: 'peer-1',
+      packetId: 'packet-reject-fails',
+      paymentIntentId: PAYMENT_INTENT_ID,
+      inboundPaymentId: 'rp-1',
+      requestId: 'req-1'
+    });
+
+    producer.failNextSend = true;
+    await assert.rejects(consumer.deliver([reject]), /broker unavailable/);
+    assert.equal(rejectFor(producer), undefined);
+
+    await consumer.deliver([reject]);
+    assert.ok(rejectFor(producer));
   });
 
   for (const first of [RejectInboundPaymentCmd, FulfillInboundPaymentCmd]) {

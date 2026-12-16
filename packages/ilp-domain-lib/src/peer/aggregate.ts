@@ -832,20 +832,15 @@ export class IlpPeerAggregate {
         })
       : undefined;
 
-    try {
-      await this.peeringClient.dispatchFulfill({
-        peerId: payload.peerId,
-        packetId: payload.packetId,
-        callbackDeadline: inboundPrepare.expiresAt,
-        fulfillment: fulfill.fulfillment.toString('base64'),
-        data: streamData?.toString('base64')
-      });
-    } catch (err) {
-      return fail(
-        err instanceof Error ? err.message : 'dispatch_failed',
-        stored.paymentId
-      );
-    }
+    // An error here is thrown on, so the command comes again: the fulfill may
+    // have been sent, and reporting a failure would release the packet's money.
+    await this.peeringClient.dispatchFulfill({
+      peerId: payload.peerId,
+      packetId: payload.packetId,
+      callbackDeadline: inboundPrepare.expiresAt,
+      fulfillment: fulfill.fulfillment.toString('base64'),
+      data: streamData?.toString('base64')
+    });
 
     const fulfilled = PacketCorrelation.fromObject(stored).fulfill().toObject();
     await this.peerRepo.updatePacket(fulfilled);
