@@ -48,7 +48,9 @@ paths:
         '200':
           description: >-
             The peer already exists with these settings, and nothing was
-            changed.
+            changed. `isActive` says whether it is active: a repeat doesn't
+            activate a peer that is complete but inactive, which
+            `POST /peers/{id}/activate` does.
           content:
             application/json:
               schema:
@@ -62,7 +64,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/PeerCreateResponse'
         '400':
-          description: Invalid ilpStaticAddress (must be a valid ILP address).
+          description: >-
+            Invalid settings, such as an ilpStaticAddress that isn't a valid
+            ILP address, an endpoint that isn't an http or https URL, or an
+            empty token.
           content:
             application/json:
               schema:
@@ -78,8 +83,11 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '502':
           description: >-
-            The peer was created but its ILP connector configuration failed,
-            so the peer has been deactivated. Repeat the request to finish it.
+            The peer was created but isn't finished. If its ILP connector
+            configuration failed, it has been deactivated: repeat the request
+            to finish it. The error says so when its ledger accounts don't
+            exist yet (repeat the request), or when only activating it failed
+            (use `POST /peers/{id}/activate`).
           content:
             application/json:
               schema:
@@ -151,6 +159,14 @@ paths:
       responses:
         '204':
           description: The connector settings are replaced.
+        '400':
+          description: >-
+            Invalid settings, such as an endpoint that isn't an http or https
+            URL, or an empty token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Peer not found.
           content:
@@ -1380,7 +1396,9 @@ components:
             type: string
         isActive:
           type: boolean
-          description: Whether the peer is active.
+          description: >-
+            Whether the peer is active, in both PAL and the ILP connector
+            service: packets go to and from it only then.
         connector:
           $ref: '#/components/schemas/PeerConnector'
     PeerConnector:
@@ -1395,6 +1413,12 @@ components:
             Whether the ILP connector service has settings for this peer.
             False for a peer whose creation failed part way: repeat
             `POST /peers`, or set them with `PUT /peers/{id}/http`.
+        isActive:
+          type: boolean
+          description: >-
+            Whether the ILP connector service has the peer active. Set when
+            configured. False while PAL has it active for a peer created with
+            `isActive` false: deactivate it, then activate it, to turn it on.
         endpoint:
           type: string
           description: Where we POST ILP prepares to this peer. Set when configured.
@@ -1418,6 +1442,11 @@ components:
         id:
           type: string
           description: The unique identifier for the created peer.
+        isActive:
+          type: boolean
+          description: >-
+            Set with the status `200`: whether the peer that already exists
+            is active.
     PeerBalances:
       type: object
       description: The ledger accounts of a peer.

@@ -52,8 +52,10 @@ models/PaymentIntentState.ts
 models/PaymentIntentsPage.ts
 models/PaymentState.ts
 models/PaymentsPage.ts
+models/Peer.ts
 models/PeerAccountBalance.ts
 models/PeerBalances.ts
+models/PeerConnector.ts
 models/PeerCreate.ts
 models/PeerCreateResponse.ts
 models/PeerHttp.ts

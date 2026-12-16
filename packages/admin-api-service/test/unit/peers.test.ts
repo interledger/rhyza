@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IIlpClientHttp, IIlpClientPeer, IlpClient } from 'ilp-client-lib';
+import {
+  IIlpClientHttp,
+  IIlpClientPeer,
+  IlpClient,
+  IlpClientPeerAlreadyExistsError
+} from 'ilp-client-lib';
 import {
   PalClient,
   PalClientInvalidArgumentError,
@@ -296,6 +301,14 @@ test('POST /peers validates required fields', async () => {
 
 type PalPeer = NonNullable<Awaited<ReturnType<PalClient['getPeer']>>>;
 
+const ledgerAccounts = {
+  peerLiquidityAccId: 'peer-liquidity',
+  peerClearingAccId: 'peer-clearing',
+  aseLiquidityAccId: 'ase-liquidity',
+  aseClearingAccId: 'ase-clearing',
+  suspenseAccId: 'suspense'
+} as unknown as PalPeer['ledgerAccounts'];
+
 // PAL and the ILP connector service holding one peer, as far as the peer
 // routes use them. Each call is recorded; `ilpFails` makes the ILP
 // connector service refuse to store a peer.
@@ -306,7 +319,10 @@ function fakeRhyza(
     calls: [] as string[],
     pal: options.pal ?? null,
     ilp: options.ilp ?? null,
-    ilpFails: false
+    ilpFails: false,
+    // Runs when the ILP connector service is asked to create a peer
+    onIlpCreate: undefined as (() => void) | undefined,
+    activateFails: false
   };
   const palClient = {
     getPeer: async () => state.pal,
@@ -325,7 +341,7 @@ function fakeRhyza(
         assetCode,
         assetScale,
         active: true,
-        ledgerAccounts: null,
+        ledgerAccounts,
         communicationMethodDefinition: {
           type: 'ILP',
           staticAddress,
@@ -335,6 +351,9 @@ function fakeRhyza(
     },
     activatePeer: async () => {
       state.calls.push('pal.activate');
+      if (state.activateFails) {
+        throw new Error('PAL unavailable');
+      }
       if (state.pal?.active) {
         throw new PalClientPeerAlreadyActiveError('already active');
       }
@@ -352,10 +371,17 @@ function fakeRhyza(
     (verb: string) =>
     async (id: string, http: IIlpClientHttp, isActive?: boolean) => {
       state.calls.push(`ilp.${verb}:${isActive}`);
+      if (verb === 'create') state.onIlpCreate?.();
       if (state.ilpFails) {
         throw new Error('connector unavailable');
       }
-      state.ilp = { id, http, isActive };
+      // As the ILP peer aggregate does, an update without isActive keeps it
+      state.ilp = {
+        id,
+        http,
+        isActive:
+          isActive ?? (verb === 'update' ? state.ilp?.isActive : undefined)
+      };
       return state.ilp;
     };
   const ilpClient = {
@@ -403,7 +429,7 @@ test('POST /peers repeated with the same settings answers 200 and changes nothin
   for (const ilpRoutePrefixes of [['test.das.'], ['test.das']]) {
     const repeat = await postPeer(app, { ...peerPayload, ilpRoutePrefixes });
     assert.equal(repeat.statusCode, 200);
-    assert.deepEqual(repeat.json(), { id: 'peer-1' });
+    assert.deepEqual(repeat.json(), { id: 'peer-1', isActive: true });
   }
   assert.deepEqual(state.calls, []);
 });
@@ -416,6 +442,7 @@ test('POST /peers repeated does not activate a peer that was deactivated on purp
 
   const repeat = await postPeer(app);
   assert.equal(repeat.statusCode, 200);
+  assert.deepEqual(repeat.json(), { id: 'peer-1', isActive: false });
   assert.deepEqual(state.calls, []);
   assert.equal(state.pal.active, false);
 });
@@ -479,6 +506,7 @@ test('GET /peers/:id reads a peer without its tokens', async () => {
     isActive: true,
     connector: {
       configured: true,
+      isActive: true,
       endpoint: 'https://peer.example/ilp',
       callbackEndpoint: 'https://rhyza.example/ilp/callback',
       hasIncomingToken: true
@@ -526,7 +554,9 @@ test('PUT /peers/:id/http replaces the connector settings and keeps the peer act
   });
 
   assert.equal(response.statusCode, 204);
-  assert.deepEqual(state.calls, ['ilp.update:false']);
+  // isActive is left out, so a deactivation in between isn't undone
+  assert.deepEqual(state.calls, ['ilp.update:undefined']);
+  assert.equal(state.ilp?.isActive, false);
   assert.deepEqual(state.ilp?.http, rotated);
   // A POST with the old settings now differs from the peer
   assert.equal((await postPeer(app)).statusCode, 409);
@@ -577,4 +607,154 @@ test('PUT /peers/:id/http answers 404 for an unknown peer, 400 for a bad body, a
   assert.equal(failed.statusCode, 502);
   assert.match(failed.json().error, /Repeat the request/);
   assert.deepEqual(state.ilp?.http, peerPayload.http);
+});
+
+test('POST /peers does not deactivate a peer whose settings another request stored', async () => {
+  for (const pal of ['new', 'half-created']) {
+    const { app, state } = fakeRhyza();
+    if (pal === 'half-created') {
+      state.ilpFails = true;
+      await postPeer(app);
+      state.ilpFails = false;
+    }
+    state.calls.length = 0;
+    state.onIlpCreate = () => {
+      state.ilp = { id: 'peer-1', http: peerPayload.http };
+      throw new IlpClientPeerAlreadyExistsError('already exists');
+    };
+
+    const response = await postPeer(app);
+
+    assert.equal(response.statusCode, 201, pal);
+    assert.equal(state.calls.includes('pal.deactivate'), false, pal);
+    assert.equal(state.pal?.active, true, pal);
+  }
+});
+
+test('POST /peers answers 409, and leaves the peer active, when another request stored other settings', async () => {
+  const { app, state } = fakeRhyza();
+  state.onIlpCreate = () => {
+    state.ilp = { id: 'peer-1', http: rotated };
+    throw new IlpClientPeerAlreadyExistsError('already exists');
+  };
+
+  const response = await postPeer(app);
+
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().code, 'PEER_EXISTS');
+  assert.equal(state.pal?.active, true);
+});
+
+test('POST /peers succeeds when its settings were stored although the answer timed out', async () => {
+  const { app, state } = fakeRhyza();
+  state.onIlpCreate = () => {
+    state.ilp = { id: 'peer-1', http: peerPayload.http };
+    throw new Error('Response timeout exceeded');
+  };
+
+  assert.equal((await postPeer(app)).statusCode, 201);
+  assert.equal(state.pal?.active, true);
+});
+
+test('POST /peers repeated says the peer is inactive when its settings arrived after the 502', async () => {
+  const { app, state } = fakeRhyza();
+  state.ilpFails = true;
+  assert.equal((await postPeer(app)).statusCode, 502);
+  // The create is processed late, then PAL's deactivation is mirrored
+  state.ilp = { id: 'peer-1', http: peerPayload.http, isActive: false };
+
+  const repeat = await postPeer(app);
+
+  assert.equal(repeat.statusCode, 200);
+  assert.deepEqual(repeat.json(), { id: 'peer-1', isActive: false });
+});
+
+test('POST /peers repeated points to the activate route when only activating fails', async () => {
+  const { app, state } = fakeRhyza();
+  state.ilpFails = true;
+  await postPeer(app);
+  state.ilpFails = false;
+  state.activateFails = true;
+
+  const repeat = await postPeer(app);
+  assert.equal(repeat.statusCode, 502);
+  assert.match(repeat.json().error, /POST \/peers\/peer-1\/activate/);
+
+  const again = await postPeer(app);
+  assert.equal(again.statusCode, 200);
+  assert.equal(again.json().isActive, false);
+});
+
+test('POST /peers repeated does not finish a peer that has no ledger accounts', async () => {
+  const { app, state } = fakeRhyza();
+  state.ilpFails = true;
+  await postPeer(app);
+  state.ilpFails = false;
+  state.pal = { ...state.pal!, ledgerAccounts: null };
+  state.calls.length = 0;
+
+  const repeat = await postPeer(app);
+
+  assert.equal(repeat.statusCode, 502);
+  assert.match(repeat.json().error, /ledger accounts/);
+  assert.deepEqual(state.calls, []);
+});
+
+test('POST /peers repeated with isActive false finishes the peer and leaves it inactive', async () => {
+  const { app, state } = fakeRhyza();
+  const payload = { ...peerPayload, isActive: false };
+  state.ilpFails = true;
+  await postPeer(app, payload);
+  state.ilpFails = false;
+  state.calls.length = 0;
+
+  const repeat = await postPeer(app, payload);
+
+  assert.equal(repeat.statusCode, 201);
+  // Activating in PAL would activate the connector too
+  assert.deepEqual(state.calls, ['ilp.create:false']);
+});
+
+test('GET /peers/:id shows a peer created with isActive false as inactive', async () => {
+  const { app, state } = fakeRhyza();
+  await postPeer(app, { ...peerPayload, isActive: false });
+  assert.equal(state.pal?.active, true);
+
+  const response = await app.inject({ method: 'GET', url: '/peers/peer-1' });
+
+  assert.equal(response.json().isActive, false);
+  assert.equal(response.json().connector.isActive, false);
+});
+
+test('POST /peers and PUT /peers/:id/http answer 400 for invalid connector settings, and store nothing', async () => {
+  const { app, state } = fakeRhyza();
+  const { outgoing } = rotated;
+  const invalid: [object, RegExp][] = [
+    [{ outgoing: { ...outgoing, endpoint: 'peer.example/ilp' } }, /endpoint/],
+    [
+      { outgoing: { ...outgoing, callbackEndpoint: 'ftp://rhyza.example' } },
+      /callbackEndpoint/
+    ],
+    [{ outgoing: { ...outgoing, authToken: ' ' } }, /outgoing\.authToken/],
+    [{ outgoing, incoming: { authToken: '' } }, /incoming\.authToken/]
+  ];
+  for (const [http, error] of invalid) {
+    const response = await postPeer(app, { ...peerPayload, http });
+    assert.equal(response.statusCode, 400, JSON.stringify(http));
+    assert.match(response.json().error, error);
+  }
+  assert.deepEqual(state.calls, []);
+
+  await postPeer(app);
+  state.calls.length = 0;
+  for (const [payload, error] of invalid) {
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/peers/peer-1/http',
+      payload
+    });
+    assert.equal(response.statusCode, 400, JSON.stringify(payload));
+    assert.match(response.json().error, error);
+  }
+  assert.deepEqual(state.calls, []);
 });

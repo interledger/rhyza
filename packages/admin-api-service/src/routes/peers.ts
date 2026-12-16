@@ -14,12 +14,7 @@ import {
   PalClientPeerAlreadyInactiveError,
   PalClientPeerNotFoundError
 } from 'pal-client-lib';
-import {
-  IIlpClientHttp,
-  IIlpClientPeer,
-  IlpClient,
-  IlpClientPeerAlreadyExistsError
-} from 'ilp-client-lib';
+import { IIlpClientHttp, IIlpClientPeer, IlpClient } from 'ilp-client-lib';
 import type { components } from '../types/generated/admin-api-types.js';
 
 type PeerCreate = components['schemas']['PeerCreate'];
@@ -65,6 +60,32 @@ function sameHttp(stored: IIlpClientHttp, asked: PeerHttp): boolean {
   );
 }
 
+// The ILP connector service's own rules for these settings, checked before
+// anything is stored: refused there, they would look like a failure that
+// repeating the request can fix.
+function invalidHttp(http: PeerHttp): string | undefined {
+  const { endpoint, callbackEndpoint, authToken } = http.outgoing;
+  for (const [field, value] of Object.entries({ endpoint, callbackEndpoint })) {
+    const protocol = URL.canParse(value) ? new URL(value).protocol : undefined;
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return `http.outgoing.${field} must be an http or https URL`;
+    }
+  }
+  if (authToken.trim() === '') {
+    return 'http.outgoing.authToken must not be empty';
+  }
+  if (http.incoming?.authToken?.trim() === '') {
+    return 'http.incoming.authToken must not be empty';
+  }
+  return undefined;
+}
+
+// Packets go to and from a peer only while both PAL and the ILP connector
+// service have it active
+function isActive(pal: IPalPeerDto, ilp: IIlpClientPeer | null): boolean {
+  return pal.active && ilp !== null && ilp.isActive !== false;
+}
+
 function peerFrom(pal: IPalPeerDto, ilp: IIlpClientPeer | null): Peer {
   const comms = pal.communicationMethodDefinition;
   return {
@@ -74,10 +95,11 @@ function peerFrom(pal: IPalPeerDto, ilp: IIlpClientPeer | null): Peer {
     assetScale: pal.assetScale,
     ilpStaticAddress: comms?.staticAddress ?? '',
     ilpRoutePrefixes: comms?.routePrefixes ?? [],
-    isActive: pal.active,
+    isActive: isActive(pal, ilp),
     connector: ilp
       ? {
           configured: true,
+          isActive: ilp.isActive !== false,
           endpoint: ilp.http.outgoing.endpoint,
           callbackEndpoint: ilp.http.outgoing.callbackEndpoint,
           hasIncomingToken: Boolean(ilp.http.incoming?.authToken)
@@ -96,6 +118,11 @@ const peerExists = (error: string): ErrorResponse => ({
   code: 'PEER_EXISTS'
 });
 
+const otherConnectorSettings = (id: string): ErrorResponse =>
+  peerExists(
+    `Peer ${id} already exists with other connector settings; change them with PUT /peers/${id}/http`
+  );
+
 export async function peerRoutes(
   server: FastifyInstance,
   opts: PeerRouteOptions
@@ -111,11 +138,29 @@ export async function peerRoutes(
     request: FastifyRequest,
     body: PeerCreate
   ): Promise<Failure | undefined> {
-    const { id, http, isActive } = body;
+    const { id, http } = body;
     try {
-      await ilpClient.createPeer(id, http, isActive);
+      await ilpClient.createPeer(id, http, body.isActive);
       return undefined;
     } catch (err) {
+      // The settings can be there all the same: another request stored them,
+      // or this one did after its answer timed out. That peer is complete,
+      // so it isn't deactivated.
+      let connector: IIlpClientPeer | null = null;
+      try {
+        connector = await ilpClient.getPeer(id);
+      } catch (error) {
+        request.log.error(
+          error,
+          `Failed to read ILP peer ${id} after ILP createPeer failure`
+        );
+      }
+      if (connector) {
+        return sameHttp(connector.http, http)
+          ? undefined
+          : { status: 409, body: otherConnectorSettings(id) };
+      }
+
       try {
         await palClient.deactivatePeer(id);
       } catch (error) {
@@ -125,10 +170,6 @@ export async function peerRoutes(
             `Failed to deactivate PAL peer ${id} after ILP createPeer failure`
           );
         }
-      }
-
-      if (err instanceof IlpClientPeerAlreadyExistsError) {
-        return { status: 409, body: peerExists((err as Error).message) };
       }
       return {
         status: 502,
@@ -154,31 +195,41 @@ export async function peerRoutes(
         .status(409)
         .send(peerExists(`Peer ${id} already exists with other settings`));
     }
+    // PAL stores a peer before its ledger accounts. Activated without them,
+    // it would look finished and couldn't move money.
+    if (!stored.ledgerAccounts) {
+      return reply.status(502).send({
+        error: `Peer ${id} has no ledger accounts in PAL yet; repeat the request to finish it.`
+      });
+    }
 
     const connector = await ilpClient.getPeer(id);
     if (connector) {
       if (!sameHttp(connector.http, body.http)) {
-        return reply
-          .status(409)
-          .send(
-            peerExists(
-              `Peer ${id} already exists with other connector settings; change them with PUT /peers/${id}/http`
-            )
-          );
+        return reply.status(409).send(otherConnectorSettings(id));
       }
-      return reply.status(200).send({ id });
+      // An inactive peer stays inactive, since it may have been deactivated
+      // on purpose: PAL's deactivation is mirrored to the connector, so one
+      // left by a 502 looks the same. The answer says so.
+      return reply
+        .status(200)
+        .send({ id, isActive: isActive(stored, connector) });
     }
 
     const failed = await configureConnector(request, body);
     if (failed) {
       return reply.status(failed.status).send(failed.body);
     }
-    if (!stored.active) {
+    // Activating in PAL also activates the connector, so a peer asked for
+    // as inactive is left inactive in both.
+    if (!stored.active && body.isActive !== false) {
       try {
         await palClient.activatePeer(id);
       } catch (err) {
         if (!(err instanceof PalClientPeerAlreadyActiveError)) {
-          throw err;
+          return reply.status(502).send({
+            error: `Peer ${id} is configured but could not be activated: ${(err as Error).message}. Activate it with POST /peers/${id}/activate.`
+          });
         }
       }
     }
@@ -201,6 +252,11 @@ export async function peerRoutes(
         ilpStaticAddress,
         ilpRoutePrefixes
       } = request.body;
+
+      const invalid = invalidHttp(request.body.http);
+      if (invalid) {
+        return reply.status(400).send({ error: invalid });
+      }
 
       const stored = await palClient.getPeer(id);
       if (stored) {
@@ -267,14 +323,18 @@ export async function peerRoutes(
     },
     async (request, reply) => {
       const { id } = request.params;
+      const invalid = invalidHttp(request.body);
+      if (invalid) {
+        return reply.status(400).send({ error: invalid });
+      }
       const stored = await palClient.getPeer(id);
       if (!stored) {
         return reply.status(404).send({ error: `Peer ${id} not found` });
       }
       try {
-        const connector = await ilpClient.getPeer(id);
-        if (connector) {
-          await ilpClient.updatePeer(id, request.body, connector.isActive);
+        if (await ilpClient.getPeer(id)) {
+          // Without isActive: the ILP connector service keeps its own
+          await ilpClient.updatePeer(id, request.body);
         } else {
           await ilpClient.createPeer(id, request.body, stored.active);
         }
