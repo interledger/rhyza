@@ -131,6 +131,15 @@ export class IlpConnector {
     this._logger.debug(
       `Dispatch outbound prepare — packet ${payload.packetId} peer ${payload.peerId} amount ${payload.amount}`
     );
+    // A packet already on its way, dispatched again (the packetizing sender
+    // sends its current packet again after a failure, RZB-2), isn't sent to
+    // the peer twice, which could pay it twice.
+    if (await this._correlationStore.hasOutboundCorrelation(payload.packetId)) {
+      this._logger.debug(
+        `Outbound prepare ${payload.packetId} already sent; not sending it again`
+      );
+      return;
+    }
     await this._correlationStore.storeOutboundCorrelation(payload.packetId, {
       peerId: payload.peerId,
       paymentIntentId: payload.paymentIntentId,

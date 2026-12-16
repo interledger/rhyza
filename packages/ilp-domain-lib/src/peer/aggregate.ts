@@ -27,6 +27,7 @@ import {
 import {
   IPaymentSend,
   PaymentSendState,
+  SentPacket,
   endSend,
   limitPacketSize,
   nextPacket,
@@ -529,9 +530,14 @@ export class IlpPeerAggregate {
     }
 
     // A redelivered start must not begin the payment again: its send
-    // already counts what was sent.
-    if (await this.peerRepo.fetchPaymentSend(payload.paymentId)) {
-      return [];
+    // already counts what was sent. While it is still sending, its current
+    // packet goes again, in case the start came again because that packet's
+    // dispatch failed.
+    const existing = await this.peerRepo.fetchPaymentSend(payload.paymentId);
+    if (existing) {
+      return existing.state === PaymentSendState.SENDING
+        ? this.resumeSend(existing)
+        : [];
     }
 
     return this.continueSend({
@@ -625,26 +631,115 @@ export class IlpPeerAggregate {
       sharedSecret: send.sharedSecret,
       amount: next.amount.toString()
     });
+    const sent: SentPacket = {
+      packetId,
+      amount: next.amount.toString(),
+      executionCondition: encoded.executionCondition.toString('base64'),
+      data: encoded.data.toString('base64')
+    };
     await this.peerRepo.storePacket(correlation.toObject());
-    await this.peerRepo.savePaymentSend(recordPacketSent(send, next));
+    const sending = recordPacketSent(send, next, sent);
+    await this.peerRepo.savePaymentSend(sending);
+    await this.dispatchPaymentPacket(sending, sent);
+    return [];
+  }
 
+  private async dispatchPaymentPacket(
+    send: IPaymentSend,
+    sent: SentPacket
+  ): Promise<void> {
     await this.peeringClient.dispatch({
       type: 'PAYMENT',
       peerId: send.peerId,
-      packetId,
+      packetId: sent.packetId,
       paymentIntentId: send.paymentIntentId,
       paymentId: send.paymentId,
       destinationIlpAddress: send.destinationIlpAddress,
-      amount: next.amount.toString(),
+      amount: sent.amount,
       assetCode: send.assetCode,
       assetScale: send.assetScale,
       expiresAt: send.expiresAt.toISOString(),
       sharedSecret: send.sharedSecret!,
-      executionCondition: encoded.executionCondition.toString('base64'),
-      data: encoded.data.toString('base64')
+      executionCondition: sent.executionCondition,
+      data: sent.data
     });
+  }
 
+  // Sends the payment's current packet again, as it was, while nothing has
+  // answered it: for a command that came again because that packet's
+  // dispatch failed (RZB-2). The connector sends a packet id it already
+  // holds only once, so a dispatch that got through isn't sent twice.
+  private async resumeSend(send: IPaymentSend): Promise<IMessage[]> {
+    const current = send.currentPacket;
+    // A send saved before current packets were kept: nothing to send again.
+    if (!current) return [];
+    const packet = await this.peerRepo.fetchPacketById(current.packetId);
+    // Answered: that answer carries the payment on.
+    if (packet?.state !== 'PENDING') return [];
+    if (packetHasExpired(send.expiresAt)) {
+      await this.peerRepo.updatePacket(
+        PacketCorrelation.fromObject(packet).expire().toObject()
+      );
+      return this.failSend(send, {
+        failedAt: new Date().toISOString(),
+        reason: ILPPaymentFailureReason.EXPIRED
+      });
+    }
+    await this.dispatchPaymentPacket(send, current);
     return [];
+  }
+
+  // How a payment packet's answer, a Fulfill, a Reject or an expiry, takes
+  // part in its payment (RZB-2):
+  // - `count`: the packet is the send's current one, so its answer moves
+  //   the payment on. `again` when the packet was answered before: the
+  //   command came again because what followed it failed, and the answer
+  //   counts now, without answering the packet a second time.
+  // - `done`: the answer was counted before, or the packet never left (a
+  //   packet stored before a failure, then replaced), or the payment has
+  //   ended. It never moves the payment on. A command that came again
+  //   sends the current packet again, if still unanswered, rather than
+  //   throwing on a packet already answered and blocking the commands
+  //   behind it.
+  // - `legacy`: no send, a packet sent before sends were kept, or not a
+  //   payment packet: as before.
+  private async answerFor(
+    stored: IPacketCorrelation,
+    answer: (packet: PacketCorrelation) => PacketCorrelation
+  ): Promise<
+    | { kind: 'count'; send: IPaymentSend; again: boolean }
+    | { kind: 'done'; events: IMessage[] }
+    | { kind: 'legacy' }
+  > {
+    if (stored.kind !== 'PAYMENT') return { kind: 'legacy' };
+    const send = await this.peerRepo.fetchPaymentSend(stored.paymentId);
+    if (!send) return { kind: 'legacy' };
+    const answered = stored.state !== 'PENDING';
+    if (
+      send.state === PaymentSendState.SENDING &&
+      (send.currentPacket === undefined ||
+        send.currentPacket.packetId === stored.packetId)
+    ) {
+      // A send saved before current packets were kept counts an answer once,
+      // as before.
+      if (answered && send.currentPacket === undefined) {
+        return { kind: 'legacy' };
+      }
+      return { kind: 'count', send, again: answered };
+    }
+    if (!answered) {
+      await this.peerRepo.updatePacket(
+        answer(PacketCorrelation.fromObject(stored)).toObject()
+      );
+      return { kind: 'done', events: [] };
+    }
+    return {
+      kind: 'done',
+      events:
+        send.state === PaymentSendState.SENDING
+          ? await this.resumeSend(send)
+          : []
+    };
   }
 
   // Ends the payment with what its fulfilled packets sent. A payment that
@@ -1137,13 +1232,28 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
+    const route = await this.answerFor(stored, (packet) => packet.fulfill());
+    if (route.kind === 'done') return route.events;
+    const again = route.kind === 'count' && route.again;
 
     // Read before transitioning: going terminal drops the secret so it isn't
-    // left at rest in the correlation.
+    // left at rest in the correlation. A packet answered before has dropped
+    // it already; its send still has it.
     const paymentSecret =
-      stored.kind === 'PAYMENT' ? stored.sharedSecret : undefined;
+      stored.kind === 'PAYMENT'
+        ? (stored.sharedSecret ??
+          (route.kind === 'count' ? route.send.sharedSecret : undefined))
+        : undefined;
 
-    if (stored.kind === 'PAYMENT') {
+    if (stored.kind === 'PAYMENT' && again && stored.state !== 'FULFILLED') {
+      // It failed before: it had expired, or its Fulfill didn't match.
+      return this.paymentPacketFailed(stored, {
+        failedAt: payload.fulfilledAt,
+        reason: stored.state === 'EXPIRED' ? 'EXPIRED' : 'REJECTED'
+      });
+    }
+
+    if (stored.kind === 'PAYMENT' && !again) {
       if (packetHasExpired(stored.expiresAt)) {
         // Too late to deliver: the packet fails, and only this packet
         // (RZB-4). A Fulfill that matches is kept, since the peer may have
@@ -1173,10 +1283,10 @@ export class IlpPeerAggregate {
       }
     }
 
-    const transitioned = PacketCorrelation.fromObject(stored)
-      .fulfill()
-      .toObject();
-    await this.peerRepo.updatePacket(transitioned);
+    const transitioned = again
+      ? stored
+      : PacketCorrelation.fromObject(stored).fulfill().toObject();
+    if (!again) await this.peerRepo.updatePacket(transitioned);
 
     if (transitioned.kind === 'PAYMENT') {
       const streamReply =
@@ -1266,15 +1376,18 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
+    const route = await this.answerFor(stored, (packet) => packet.reject());
+    if (route.kind === 'done') return route.events;
+    const again = route.kind === 'count' && route.again;
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.
     const quoteSecret =
       stored.kind === 'QUOTE' ? stored.sharedSecret : undefined;
 
-    const transitioned = PacketCorrelation.fromObject(stored)
-      .reject()
-      .toObject();
-    await this.peerRepo.updatePacket(transitioned);
+    const transitioned = again
+      ? stored
+      : PacketCorrelation.fromObject(stored).reject().toObject();
+    if (!again) await this.peerRepo.updatePacket(transitioned);
 
     if (
       transitioned.kind === 'QUOTE' &&
@@ -1363,10 +1476,13 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
-    const transitioned = PacketCorrelation.fromObject(stored)
-      .expire()
-      .toObject();
-    await this.peerRepo.updatePacket(transitioned);
+    const route = await this.answerFor(stored, (packet) => packet.expire());
+    if (route.kind === 'done') return route.events;
+    const again = route.kind === 'count' && route.again;
+    const transitioned = again
+      ? stored
+      : PacketCorrelation.fromObject(stored).expire().toObject();
+    if (!again) await this.peerRepo.updatePacket(transitioned);
     if (transitioned.kind === 'QUOTE' && transitioned.inboundPrepare) {
       // Inbound quote
       return [];

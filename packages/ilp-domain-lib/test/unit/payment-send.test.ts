@@ -63,10 +63,29 @@ describe('the next packet of a payment', () => {
     for (const expected of [1, 2, 3]) {
       const packet = nextPacket(current)!;
       assert.equal(packet.sequence, expected);
-      current = recordPacketSent(current, packet);
+      current = recordPacketSent(current, packet, sentPacket(expected));
     }
   });
+
+  it('keeps the packet in flight, and drops it when the send ends', () => {
+    const sending = recordPacketSent(
+      send(),
+      nextPacket(send())!,
+      sentPacket(1)
+    );
+    assert.equal(sending.currentPacket?.packetId, 'packet-1');
+    assert.equal(endSend(sending, 'FAILED').currentPacket, undefined);
+  });
 });
+
+function sentPacket(n: number) {
+  return {
+    packetId: `packet-${n}`,
+    amount: '1',
+    executionCondition: 'condition',
+    data: 'data'
+  };
+}
 
 describe('a payment send', () => {
   it('adds up what fulfilled packets sent and delivered', () => {

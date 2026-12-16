@@ -1748,6 +1748,12 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
 
   // The receiver takes the packet, and says what it got.
   async function fulfill(started: Started, dispatch: DispatchPreparePacketCmd) {
+    const cmd = fulfillOf(started, dispatch);
+    await started.consumer.deliver([cmd]);
+    return cmd;
+  }
+
+  function fulfillOf(started: Started, dispatch: DispatchPreparePacketCmd) {
     const reply = createReplyForDispatch(
       started.streamServer,
       started.credentials.ilpAddress,
@@ -1761,16 +1767,14 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
       assetCode: 'USD',
       assetScale: 9
     });
-    await started.consumer.deliver([
-      new ProcessFulfillPacketCmd({
-        peerId: 'peer-1',
-        paymentIntentId: 'intent-1',
-        packetId: dispatch.payload.packetId,
-        fulfilledAt: new Date().toISOString(),
-        fulfillment: reply.accept().fulfillment.toString('base64'),
-        data: replyData?.toString('base64')
-      })
-    ]);
+    return new ProcessFulfillPacketCmd({
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      packetId: dispatch.payload.packetId,
+      fulfilledAt: new Date().toISOString(),
+      fulfillment: reply.accept().fulfillment.toString('base64'),
+      data: replyData?.toString('base64')
+    });
   }
 
   async function reject(
@@ -1779,17 +1783,49 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     rejectCode: string,
     data?: string
   ) {
-    await started.consumer.deliver([
-      new ProcessRejectPacketCmd({
-        peerId: 'peer-1',
-        paymentIntentId: 'intent-1',
-        packetId: dispatch.payload.packetId,
-        rejectCode,
-        rejectMessage: 'refused',
-        rejectedAt: new Date().toISOString(),
-        data
-      })
-    ]);
+    const cmd = rejectOf(dispatch, rejectCode, data);
+    await started.consumer.deliver([cmd]);
+    return cmd;
+  }
+
+  function rejectOf(
+    dispatch: DispatchPreparePacketCmd,
+    rejectCode: string,
+    data?: string
+  ) {
+    return new ProcessRejectPacketCmd({
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      packetId: dispatch.payload.packetId,
+      rejectCode,
+      rejectMessage: 'refused',
+      rejectedAt: new Date().toISOString(),
+      data
+    });
+  }
+
+  // The next packet dispatch fails, as a Kafka send can: the command throws,
+  // and Kafka delivers it again.
+  function failNextDispatch(started: Started) {
+    const send = started.producer.send.bind(started.producer);
+    let failed = false;
+    started.producer.send = async (message) => {
+      const all = Array.isArray(message) ? message : [message];
+      if (
+        !failed &&
+        all.some((m) => m.msgName === DispatchPreparePacketCmd.name)
+      ) {
+        failed = true;
+        throw new Error('dispatch failed');
+      }
+      return send(message);
+    };
+  }
+
+  // Sends the rest of the payment, packet by packet, and says how it ended.
+  async function sendTheRest(started: Started) {
+    while (!outcome(started)) await fulfill(started, latest(started));
+    return outcome(started)!;
   }
 
   function outcome(started: Started) {
@@ -1952,9 +1988,118 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
       )
     ]);
 
-    assert.equal(packets(started).length, before);
+    // Only the packet in flight goes again, as it was; nothing is counted
+    // twice.
+    const again = packets(started);
+    assert.equal(again.length, before + 1);
+    assert.equal(
+      again.at(-1)!.payload.packetId,
+      again.at(-2)!.payload.packetId
+    );
+    assert.equal(again.at(-1)!.payload.data, again.at(-2)!.payload.data);
     const kept = await started.repo.fetchPaymentSend('pay-1');
     assert.equal(kept?.sentAmount, '10');
+  });
+
+  test('a start delivered again after its first dispatch failed sends that packet', async () => {
+    const handler = await startedHandler();
+    const receiver = createRemoteReceiver();
+    const started = { ...handler, ...receiver };
+    const start = new StartRemotePaymentCmd(
+      {
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        paymentId: 'pay-1',
+        destinationIlpAddress: receiver.credentials.ilpAddress,
+        amount: '35',
+        assetCode: 'USD',
+        assetScale: 9,
+        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        sharedSecret: receiver.credentials.sharedSecret.toString('base64url')
+      },
+      'req-pay-1'
+    );
+    failNextDispatch(started);
+    await assert.rejects(started.consumer.deliver([start]));
+    assert.equal(packets(started).length, 0);
+
+    await started.consumer.deliver([start]);
+    const kept = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(packets(started).length, 1);
+    assert.equal(
+      latest(started).payload.packetId,
+      kept?.currentPacket?.packetId
+    );
+    const confirmed = (await sendTheRest(started)) as ILPPaymentConfirmedEvent;
+    assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
+    assert.equal(confirmed.payload.destinationAmount, '35');
+  });
+
+  test('a Fulfill delivered again after the next dispatch failed carries the payment on', async () => {
+    const started = await startPayment();
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+    failNextDispatch(started);
+    const first = fulfillOf(started, latest(started));
+    await assert.rejects(started.consumer.deliver([first]));
+
+    await started.consumer.deliver([first]);
+    assert.equal(latest(started).payload.amount, '10');
+    const confirmed = (await sendTheRest(started)) as ILPPaymentConfirmedEvent;
+    assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
+    assert.equal(confirmed.payload.destinationAmount, '35');
+    const kept = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(kept?.sentAmount, '35', 'the first packet counted once');
+  });
+
+  test('a Fulfill delivered again after its count was not saved counts it once', async () => {
+    const started = await startPayment();
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+    // The next packet can't be stored, so nothing of the Fulfill is saved
+    // but the packet's own answer.
+    const store = started.repo.storePacket.bind(started.repo);
+    let failed = false;
+    started.repo.storePacket = async (packet) => {
+      if (!failed) {
+        failed = true;
+        throw new Error('store failed');
+      }
+      return store(packet);
+    };
+    const first = fulfillOf(started, latest(started));
+    await assert.rejects(started.consumer.deliver([first]));
+
+    await started.consumer.deliver([first]);
+    const confirmed = (await sendTheRest(started)) as ILPPaymentConfirmedEvent;
+    assert.equal(confirmed.payload.destinationAmount, '35');
+    assert.deepEqual(
+      packets(started).map((d) => d.payload.amount),
+      ['35', '10', '10', '10', '5']
+    );
+  });
+
+  test('an F08 delivered again after the smaller packet failed to go sends it', async () => {
+    const started = await startPayment();
+    failNextDispatch(started);
+    const f08 = rejectOf(latest(started), 'F08', amountTooLargeData(35n, 10n));
+    await assert.rejects(started.consumer.deliver([f08]));
+
+    await started.consumer.deliver([f08]);
+    assert.equal(packets(started).length, 2);
+    assert.equal(latest(started).payload.amount, '10');
+    assert.equal(outcome(started), undefined);
+  });
+
+  test('an answer delivered again after the payment ended changes nothing', async () => {
+    const started = await startPayment();
+    const last = await fulfill(started, latest(started));
+    const sent = started.producer.sent.length;
+
+    await started.consumer.deliver([last]);
+    assert.equal(started.producer.sent.length, sent);
+    assert.equal(
+      (await started.repo.fetchPaymentSend('pay-1'))?.state,
+      'COMPLETED'
+    );
   });
 
   test('the send drops its STREAM secret when it ends', async () => {
@@ -1968,19 +2113,32 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(ended?.sentAmount, '35');
   });
 
+  // As if the packet had left before this version: it has no send.
+  function withoutSends(started: Started) {
+    started.repo.fetchPaymentSend = async () => undefined;
+  }
+
   test('a packet sent before sends were kept fails its payment as before', async () => {
     const started = await startPayment();
     const packet = latest(started);
-    // As if the packet had left before this version: no send to carry on.
-    await started.repo.savePaymentSend({
-      ...(await started.repo.fetchPaymentSend('pay-1'))!,
-      state: 'FAILED'
-    });
+    withoutSends(started);
     await reject(started, packet, 'F08', amountTooLargeData(35n, 10n));
 
     const failed = outcome(started) as ILPPaymentFailedEvent;
     assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
     assert.equal(failed.payload.sentAmount, undefined);
+    assert.equal(packets(started).length, 1);
+  });
+
+  test('a packet sent before sends were kept confirms its payment as before', async () => {
+    const started = await startPayment();
+    const packet = latest(started);
+    withoutSends(started);
+    await fulfill(started, packet);
+
+    const confirmed = outcome(started) as ILPPaymentConfirmedEvent;
+    assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
+    assert.equal(confirmed.payload.destinationAmount, '35');
     assert.equal(packets(started).length, 1);
   });
 });

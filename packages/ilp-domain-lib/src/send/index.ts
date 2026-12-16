@@ -32,12 +32,24 @@ export interface IPaymentSend {
   // The STREAM sequence of the last packet sent. One set of credentials
   // serves the whole payment, so each packet takes the next sequence.
   sequence: number;
+  // The packet in flight, saved before it is dispatched. While it is the
+  // current packet, its answer hasn't been counted. A command that comes
+  // again after a failed dispatch sends it again, as it was: same id, same
+  // STREAM data. Sends saved before this field existed have none.
+  currentPacket?: SentPacket;
   // Kept while the payment sends, to encrypt each packet. Dropped when it
   // ends.
   sharedSecret?: string;
   // No packet of the payment outlives this.
   expiresAt: Date;
   state: PaymentSendState;
+}
+
+export interface SentPacket {
+  packetId: string;
+  amount: string;
+  executionCondition: string;
+  data: string;
 }
 
 export interface NextPacket {
@@ -72,9 +84,10 @@ function packetMinimum(send: IPaymentSend, packet: bigint): bigint {
 
 export function recordPacketSent(
   send: IPaymentSend,
-  packet: NextPacket
+  packet: NextPacket,
+  sent: SentPacket
 ): IPaymentSend {
-  return { ...send, sequence: packet.sequence };
+  return { ...send, sequence: packet.sequence, currentPacket: sent };
 }
 
 export function recordPacketFulfilled(
@@ -109,5 +122,6 @@ export function endSend(
 ): IPaymentSend {
   const ended = { ...send, state };
   delete ended.sharedSecret;
+  delete ended.currentPacket;
   return ended;
 }
