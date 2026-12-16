@@ -2,7 +2,7 @@
 
 import assert from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { describe, test } from 'node:test';
+import { describe, test, type TestContext } from 'node:test';
 import {
   ConsoleLogger,
   IMessage,
@@ -2427,6 +2427,88 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
     assert.equal(failed.payload.reason, 'EXPIRED');
     assert.equal(failed.payload.sentAmount, '10');
+  });
+
+  // A start is keyed by peer and an answer by payment intent, so a start that
+  // comes again can be handled at the same time as an answer, and end the
+  // payment at its deadline while the answer is being stored.
+  describe('a start that ends the payment while an answer is handled', () => {
+    // 10 of 35 are sent, and a second packet of 10 is in flight. The start
+    // comes again past the deadline, before or after the answer's packet is
+    // stored.
+    async function raceWithStart(
+      context: TestContext,
+      order: 'before' | 'after',
+      answer: (
+        started: Started,
+        second: DispatchPreparePacketCmd,
+        passDeadline: () => void
+      ) => IMessage
+    ) {
+      const started = await startPayment();
+      await reject(
+        started,
+        latest(started),
+        'F08',
+        amountTooLargeData(35n, 10n)
+      );
+      await fulfill(started, latest(started));
+      const second = latest(started);
+      const later = Date.now() + 60_000;
+      const passDeadline = () => {
+        context.mock.method(Date, 'now', () => later);
+      };
+      const cmd = answer(started, second, passDeadline);
+      const start = new StartRemotePaymentCmd(
+        {
+          peerId: 'peer-1',
+          paymentIntentId: 'intent-1',
+          paymentId: 'pay-1',
+          destinationIlpAddress: started.credentials.ilpAddress,
+          amount: '35',
+          assetCode: 'USD',
+          assetScale: 9,
+          expiresAt: new Date(later).toISOString(),
+          sharedSecret: started.credentials.sharedSecret.toString('base64url')
+        },
+        'req-pay-1'
+      );
+      const update = started.repo.updatePacket.bind(started.repo);
+      started.repo.updatePacket = async (packet) => {
+        started.repo.updatePacket = update;
+        if (order === 'after') await update(packet);
+        passDeadline();
+        await started.consumer.deliver([start]);
+        if (order === 'before') await update(packet);
+      };
+      started.producer.sent.length = 0;
+
+      await started.consumer.deliver([cmd]);
+
+      const events = started.producer.sent as ILPPaymentFailedEvent[];
+      assert.ok(events.length > 0);
+      for (const event of events) {
+        assert.equal(event.msgName, ILPPaymentFailedEvent.name);
+        assert.equal(event.payload.sentAmount, '10');
+      }
+    }
+
+    for (const order of ['before', 'after'] as const) {
+      test(`reports what was sent, ${order} a late Fulfill is stored`, (context) =>
+        raceWithStart(context, order, (started, second, passDeadline) => {
+          const cmd = fulfillOf(started, second);
+          passDeadline();
+          return cmd;
+        }));
+
+      test(`reports what was sent, ${order} an R00 is stored`, (context) =>
+        raceWithStart(context, order, (_started, second) =>
+          rejectOf(second, 'R00')
+        ));
+    }
+
+    test('does not let a Fulfill in time confirm the whole payment', (context) =>
+      raceWithStart(context, 'before', fulfillOf));
   });
 
   // Mongo used to keep a field left out as null.

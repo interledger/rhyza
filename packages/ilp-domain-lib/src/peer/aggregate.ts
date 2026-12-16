@@ -830,8 +830,13 @@ export class IlpPeerAggregate {
     packet: IPacketCorrelation & { kind: 'PAYMENT' },
     failure: SendFailure
   ): Promise<IMessage[]> {
-    const send = await this.activeSend(packet.paymentId);
-    if (send) return this.failSend(send, failure);
+    const send = await this.peerRepo.fetchPaymentSend(packet.paymentId);
+    if (send?.state === PaymentSendState.SENDING) {
+      return this.failSend(send, failure);
+    }
+    // A start handled at the same time ended it already: it failed with what
+    // it sent, which an event without a send would leave out.
+    if (send) return this.failureEvents(send);
     return [
       new ILPPaymentFailedEvent(
         {
@@ -1369,8 +1374,13 @@ export class IlpPeerAggregate {
             }
           : undefined;
 
-      const send = await this.activeSend(transitioned.paymentId);
-      if (send) {
+      const send = await this.peerRepo.fetchPaymentSend(transitioned.paymentId);
+      // A start handled at the same time failed it at its deadline: one
+      // packet's Fulfill doesn't confirm the whole payment.
+      if (send?.state === PaymentSendState.FAILED) {
+        return this.failureEvents(send);
+      }
+      if (send?.state === PaymentSendState.SENDING) {
         return this.continueSend(
           recordPacketFulfilled(
             send,
