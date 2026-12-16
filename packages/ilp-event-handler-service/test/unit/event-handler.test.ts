@@ -23,9 +23,13 @@ import {
   RemoteQuoteCalculatedEvent,
   RemoteQuoteCalculationFailedEvent,
   RemoteQuoteRequestedEvent,
-  InboundPaymentFulfillableEvent,
-  InboundPaymentFailedEvent,
+  InboundPaymentAcceptedEvent,
   InboundPaymentValidationFailedEvent,
+  InboundPaymentReserveFailedEvent,
+  InboundPaymentAcceptFailedEvent,
+  InboundPaymentFulfillFailedEvent,
+  InboundPaymentFailedEvent,
+  InboundPaymentStepFailedPayload,
   RemotePaymentPreparedEvent
 } from 'payments-public-types-lib';
 import { PeerActivatedEvent, PeerDeactivatedEvent } from 'pal-public-types-lib';
@@ -252,7 +256,7 @@ describe('IlpEventHandler', () => {
     });
   }
 
-  test('maps an InboundPaymentFulfillableEvent to a FulfillInboundPaymentCmd', async () => {
+  test('maps an InboundPaymentAcceptedEvent to a FulfillInboundPaymentCmd', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();
     const handler = new IlpEventHandler(
@@ -263,16 +267,17 @@ describe('IlpEventHandler', () => {
     await handler.start();
 
     await consumer.deliver([
-      new InboundPaymentFulfillableEvent({
+      new InboundPaymentAcceptedEvent({
         paymentIntentId: 'intent-1',
         inboundPaymentId: 'rp-1',
         packetId: 'packet-in-1',
         peerId: 'peer-1',
         requestId: 'req-1',
+        ledgerTransferId: 'xfer-1',
         receiveAmount: '100',
         receiveAssetCode: 'USD',
         receiveAssetScale: 2,
-        state: 'FULFILLABLE'
+        state: 'ACCEPTED'
       })
     ]);
 
@@ -289,7 +294,7 @@ describe('IlpEventHandler', () => {
     assert.equal(cmd.requestId, 'req-1');
   });
 
-  test('maps an InboundPaymentFailedEvent to a RejectInboundPaymentCmd without a reject code', async () => {
+  test('sends no reject when validation fails for another reason than incomingAmount', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();
     const handler = new IlpEventHandler(
@@ -300,28 +305,21 @@ describe('IlpEventHandler', () => {
     await handler.start();
 
     await consumer.deliver([
-      new InboundPaymentFailedEvent(
+      new InboundPaymentValidationFailedEvent(
         {
           paymentIntentId: 'intent-1',
           inboundPaymentId: 'rp-1',
           packetId: 'packet-in-1',
           peerId: 'peer-1',
-          errorName: 'InboundPaymentFailed',
-          errorType: 'Internal',
-          message: 'Ledger transfer failed'
+          errorName: 'PaymentIntentExpired',
+          errorType: 'FailedPrecondition',
+          message: 'Payment intent is expired'
         },
         'req-fail-1'
       )
     ]);
 
-    assert.equal(producer.sent.length, 1);
-    const cmd = producer.sent[0] as RejectInboundPaymentCmd;
-    assert.equal(cmd.msgName, RejectInboundPaymentCmd.name);
-    assert.equal(cmd.msgTopic, 'ilp-commands');
-    assert.equal(cmd.msgKey, 'packet-in-1');
-    assert.equal(cmd.payload.rejectCode, undefined);
-    assert.equal(cmd.payload.rejectMessage, 'Ledger transfer failed');
-    assert.equal(cmd.requestId, 'req-fail-1');
+    assert.equal(producer.sent.length, 0);
   });
 
   describe('STREAM totals from Payments', () => {
@@ -359,19 +357,20 @@ describe('IlpEventHandler', () => {
       );
     });
 
-    test('go with a fulfillable payment to its fulfill', async () => {
+    test('go with an accepted payment to its fulfill', async () => {
       const cmd = await commandFor(
-        new InboundPaymentFulfillableEvent({
+        new InboundPaymentAcceptedEvent({
           paymentIntentId: 'intent-1',
           inboundPaymentId: 'rp-1',
           packetId: 'packet-in-1',
           peerId: 'peer-1',
           requestId: 'req-1',
+          ledgerTransferId: 'xfer-1',
           receiveAmount: '95',
           receiveAssetCode: 'USD',
           receiveAssetScale: 2,
           streamTotals,
-          state: 'FULFILLABLE'
+          state: 'ACCEPTED'
         })
       );
 
@@ -414,7 +413,46 @@ describe('IlpEventHandler', () => {
     });
   });
 
-  test('skips InboundPaymentFailedEvent without packet/peer correlation', async () => {
+  const stepFailedPayload = (): InboundPaymentStepFailedPayload => ({
+    paymentIntentId: 'intent-1',
+    inboundPaymentId: 'rp-1',
+    packetId: 'packet-in-1',
+    peerId: 'peer-1',
+    requestId: 'req-fail-1',
+    ledgerTransferId: 'xfer-1',
+    receiveAssetCode: 'USD',
+    reason: 'Insufficient liquidity',
+    state: 'FAILED'
+  });
+
+  for (const Event of [
+    InboundPaymentReserveFailedEvent,
+    InboundPaymentAcceptFailedEvent,
+    InboundPaymentFulfillFailedEvent
+  ]) {
+    test(`maps an ${Event.name} to a RejectInboundPaymentCmd`, async () => {
+      const producer = new MockProducer();
+      const consumer = new MockConsumer();
+      const handler = new IlpEventHandler(
+        consumer,
+        producer,
+        new ConsoleLogger()
+      );
+      await handler.start();
+
+      await consumer.deliver([new Event(stepFailedPayload())]);
+
+      assert.equal(producer.sent.length, 1);
+      const cmd = producer.sent[0] as RejectInboundPaymentCmd;
+      assert.equal(cmd.msgName, RejectInboundPaymentCmd.name);
+      assert.equal(cmd.msgKey, 'packet-in-1');
+      assert.equal(cmd.payload.inboundPaymentId, 'rp-1');
+      assert.equal(cmd.payload.rejectMessage, 'Insufficient liquidity');
+      assert.equal(cmd.requestId, 'req-fail-1');
+    });
+  }
+
+  test('ignores InboundPaymentFailedEvent', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();
     const handler = new IlpEventHandler(
@@ -428,9 +466,11 @@ describe('IlpEventHandler', () => {
       new InboundPaymentFailedEvent({
         paymentIntentId: 'intent-1',
         inboundPaymentId: 'rp-1',
-        errorName: 'PaymentIntentNotFoundError',
-        errorType: 'NotFound',
-        message: 'not found'
+        packetId: 'packet-in-1',
+        peerId: 'peer-1',
+        errorName: 'PaymentInvalidStateError',
+        errorType: 'FailedPrecondition',
+        message: 'unexpected'
       })
     ]);
 

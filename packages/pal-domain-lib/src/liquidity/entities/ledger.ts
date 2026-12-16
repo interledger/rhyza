@@ -224,9 +224,15 @@ export class Ledger {
       transferId: cmd.payload.transferId,
       paymentIntentId: cmd.payload.paymentIntentId,
       paymentId: cmd.payload.paymentId,
-      errorMessage:
-        errorMessage ??
-        `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`
+      // A failure with its own message isn't a missing account or transfer,
+      // so it carries no `notFound`: Payments reads `PENDING` as "nothing is
+      // held" (RHY-291), which a refused kept amount doesn't mean.
+      ...(errorMessage === undefined
+        ? {
+            errorMessage: `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`,
+            notFound
+          }
+        : { errorMessage })
     };
 
     const direction = cmd.payload.transferDirection;
@@ -263,9 +269,7 @@ export class Ledger {
     }
 
     this._recordDomainEvent(new eventType(this._id, payload), cmd);
-    this._logger.warn(
-      `${notFound === 'ACCOUNT' ? 'Account(s)' : 'PendingTransfer'} not found for ${cmd.msgName}`
-    );
+    this._logger.warn(payload.errorMessage);
   }
 
   // endregion private helpers
@@ -599,6 +603,16 @@ export class Ledger {
   private async _processReserveTransferCmd(
     cmd: ReserveTransferCmd
   ): Promise<void> {
+    // Idempotent: a transfer id that is already reserved is left alone. Its
+    // event is sent again, in case the first was lost.
+    if (this._pendingTransfers.has(cmd.payload.transferId)) {
+      this._logger.debug(
+        `Ledger ${this._id} - transfer ${cmd.payload.transferId} already reserved`
+      );
+      this._recordTransferReserved(cmd);
+      return;
+    }
+
     const payerClearingAccount = this._getAccount(
       cmd.payload.transferDirection === 'OUTGOING'
         ? LedgerAccountTypes.ASE_CLEARING_ACCOUNT
@@ -640,6 +654,10 @@ export class Ledger {
       })
     );
 
+    this._recordTransferReserved(cmd);
+  }
+
+  private _recordTransferReserved(cmd: ReserveTransferCmd): void {
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,

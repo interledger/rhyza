@@ -94,10 +94,10 @@ export abstract class PaymentIntentCommand extends CommandMsg {
     return cmd.msgName === FinalizeInboundPaymentCmd.name;
   }
 
-  static isMarkInboundPaymentFulfillableCmd(
+  static isMarkInboundPaymentFulfilledCmd(
     cmd: CommandMsg
-  ): cmd is MarkInboundPaymentFulfillableCmd {
-    return cmd.msgName === MarkInboundPaymentFulfillableCmd.name;
+  ): cmd is MarkInboundPaymentFulfilledCmd {
+    return cmd.msgName === MarkInboundPaymentFulfilledCmd.name;
   }
 }
 
@@ -358,6 +358,7 @@ export type ValidateInboundPaymentCmdPayload = {
   expiresAt?: string;
   /** Opaque id of the STREAM stream the packet pays into, when it names one. */
   streamRef?: string;
+  ledgerTransferId: string;
 };
 
 export class ValidateInboundPaymentCmd extends PaymentIntentCommand {
@@ -373,7 +374,6 @@ export class ValidateInboundPaymentCmd extends PaymentIntentCommand {
 export type AcceptInboundPaymentCmdPayload = {
   inboundPaymentId: string;
   paymentIntentId: string;
-  ledgerTransferId: string;
 };
 
 export class AcceptInboundPaymentCmd extends PaymentIntentCommand {
@@ -386,9 +386,14 @@ export class AcceptInboundPaymentCmd extends PaymentIntentCommand {
   }
 }
 
+// TODO: a step enum may be a smell; consider one command per step
+// (FailInboundPaymentReserveCmd, FailInboundPaymentFulfillCmd).
+export type InboundPaymentFailedStep = 'RESERVE' | 'FULFILL';
+
 export type FailInboundPaymentCmdPayload = {
   inboundPaymentId: string;
   paymentIntentId: string;
+  failedStep: InboundPaymentFailedStep;
   reason?: string;
 };
 
@@ -402,16 +407,16 @@ export class FailInboundPaymentCmd extends PaymentIntentCommand {
   }
 }
 
-export type MarkInboundPaymentFulfillableCmdPayload = {
+export type MarkInboundPaymentFulfilledCmdPayload = {
   inboundPaymentId: string;
   paymentIntentId: string;
 };
 
-export class MarkInboundPaymentFulfillableCmd extends PaymentIntentCommand {
-  payload: MarkInboundPaymentFulfillableCmdPayload;
+export class MarkInboundPaymentFulfilledCmd extends PaymentIntentCommand {
+  payload: MarkInboundPaymentFulfilledCmdPayload;
 
   constructor(
-    payload: MarkInboundPaymentFulfillableCmdPayload,
+    payload: MarkInboundPaymentFulfilledCmdPayload,
     requestId: string
   ) {
     super(payload.paymentIntentId);
