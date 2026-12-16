@@ -50,7 +50,7 @@ sequenceDiagram
     PBC ->> PBC: Mark payment as accepted (ACCEPTED)
     PBC ->> PBC: Publish InboundPaymentAcceptedEvent
 
-    alt Intent no longer CREATED, or packet expires within 1s
+    alt Intent no longer CREATED or past its expiry, or packet expires within 1s
     PBC ->> PBC: Mark payment as failed
     PBC ->> PBC: Publish InboundPaymentAcceptFailedEvent
     par
@@ -101,7 +101,7 @@ sequenceDiagram
 
 - Payments creates the ledger transfer id at validation, so a payment that fails while its reservation is in flight can still be voided. PAL ignores a reserve for a transfer id it already holds.
 - PAL commands are keyed by asset code and payment events by payment intent, so PAL always handles the reserve before a void for the same payment. A reserve that lands after the payment failed is voided; the late accept is ignored.
-- Payments commands for a step that already happened do nothing. ILP reports a fulfill command delivered twice as sent again, so the money of a fulfilled packet is never released.
+- Payments stores a state before it sends the event. A command for a step that already happened changes nothing, and sends that state's event again in case it was lost. PAL refuses to commit or void a transfer twice, and ILP answers a packet once. ILP reports a fulfill command delivered twice as sent again, so the money of a fulfilled packet is never released.
 - `ACCEPTED` counts as received in the stream's totals, because the fulfill that goes out next reports them.
 - A payment that fails validation for another reason than `incomingAmount` gets no reject yet (RHY-215).
 - If the commit fails after the fulfill went out, Payments logs an error for reconciliation and the payment stays `FULFILLED`. Nothing reconciles it automatically yet.

@@ -1979,6 +1979,9 @@ export class PaymentIntent implements IPaymentIntent {
     let refusal: string | undefined;
     if (this._state !== 'CREATED') {
       refusal = `Payment intent ${this.id} is ${this._state}`;
+    } else if (this._expiresAt.getTime() < now.getTime()) {
+      // The expiry check has not marked it yet, but will report its total.
+      refusal = `Payment intent ${this.id} is expired at: ${this._expiresAt.toISOString()}`;
     } else if (inboundPayment.isTooLateToFulfill(now)) {
       refusal = `Inbound payment ${id} expires too soon to fulfill`;
     }

@@ -1649,12 +1649,51 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(storedIntent?.receivedAmount, 0n);
         });
 
-        for (const state of [
-          'ACCEPTED',
-          'FULFILLED',
-          'FINALIZED',
-          'FAILED'
+        it('refuses an intent past its expiry that is not marked EXPIRED yet', async () => {
+          const { intent, inboundPaymentId } = makeIntentWithInboundPayment();
+          await repo.storeMany([
+            { ...intent, expiresAt: new Date(Date.now() - 10) }
+          ]);
+
+          const { events } = await aggregate.handleBatch([
+            makeAcceptCmd(inboundPaymentId, intent.id)
+          ]);
+
+          assert.deepEqual(
+            events.map((e) => e.msgName),
+            [InboundPaymentAcceptFailedEvent.name]
+          );
+        });
+
+        // The state is stored before its event is sent. When sending fails,
+        // the command comes again, and must not lose the event.
+        for (const [state, Event] of [
+          ['ACCEPTED', InboundPaymentAcceptedEvent],
+          ['FAILED', InboundPaymentAcceptFailedEvent]
         ] as const) {
+          it(`repeats ${Event.name} for an inbound payment already ${state}`, async () => {
+            const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
+              inboundPaymentState: state
+            });
+            await repo.storeMany([intent]);
+
+            const { events } = await aggregate.handleBatch([
+              makeAcceptCmd(inboundPaymentId, intent.id)
+            ]);
+
+            assert.deepEqual(
+              events.map((e) => e.msgName),
+              [Event.name]
+            );
+            assert.equal(
+              (events[0] as InboundPaymentAcceptedEvent).payload
+                .ledgerTransferId,
+              'transfer-1'
+            );
+          });
+        }
+
+        for (const state of ['FULFILLED', 'FINALIZED'] as const) {
           it(`does nothing for a ${state} inbound payment`, async () => {
             const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
               inboundPaymentState: state
@@ -1816,18 +1855,29 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           );
         });
 
-        it('does nothing for a FAILED inbound payment', async () => {
-          const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
-            inboundPaymentState: 'FAILED'
+        for (const [failedStep, Event] of [
+          ['RESERVE', InboundPaymentReserveFailedEvent],
+          ['FULFILL', InboundPaymentFulfillFailedEvent]
+        ] as const) {
+          it(`repeats ${Event.name} for an inbound payment already FAILED`, async () => {
+            const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
+              inboundPaymentState: 'FAILED'
+            });
+            await repo.storeMany([intent]);
+
+            const { events } = await aggregate.handleBatch([
+              makeFailCmd(inboundPaymentId, intent.id, failedStep)
+            ]);
+
+            assert.equal(events.length, 1);
+            assert.equal(events[0].msgName, Event.name);
+            assertStepFailedPayload(
+              (events[0] as InboundPaymentFulfillFailedEvent).payload,
+              intent,
+              inboundPaymentId
+            );
           });
-          await repo.storeMany([intent]);
-
-          const { events } = await aggregate.handleBatch([
-            makeFailCmd(inboundPaymentId, intent.id, 'FULFILL')
-          ]);
-
-          assert.equal(events.length, 0);
-        });
+        }
 
         for (const state of ['FULFILLED', 'FINALIZED'] as const) {
           it(`cannot fail a ${state} inbound payment`, async () => {
@@ -1886,20 +1936,34 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(stored.receivedAmount, 0n);
         });
 
-        for (const state of ['FULFILLED', 'FINALIZED'] as const) {
-          it(`does nothing for a ${state} inbound payment`, async () => {
-            const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
-              inboundPaymentState: state
-            });
-            await repo.storeMany([intent]);
-
-            const { events } = await aggregate.handleBatch([
-              makeMarkFulfilledCmd(inboundPaymentId, intent.id)
-            ]);
-
-            assert.equal(events.length, 0);
+        it('repeats InboundPaymentFulfilledEvent for an inbound payment already FULFILLED', async () => {
+          const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
+            inboundPaymentState: 'FULFILLED'
           });
-        }
+          await repo.storeMany([intent]);
+
+          const { events } = await aggregate.handleBatch([
+            makeMarkFulfilledCmd(inboundPaymentId, intent.id)
+          ]);
+
+          assert.deepEqual(
+            events.map((e) => e.msgName),
+            [InboundPaymentFulfilledEvent.name]
+          );
+        });
+
+        it('does nothing for a FINALIZED inbound payment', async () => {
+          const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
+            inboundPaymentState: 'FINALIZED'
+          });
+          await repo.storeMany([intent]);
+
+          const { events } = await aggregate.handleBatch([
+            makeMarkFulfilledCmd(inboundPaymentId, intent.id)
+          ]);
+
+          assert.equal(events.length, 0);
+        });
 
         it('emits InboundPaymentFailedEvent for a FAILED inbound payment', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
@@ -2024,12 +2088,10 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(stored?.state, 'COMPLETED');
         });
 
-        it('does not emit PaymentIntentCompletedEvent again for an already COMPLETED intent', async () => {
+        it('reports the new total of an intent its client completed before the credit', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
             inboundPaymentState: 'FULFILLED',
-            intentState: 'COMPLETED',
-            incomingAmount: 100n,
-            receivedAmount: 100n
+            intentState: 'COMPLETED'
           });
           await repo.storeMany([intent]);
 
@@ -2037,8 +2099,17 @@ describe('PaymentIntentAggregate.handleBatch', () => {
             makeFinalizeCmd(inboundPaymentId, intent.id)
           ]);
 
-          assert.equal(events.length, 1);
-          assert.equal(events[0].msgName, InboundPaymentFinalizedEvent.name);
+          assert.deepEqual(
+            events.map((e) => e.msgName),
+            [
+              InboundPaymentFinalizedEvent.name,
+              PaymentIntentCompletedEvent.name
+            ]
+          );
+          assert.equal(
+            (events[1] as PaymentIntentCompletedEvent).payload.receivedAmount,
+            '100'
+          );
         });
 
         it('accumulates receivedAmount across multiple finalized payments', async () => {

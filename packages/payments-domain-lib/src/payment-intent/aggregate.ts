@@ -1881,7 +1881,9 @@ export class PaymentIntentAggregate {
     };
   }
 
-  // Idempotent: no-op unless the inbound payment is VALIDATED.
+  // The state is stored before its event is sent, so a command whose event was
+  // lost comes again. The accept, fail and mark-fulfilled handlers then change
+  // nothing, and repeat the event of the state the payment is in.
   private handleAcceptInboundPaymentCommand(
     cmd: AcceptInboundPaymentCmd
   ): IMessage[] {
@@ -1895,21 +1897,18 @@ export class PaymentIntentAggregate {
       const { outcome, inboundPayment } = paymentIntent.acceptInboundPayment({
         id: inboundPaymentId
       });
-      if (outcome === 'UNCHANGED') {
-        this._logger.debug(
-          `Inbound payment ${inboundPaymentId} not accepted: state ${inboundPayment.state}`
-        );
-        return [];
-      }
-
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-
-      if (outcome === 'FAILED') {
+      if (outcome !== 'UNCHANGED') {
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
         this._appendToMap(
-          this.failedInboundPayments,
+          outcome === 'FAILED'
+            ? this.failedInboundPayments
+            : this.acceptedInboundPayments,
           paymentIntent.id,
           inboundPaymentId
         );
+      }
+
+      if (inboundPayment.state === 'FAILED') {
         return [
           new InboundPaymentAcceptFailedEvent(
             this._toStepFailedPayload(
@@ -1922,11 +1921,12 @@ export class PaymentIntentAggregate {
         ];
       }
 
-      this._appendToMap(
-        this.acceptedInboundPayments,
-        paymentIntent.id,
-        inboundPaymentId
-      );
+      if (inboundPayment.state !== 'ACCEPTED') {
+        this._logger.debug(
+          `Inbound payment ${inboundPaymentId} already ${inboundPayment.state}`
+        );
+        return [];
+      }
       return [
         new InboundPaymentAcceptedEvent(
           {
@@ -1953,7 +1953,6 @@ export class PaymentIntentAggregate {
     }
   }
 
-  // Idempotent: no-op if the inbound payment is already FAILED.
   private handleFailInboundPaymentCommand(
     cmd: FailInboundPaymentCmd
   ): IMessage[] {
@@ -1969,19 +1968,14 @@ export class PaymentIntentAggregate {
         id: inboundPaymentId,
         reason
       });
-      if (!failed) {
-        this._logger.debug(
-          `Inbound payment ${inboundPaymentId} already FAILED`
+      if (failed) {
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+        this._appendToMap(
+          this.failedInboundPayments,
+          paymentIntent.id,
+          inboundPaymentId
         );
-        return [];
       }
-
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this._appendToMap(
-        this.failedInboundPayments,
-        paymentIntent.id,
-        inboundPaymentId
-      );
 
       const payload = this._toStepFailedPayload(
         paymentIntent,
@@ -1998,7 +1992,6 @@ export class PaymentIntentAggregate {
     }
   }
 
-  // Idempotent: no-op if the inbound payment is already FULFILLED or FINALIZED.
   private handleMarkInboundPaymentFulfilledCommand(
     cmd: MarkInboundPaymentFulfilledCmd
   ): IMessage[] {
@@ -2011,19 +2004,19 @@ export class PaymentIntentAggregate {
       const paymentIntent = this._getPaymentIntent(paymentIntentId);
       const { fulfilled, inboundPayment } =
         paymentIntent.markInboundPaymentFulfilled({ id: inboundPaymentId });
-      if (!fulfilled) {
+      if (fulfilled) {
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+        this._appendToMap(
+          this.fulfilledInboundPayments,
+          paymentIntent.id,
+          inboundPaymentId
+        );
+      } else if (inboundPayment.state !== 'FULFILLED') {
         this._logger.debug(
           `Inbound payment ${inboundPaymentId} already ${inboundPayment.state}`
         );
         return [];
       }
-
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this._appendToMap(
-        this.fulfilledInboundPayments,
-        paymentIntent.id,
-        inboundPaymentId
-      );
 
       return [
         new InboundPaymentFulfilledEvent(
@@ -2058,7 +2051,6 @@ export class PaymentIntentAggregate {
 
     try {
       const paymentIntent = this._getPaymentIntent(paymentIntentId);
-      const stateBefore: PaymentIntentState = paymentIntent.state;
       const { finalized, inboundPayment } =
         paymentIntent.finalizeInboundPayment({ id: inboundPaymentId });
       if (!finalized) {
@@ -2091,7 +2083,9 @@ export class PaymentIntentAggregate {
           cmd.requestId
         )
       ];
-      if (stateBefore !== 'COMPLETED' && paymentIntent.state === 'COMPLETED') {
+      // Also when its client completed it before this packet was credited: the
+      // total reported then was too low.
+      if (paymentIntent.state === 'COMPLETED') {
         events.push(
           new PaymentIntentCompletedEvent(
             this._toCompletedPayload(paymentIntent.toObject()),
