@@ -406,7 +406,7 @@ services:
       - rhyza
 
   kafka-b:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     restart: unless-stopped
     environment:
       KAFKA_BROKER_ID: 1
@@ -440,7 +440,7 @@ services:
       - rhyza
 
   init-kafka-b:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     depends_on:
       kafka-b:
         condition: service_healthy

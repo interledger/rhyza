@@ -32,6 +32,7 @@ service PalGrpc {
 
   // ledger queries
   rpc GetLedgerAccounts(PbGetLedgerAccountsRequest) returns (PbGetLedgerAccountsResponse);
+  rpc GetLedgerAccountTotals(PbGetLedgerAccountTotalsRequest) returns (PbGetLedgerAccountTotalsResponse);
 
   // ledger liquidity management requests
   rpc ExecuteLedgerLiquidityManagementRequest(PbLedgerLiquidityManagementRequest) returns (PbLedgerLiquidityManagementResponse);
@@ -286,6 +287,31 @@ message PbLedgerAccount {
 
 message PbGetLedgerAccountsResponse{
   repeated PbLedgerAccount accounts = 1;
+}
+
+// Packet totals count the transactions between the clearing accounts asked
+// for, so ask for both of a peer's clearing accounts: asked alone, one has
+// none.
+message PbGetLedgerAccountTotalsRequest{
+  repeated string account_ids = 1;
+}
+
+// Amounts are exact, at amount_scale: the ledger's own scale, not the
+// account's display scale.
+message PbLedgerAccountTotals{
+  string account_id = 1;
+  string type = 2;
+  string asset_code = 3;
+  uint32 amount_scale = 4;
+  // credited less debited, pending reservations included
+  string balance = 5;
+  // delivered packets only
+  string packets_in = 6;
+  string packets_out = 7;
+}
+
+message PbGetLedgerAccountTotalsResponse{
+  repeated PbLedgerAccountTotals totals = 1;
 }
 
 // liquidity requests

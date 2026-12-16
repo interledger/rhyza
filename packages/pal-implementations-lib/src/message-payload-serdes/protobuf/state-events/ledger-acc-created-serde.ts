@@ -64,7 +64,8 @@ export class LedgerAccountsCreatedStateEventSerde extends ProtoBufBaseStateEvent
           assetDisplayScale: account.getAssetDisplayScale(),
           name: account.getName(),
           creditedAmount: account.getCreditedAmount(),
-          debitedAmount: account.getDebitedAmount()
+          debitedAmount: account.getDebitedAmount(),
+          peerId: account.hasPeerId() ? account.getPeerId() : undefined
         };
       })
     };

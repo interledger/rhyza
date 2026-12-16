@@ -19,6 +19,9 @@ import {
   HealthCheckResponse,
   HealthService,
   IlpGrpcService,
+  LateFulfill,
+  ListLateFulfillsRequest,
+  ListLateFulfillsResponse,
   ListPeersRequest,
   ListPeersResponse,
   Peer as PbPeer,
@@ -113,7 +116,8 @@ export class IlpServiceServer {
       createPeer: this._handleCreatePeer.bind(this),
       updatePeer: this._handleUpdatePeer.bind(this),
       getPeer: this._handleGetPeer.bind(this),
-      listPeers: this._handleListPeers.bind(this)
+      listPeers: this._handleListPeers.bind(this),
+      listLateFulfills: this._handleListLateFulfills.bind(this)
     });
   }
 
@@ -278,6 +282,46 @@ export class IlpServiceServer {
         peers.map((peer) => this._domainToPbPeer(peer))
       );
       callback(null, response);
+    } catch (err) {
+      callback({ code: grpc.status.INTERNAL, message: (err as Error).message });
+    }
+  }
+
+  private async _handleListLateFulfills(
+    call: ServerUnaryCall<ListLateFulfillsRequest, ListLateFulfillsResponse>,
+    callback: sendUnaryData<ListLateFulfillsResponse>
+  ): Promise<void> {
+    const peerId = call.request.getPeerId();
+    try {
+      if (!(await this._peerRepo.fetchById(peerId))) {
+        callback({
+          code: grpc.status.NOT_FOUND,
+          message: `Peer ${peerId} not found`
+        });
+        return;
+      }
+
+      const packets = await this._peerRepo.fetchLateFulfilledPackets(
+        peerId,
+        new Date(call.request.getSinceMs())
+      );
+      const lateFulfills: LateFulfill[] = [];
+      for (const packet of packets) {
+        if (packet.kind !== 'PAYMENT' || !packet.lateFulfilledAt) continue;
+        lateFulfills.push(
+          new LateFulfill()
+            // An outbound packet's id is the Request-Id its peer got. The
+            // correlation's own requestId is internal to Rhyza.
+            .setRequestId(packet.packetId)
+            // Only a packet sent before Rhyza stored amounts has none.
+            .setAmount(packet.amount ?? '')
+            .setFulfilledAtMs(packet.lateFulfilledAt.getTime())
+        );
+      }
+      callback(
+        null,
+        new ListLateFulfillsResponse().setLateFulfillsList(lateFulfills)
+      );
     } catch (err) {
       callback({ code: grpc.status.INTERNAL, message: (err as Error).message });
     }

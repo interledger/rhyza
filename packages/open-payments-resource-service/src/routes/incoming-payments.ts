@@ -17,9 +17,11 @@ import {
   RequestAction
 } from '../auth.js';
 import { AuthClient } from 'auth-client-lib';
+import { IJsonWebKey } from 'common-types-lib';
 import { components } from '../types/generated/resource-server-types.js';
 import { createStreamServer, generateStreamCredentials } from 'ilp-client-lib';
 import { randomUUID } from 'crypto';
+import { AddressExchange } from '../address-exchange.js';
 
 type StreamServer = ReturnType<typeof createStreamServer>;
 
@@ -30,6 +32,8 @@ interface IncomingPaymentRouteOptions extends FastifyPluginOptions {
   streamServer: StreamServer;
   openPaymentsUrl: string;
   openPaymentsAuthServiceUrl: string;
+  /** The address-exchange hook, when `ADDRESS_EXCHANGE_URL` is set. */
+  addressExchange?: AddressExchange | null;
 }
 
 function toIncomingPaymentDetails(
@@ -92,8 +96,30 @@ export async function incomingPaymentRoutes(
     authClient,
     streamServer,
     openPaymentsUrl,
-    openPaymentsAuthServiceUrl
+    openPaymentsAuthServiceUrl,
+    addressExchange
   } = opts;
+
+  /**
+   * The ILP address to hand the grant's client for an incoming payment:
+   * what the address-exchange hook gives, or the minted one when the hook
+   * is off or there is no client (a read without a token).
+   */
+  const ilpAddressFor = async (
+    client: string | IJsonWebKey | null,
+    minted: string,
+    asset: { assetCode: string; assetScale: number }
+  ): Promise<string> => {
+    if (!addressExchange || client === null) {
+      return minted;
+    }
+    return addressExchange({
+      client,
+      ilpAddress: minted,
+      assetCode: asset.assetCode,
+      assetScale: asset.assetScale
+    });
+  };
 
   const introspectionOpts = {
     authClient,
@@ -187,6 +213,11 @@ export async function incomingPaymentRoutes(
         assetCode: paymentIntent.assetCode,
         assetScale: paymentIntent.assetScale
       });
+      const ilpAddress = await ilpAddressFor(
+        request.grantClient,
+        streamCredentials.ilpAddress,
+        paymentIntent
+      );
 
       const response: components['schemas']['incoming-payment-with-access-token'] =
         {
@@ -194,7 +225,7 @@ export async function incomingPaymentRoutes(
           methods: [
             {
               type: 'ilp',
-              ilpAddress: streamCredentials.ilpAddress,
+              ilpAddress,
               sharedSecret: streamCredentials.sharedSecret
             }
           ]
@@ -259,6 +290,11 @@ export async function incomingPaymentRoutes(
       });
 
       if (request.grantAccess) {
+        const ilpAddress = await ilpAddressFor(
+          request.grantClient,
+          streamCredentials.ilpAddress,
+          paymentIntent
+        );
         const response: components['schemas']['incoming-payment-with-access-token'] =
           {
             ...toIncomingPaymentDetails(
@@ -269,7 +305,7 @@ export async function incomingPaymentRoutes(
             methods: [
               {
                 type: 'ilp',
-                ilpAddress: streamCredentials.ilpAddress,
+                ilpAddress,
                 sharedSecret: streamCredentials.sharedSecret
               }
             ]

@@ -6,6 +6,7 @@ service IlpGrpc {
   rpc GetPeer(GetPeerRequest) returns (GetPeerResponse);
   rpc ListPeers(ListPeersRequest) returns (ListPeersResponse);
   rpc UpdatePeer(UpdatePeerRequest) returns (UpdatePeerResponse);
+  rpc ListLateFulfills(ListLateFulfillsRequest) returns (ListLateFulfillsResponse);
 }
 
 /* 
@@ -67,4 +68,28 @@ message UpdatePeerRequest {
 
 message UpdatePeerResponse {
   Peer peer = 1;
+}
+
+/*
+Late Fulfill messages
+*/
+
+message ListLateFulfillsRequest {
+  string peer_id = 1;
+  // Epoch milliseconds, inclusive
+  int64 since_ms = 2;
+}
+
+// An outbound packet whose Fulfill was processed after its Prepare expired.
+message LateFulfill {
+  // The Request-Id the peer got with the Prepare
+  string request_id = 1;
+  // The Prepare's amount, as sent
+  string amount = 2;
+  int64 fulfilled_at_ms = 3;
+}
+
+message ListLateFulfillsResponse {
+  // Oldest first
+  repeated LateFulfill late_fulfills = 1;
 }

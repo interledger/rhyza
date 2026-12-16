@@ -27,6 +27,7 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         pbAccount.setAssetDisplayScale(a.assetDisplayScale);
         pbAccount.setDebitedAmount(a.debitedAmount);
         pbAccount.setCreditedAmount(a.creditedAmount);
+        if (a.peerId) pbAccount.setPeerId(a.peerId);
         return pbAccount;
       })
     );
@@ -73,7 +74,8 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         assetCode: acc.getAssetCode(),
         assetDisplayScale: acc.getAssetDisplayScale(),
         creditedAmount: acc.getCreditedAmount(),
-        debitedAmount: acc.getDebitedAmount()
+        debitedAmount: acc.getDebitedAmount(),
+        peerId: acc.hasPeerId() ? acc.getPeerId() : undefined
       };
     });
 

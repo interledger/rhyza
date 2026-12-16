@@ -42,6 +42,14 @@ services:
       OPEN_PAYMENTS_AUTH_SERVICE_URL: http://localhost:3003
       STREAM_SERVER_SECRET: cmFmaWtpLXYyLWRldi1zdHJlYW0tc2VjcmV0LTAwMDE
       ILP_ADDRESS: private.rhyza.a
+      # The address-exchange hook (Dassie connector, RZB-6): off unless
+      # ADDRESS_EXCHANGE_URL is set. With it set, ADDRESS_EXCHANGE_TOKEN is
+      # required; ADDRESS_EXCHANGE_TIMEOUT_MS defaults to 3000. No service
+      # here answers it: point it at the hook's host, for example one
+      # running on the Docker host.
+      # ADDRESS_EXCHANGE_URL: http://host.docker.internal:8081/v1/address-exchange
+      # ADDRESS_EXCHANGE_TOKEN: <token>
+      # ADDRESS_EXCHANGE_TIMEOUT_MS: 3000
     ports:
       - '3002:3002'
     depends_on:
@@ -423,7 +431,7 @@ services:
       - rhyza
 
   kafka:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     restart: unless-stopped
     environment:
       KAFKA_BROKER_ID: 1
@@ -470,7 +478,7 @@ services:
     profiles: [with-observability]
 
   init-kafka:
-    image: apache/kafka:4.0.0
+    image: apache/kafka:4.0.2
     depends_on:
       kafka:
         condition: service_healthy

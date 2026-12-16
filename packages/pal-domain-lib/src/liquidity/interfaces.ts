@@ -23,6 +23,14 @@ export interface ILedgerEventSourcingRepository {
   ): Promise<LedgerStateEvent[]>;
 }
 
+// What delivered packets have moved into and out of an account in total, at
+// the ledger's scale.
+export interface ILedgerAccountPacketTotals {
+  accountId: string;
+  packetsIn: string;
+  packetsOut: string;
+}
+
 export interface ILedgerReadSideRepository {
   getAllLedgerIds(): Promise<string[]>;
   storeLedgers(ledgers: ILedgerDto[]): Promise<void>;
@@ -32,4 +40,12 @@ export interface ILedgerReadSideRepository {
   fetchLedgerAccounts(ids: string[]): Promise<ILedgerAccountDto[]>;
 
   storeLedgerTransactions(transactions: ILedgerTransactionDto[]): Promise<void>;
+
+  // Takes clearing accounts. A delivered packet is the one transaction between
+  // a peer's two clearing accounts: a reservation, and the entry that voids
+  // it, go through the suspense account. Only transactions between accounts
+  // in `clearingAccountIds` count, so both of a peer's have to be there.
+  fetchPacketTotals(
+    clearingAccountIds: string[]
+  ): Promise<ILedgerAccountPacketTotals[]>;
 }

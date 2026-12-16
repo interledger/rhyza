@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@types/google-protobuf": "~3.15.12",
+    "ilp-client-lib": "workspace:*",
     "tsx": "^4.19.3"
   }
 }

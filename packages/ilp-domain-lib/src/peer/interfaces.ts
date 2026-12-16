@@ -31,6 +31,13 @@ export interface IPeer {
 export interface IPeerReader {
   fetchById(peerId: string): Promise<IPeer | undefined>;
   fetchAll(): Promise<IPeer[]>;
+  // Outbound payment packets of a peer whose Fulfill came after Rhyza had
+  // given up on the packet, expired or rejected (RZB-4), with lateFulfilledAt
+  // at or after `since`, oldest first.
+  fetchLateFulfilledPackets(
+    peerId: string,
+    since: Date
+  ): Promise<IPacketCorrelation[]>;
 }
 
 export interface IPeerStore extends IPeerReader {
@@ -39,12 +46,6 @@ export interface IPeerStore extends IPeerReader {
   fetchPacketById(packetId: string): Promise<IPacketCorrelation | undefined>;
   storePacket(packet: IPacketCorrelation): Promise<void>;
   updatePacket(packet: IPacketCorrelation): Promise<void>;
-  // Outbound payment packets of a peer whose Fulfill came late (RZB-4), with
-  // lateFulfilledAt at or after `since`, oldest first.
-  fetchLateFulfilledPackets(
-    peerId: string,
-    since: Date
-  ): Promise<IPacketCorrelation[]>;
   // An outgoing payment's send, by its payment id (RZB-2).
   fetchPaymentSend(paymentId: string): Promise<IPaymentSend | undefined>;
   savePaymentSend(send: IPaymentSend): Promise<void>;

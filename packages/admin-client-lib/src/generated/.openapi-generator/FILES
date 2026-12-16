@@ -33,6 +33,8 @@ models/GrantState.ts
 models/GrantsPage.ts
 models/Interaction.ts
 models/JsonWebKey.ts
+models/LateFulfill.ts
+models/LateFulfillsResponse.ts
 models/LiquidityDeposit.ts
 models/LiquidityDeposit200Response.ts
 models/PageInfo.ts
@@ -50,6 +52,8 @@ models/PaymentIntentState.ts
 models/PaymentIntentsPage.ts
 models/PaymentState.ts
 models/PaymentsPage.ts
+models/PeerAccountBalance.ts
+models/PeerBalances.ts
 models/PeerCreate.ts
 models/PeerCreateResponse.ts
 models/PeerHttp.ts
