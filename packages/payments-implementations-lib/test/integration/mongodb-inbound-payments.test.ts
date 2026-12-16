@@ -44,6 +44,7 @@ describe('MongoDbPaymentIntentRepo inbound payments', () => {
       state: 'VALIDATED',
       paymentIntentId: intentId,
       packetId: randomUUID(),
+      ledgerTransferId: randomUUID(),
       peerId: 'peer-1',
       peerAssetCode: 'USD',
       peerAssetScale: 2,
@@ -86,6 +87,22 @@ describe('MongoDbPaymentIntentRepo inbound payments', () => {
 
   test('reads back undefined, not null, when it named no stream', async () => {
     assert.equal((await roundTrip(undefined)).streamRef, undefined);
+  });
+
+  test('keeps the ledger transfer id from validation until the payment fails', async () => {
+    const { id, paymentIntentId, ledgerTransferId } =
+      await roundTrip(undefined);
+    assert.ok(ledgerTransferId);
+
+    await repo.storeFailedInboundPayments([
+      { inboundPayments: [{ id, state: 'FAILED', failReason: 'not sent' }] }
+    ]);
+
+    const [intent] = await repo.fetchByIdsWithPayments([paymentIntentId]);
+    const [stored] = intent.inboundPayments;
+    assert.equal(stored.state, 'FAILED');
+    assert.equal(stored.failReason, 'not sent');
+    assert.equal(stored.ledgerTransferId, ledgerTransferId);
   });
 
   // The driver hands back a stored bigint as a number unless told otherwise.
@@ -154,6 +171,7 @@ describe('MongoDbPaymentIntentRepo inbound payments', () => {
             state: 'VALIDATED',
             paymentIntentId: id,
             packetId: randomUUID(),
+            ledgerTransferId: randomUUID(),
             peerId: 'peer-1',
             peerAssetCode: 'USD',
             peerAssetScale: 2,
@@ -220,6 +238,7 @@ describe('MongoDbPaymentIntentRepo inbound payments', () => {
       intent.addInboundPayment({
         id: randomUUID(),
         packetId: randomUUID(),
+        ledgerTransferId: randomUUID(),
         peerId: 'peer-1',
         peerAssetCode: 'USD',
         peerAssetScale: 2,

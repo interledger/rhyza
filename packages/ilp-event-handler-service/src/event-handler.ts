@@ -20,9 +20,12 @@ import {
   RemoteQuoteCalculationFailedEvent,
   RemoteQuoteRequestedEvent,
   RemotePaymentPreparedEvent,
-  InboundPaymentFulfillableEvent,
-  InboundPaymentFailedEvent,
-  InboundPaymentValidationFailedEvent
+  InboundPaymentAcceptedEvent,
+  InboundPaymentValidationFailedEvent,
+  InboundPaymentReserveFailedEvent,
+  InboundPaymentAcceptFailedEvent,
+  InboundPaymentFulfillFailedEvent,
+  InboundPaymentStepFailedPayload
 } from 'payments-public-types-lib';
 import { PeerActivatedEvent, PeerDeactivatedEvent } from 'pal-public-types-lib';
 
@@ -129,11 +132,11 @@ export class IlpEventHandler {
           payload.requestId
         );
       }
-      case InboundPaymentFulfillableEvent.name: {
+      case InboundPaymentAcceptedEvent.name: {
         const payload =
-          message.payload as InboundPaymentFulfillableEvent['payload'];
+          message.payload as InboundPaymentAcceptedEvent['payload'];
         this._logger.debug(
-          `Inbound payment fulfillable for packet ${payload.packetId}; dispatching fulfillment`
+          `Inbound payment accepted for packet ${payload.packetId}; dispatching fulfillment`
         );
         return new FulfillInboundPaymentCmd({
           peerId: payload.peerId,
@@ -166,24 +169,20 @@ export class IlpEventHandler {
           overIncomingAmount: payload.overIncomingAmount
         });
       }
-      case InboundPaymentFailedEvent.name: {
-        const payload = message.payload as InboundPaymentFailedEvent['payload'];
-        if (!payload.packetId || !payload.peerId) {
-          this._logger.debug(
-            `InboundPaymentFailedEvent for ${payload.inboundPaymentId} missing packet/peer; skipping wire reject`
-          );
-          return undefined;
-        }
+      case InboundPaymentReserveFailedEvent.name:
+      case InboundPaymentAcceptFailedEvent.name:
+      case InboundPaymentFulfillFailedEvent.name: {
+        const payload = message.payload as InboundPaymentStepFailedPayload;
         this._logger.debug(
-          `Inbound payment failed for packet ${payload.packetId}; dispatching reject`
+          `${message.msgName} for packet ${payload.packetId}; dispatching reject`
         );
         return new RejectInboundPaymentCmd({
           peerId: payload.peerId,
           packetId: payload.packetId,
           paymentIntentId: payload.paymentIntentId,
           inboundPaymentId: payload.inboundPaymentId,
-          requestId: message.requestId ?? crypto.randomUUID(),
-          rejectMessage: payload.message
+          requestId: payload.requestId,
+          rejectMessage: payload.reason
         });
       }
       case PeerActivatedEvent.name: {

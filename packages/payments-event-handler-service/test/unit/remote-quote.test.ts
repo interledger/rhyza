@@ -4,7 +4,8 @@ import {
   IMessage,
   IMessageConsumer,
   IMessageProducer,
-  IMessageProducerAcks
+  IMessageProducerAcks,
+  NullLogger
 } from 'common-types-lib';
 import { ILPQuoteReceivedEvent } from 'ilp-domain-lib';
 import { CompleteRemoteQuoteCmd } from 'payments-domain-lib';
@@ -45,7 +46,7 @@ class MockConsumer implements IMessageConsumer {
 async function commandFor(event: IMessage): Promise<IMessage> {
   const consumer = new MockConsumer();
   const producer = new MockProducer();
-  await new PaymentsEventHandler(consumer, producer).start();
+  await new PaymentsEventHandler(consumer, producer, new NullLogger()).start();
   await consumer.deliver([event]);
   assert.equal(producer.sent.length, 1);
   return producer.sent[0];

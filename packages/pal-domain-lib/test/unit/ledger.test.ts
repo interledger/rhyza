@@ -2343,6 +2343,144 @@ test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer', async () =
   ]);
 });
 
+test('PAL Ledger Domain HighLevel API - Incoming - Reserve Transfer twice reserves once and confirms it twice', async () => {
+  // run setup commands
+  await aggregate.processCommands([
+    new CreateLedgerCmd({ id: EUR_LEDGER_ID }),
+    new CreateLedgerAccountForAssetCmd(EUR_LEDGER_ID, {
+      id: assetSystemAccId,
+      assetCode: EUR_LEDGER_ID
+    }),
+    new CreateLedgerAccountsForPeerCmd(EUR_LEDGER_ID, {
+      ...peerOneAccounts,
+      peerId: PEER_ONE_ID,
+      assetCode: EUR_LEDGER_ID
+    }),
+    // deposit
+    new DepositToPeerCmd({
+      requestId: '1',
+      peerId: PEER_ONE_ID,
+      assetCode: EUR_LEDGER_ID,
+      amount: DEPOSIT_AMOUNT.toString(),
+      amountScale: AMOUNT_SCALE
+    })
+  ]);
+
+  // run test
+  const reserve = () =>
+    new ReserveTransferCmd(EUR_LEDGER_ID, {
+      requestId: 'req3',
+      transferId: '1',
+      amount: AMOUNT.toString(),
+      amountScale: AMOUNT_SCALE,
+      peerId: PEER_ONE_ID,
+      transferDirection: 'INCOMING',
+      paymentIntentId: 'intent-1',
+      paymentId: 'payment-1'
+    });
+
+  const sentBefore = mockProducer.messages.length;
+  await aggregate.processCommands(reserve());
+  await aggregate.processCommands(reserve());
+
+  const reservedEvents = mockProducer.messages
+    .slice(sentBefore)
+    .filter((msg) => msg.msgName === LedgerIncomingTransferReservedEvent.name);
+  // the first confirmation may have been lost, and the payment waits for it
+  assert.deepEqual(
+    reservedEvents.map(
+      (msg) => (msg as LedgerIncomingTransferReservedEvent).payload
+    ),
+    Array(2).fill({
+      requestId: 'req3',
+      transferId: '1',
+      paymentIntentId: 'intent-1',
+      paymentId: 'payment-1'
+    })
+  );
+
+  assertAccountsBalances([
+    {
+      accId: peerOneAccounts.peerClearingAccId,
+      debitedBalance: AMOUNT,
+      creditedBalance: 0n
+    },
+    {
+      accId: peerOneAccounts.suspenseAccId,
+      debitedBalance: 0n,
+      creditedBalance: AMOUNT
+    }
+  ]);
+});
+
+test('PAL Ledger Domain HighLevel API - Incoming - Releasing one of two transfers leaves the other', async () => {
+  await aggregate.processCommands([
+    new CreateLedgerCmd({ id: EUR_LEDGER_ID }),
+    new CreateLedgerAccountForAssetCmd(EUR_LEDGER_ID, {
+      id: assetSystemAccId,
+      assetCode: EUR_LEDGER_ID
+    }),
+    new CreateLedgerAccountsForPeerCmd(EUR_LEDGER_ID, {
+      ...peerOneAccounts,
+      peerId: PEER_ONE_ID,
+      assetCode: EUR_LEDGER_ID
+    })
+  ]);
+  const transfer = (transferId: string) => ({
+    requestId: `req-${transferId}`,
+    transferId,
+    transferDirection: 'INCOMING' as const,
+    paymentIntentId: 'intent-1',
+    paymentId: `payment-${transferId}`
+  });
+  const reserve = (transferId: string, amount: bigint) =>
+    new ReserveTransferCmd(EUR_LEDGER_ID, {
+      ...transfer(transferId),
+      amount: amount.toString(),
+      amountScale: AMOUNT_SCALE,
+      peerId: PEER_ONE_ID
+    });
+  const release = (transferId: string) =>
+    new RejectTransferCmd(EUR_LEDGER_ID, transfer(transferId));
+  // Both reservations are undone, then the 400 moves: the peer's clearing
+  // account is down by 400, and nothing is held.
+  const expected = [
+    {
+      accId: peerOneAccounts.peerClearingAccId,
+      debitedBalance: 1400n,
+      creditedBalance: 1000n
+    },
+    {
+      accId: peerOneAccounts.suspenseAccId,
+      debitedBalance: 1000n,
+      creditedBalance: 1000n
+    }
+  ];
+
+  await aggregate.processCommands([
+    reserve('a', 400n),
+    reserve('b', 600n),
+    release('b'),
+    new CommitTransferCmd(EUR_LEDGER_ID, transfer('a'))
+  ]);
+  assertAccountsBalances(expected);
+
+  const sentBefore = mockProducer.messages.length;
+  await aggregate.processCommands(release('b'));
+
+  assertAccountsBalances(expected);
+  assert.deepEqual(
+    mockProducer.messages.slice(sentBefore).map((msg) => msg.msgName),
+    [LedgerIncomingTransferRejectFailedEvent.name]
+  );
+  // It says the transfer is no longer pending, so Payments can tell a
+  // replay from a reservation that is still held.
+  assert.equal(
+    (mockProducer.messages.at(-1) as DomainEvent).payload.notFound,
+    'PENDING'
+  );
+});
+
 test('PAL Ledger Domain HighLevel API - Incoming - Withdraw Peer liquidity', async () => {
   // run setup commands
   await aggregate.processCommands([
