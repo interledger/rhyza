@@ -1,5 +1,7 @@
 # Remote Outgoing Payment - Receiving
 
+Funds are reserved, then the fulfill is sent, then the reservation is committed. The inbound payment moves `VALIDATED` → `ACCEPTED` → `FULFILLED` → `FINALIZED`, or to `FAILED` from any step before the fulfill.
+
 ```mermaid
 sequenceDiagram
 	autonumber
@@ -19,7 +21,7 @@ sequenceDiagram
 
     PBC -->> ILPBC: Read ILPPaymentReceivedEvent
     PBC ->> PBC: Fetch payment intent
-    PBC ->> PBC: Validate & persist payment
+    PBC ->> PBC: Validate & persist payment (VALIDATED)<br>with a new ledger transfer id
 
     opt Packet would pass the incomingAmount
     PBC ->> PBC: Publish InboundPaymentValidationFailedEvent
@@ -31,38 +33,49 @@ sequenceDiagram
     PBC ->> PBC: Publish InboundPaymentValidatedEvent
 
     PAL -->> PBC: Read InboundPaymentValidatedEvent
-    PAL ->> PAL: Check liquidity & reserve
+    PAL ->> PAL: Reserve funds under the ledger transfer id
     PAL ->> PAL: Publish LedgerIncomingTransferReservedEvent
 
-    PBC -->> PAL: Read LedgerIncomingTransferReservedEvent
-    PBC ->> PBC: Mark payment as pending acceptance
-    PBC ->> PBC: Publish inbound payment acceptance started event
+    alt Reserve failed
+    PAL ->> PAL: Publish LedgerIncomingTransferInsufficientFundsErrorEvent/<br>LedgerIncomingTransferReserveFailedEvent
+    PBC -->> PAL: Read reserve failure
+    PBC ->> PBC: Mark payment as failed
+    PBC ->> PBC: Publish InboundPaymentReserveFailedEvent
+    ILPBC -->> PBC: Read InboundPaymentReserveFailedEvent
+    ILPBC ->> Peer: Reject packet
+    end
 
-    NBC -->> PBC: Read inbound payment acceptance started event
-    NBC ->> ASE: Notify of inbound payment
-    ASE ->> AAPI: Accept payment
-    AAPI ->> PBC: Accept payment
-    PBC ->> PBC: Mark payment as accepted
+    PBC -->> PAL: Read LedgerIncomingTransferReservedEvent
+    Note over PBC, ASE: Accepted automatically for now. Design: mark pending acceptance,<br>notify the ASE via Notifications, ASE accepts through the Admin API.
+    PBC ->> PBC: Mark payment as accepted (ACCEPTED)
     PBC ->> PBC: Publish InboundPaymentAcceptedEvent
 
-    PAL -->> PBC: Read InboundPaymentAcceptedEvent
-    PAL ->> PAL: Finalize liquidity transfer
-    PAL ->> PAL: Publish LedgerIncomingTransferCommittedEvent
+    alt Intent no longer CREATED, or packet expires within 1s
+    PBC ->> PBC: Mark payment as failed
+    PBC ->> PBC: Publish InboundPaymentAcceptFailedEvent
+    par
+    ILPBC -->> PBC: Read InboundPaymentAcceptFailedEvent
+    ILPBC ->> Peer: Reject packet
+    and
+    PAL -->> PBC: Read InboundPaymentAcceptFailedEvent
+    PAL ->> PAL: Void reservation
+    end
+    end
 
-    PBC -->> PAL: Read LedgerIncomingTransferCommittedEvent
-
-
-
-    PBC ->> PBC: Mark payment as fulfillable
-    PBC ->> PBC: Publish InboundPaymentFulfillableEvent
-    ILPBC -->> PBC: Read InboundPaymentFulfillableEvent
+    ILPBC -->> PBC: Read InboundPaymentAcceptedEvent
     ILPBC ->> ILPBC: Create fulfillment
     ILPBC ->> Peer: Return fulfillment
 
     alt Fulfilled payment
     ILPBC ->> ILPBC: Publish ILPPaymentFulfillmentSentEvent
     PBC -->> ILPBC: Read ILPPaymentFulfillmentSentEvent
-    PBC ->> PBC: Mark payment as finalized
+    PBC ->> PBC: Mark payment as fulfilled (FULFILLED)
+    PBC ->> PBC: Publish InboundPaymentFulfilledEvent
+    PAL -->> PBC: Read InboundPaymentFulfilledEvent
+    PAL ->> PAL: Commit reservation
+    PAL ->> PAL: Publish LedgerIncomingTransferCommittedEvent
+    PBC -->> PAL: Read LedgerIncomingTransferCommittedEvent
+    PBC ->> PBC: Mark payment as finalized (FINALIZED)<br>& credit the payment intent
     PBC ->> PBC: Publish InboundPaymentFinalizedEvent
     NBC -->> PBC: Read InboundPaymentFinalizedEvent
     NBC ->> ASE: Notify of finalized inbound payment
@@ -72,14 +85,24 @@ sequenceDiagram
     ILPBC ->> ILPBC: Publish ILPPaymentFulfillmentFailedEvent
     PBC -->> ILPBC: Read ILPPaymentFulfillmentFailedEvent
     PBC ->> PBC: Mark payment as failed
-    PBC ->> PBC: Publish InboundPaymentFailedEvent
+    PBC ->> PBC: Publish InboundPaymentFulfillFailedEvent
     par
-    PAL -->> PBC: Read InboundPaymentFailedEvent
-    PAL ->> PAL: Return/refund liquidity
-    PAL ->> PAL: Publish LedgerIncomingTransferRefundedEvent
+    PAL -->> PBC: Read InboundPaymentFulfillFailedEvent
+    PAL ->> PAL: Void reservation
     and
-    NBC -->> PBC: Read InboundPaymentFailedEvent
+    ILPBC -->> PBC: Read InboundPaymentFulfillFailedEvent
+    ILPBC ->> Peer: Reject packet
+    and
+    NBC -->> PBC: Read InboundPaymentFulfillFailedEvent
     NBC ->> ASE: Notify of failed inbound payment
     end
     end
 ```
+
+- Payments creates the ledger transfer id at validation, so a payment that fails while its reservation is in flight can still be voided. PAL ignores a reserve for a transfer id it already holds.
+- PAL commands are keyed by asset code and payment events by payment intent, so PAL always handles the reserve before a void for the same payment. A reserve that lands after the payment failed is voided; the late accept is ignored.
+- Payments commands for a step that already happened do nothing. ILP reports a fulfill command delivered twice as sent again, so the money of a fulfilled packet is never released.
+- `ACCEPTED` counts as received in the stream's totals, because the fulfill that goes out next reports them.
+- A payment that fails validation for another reason than `incomingAmount` gets no reject yet (RHY-215).
+- If the commit fails after the fulfill went out, Payments logs an error for reconciliation and the payment stays `FULFILLED`. Nothing reconciles it automatically yet.
+- Notifications reacting to inbound payment events is not implemented yet.
