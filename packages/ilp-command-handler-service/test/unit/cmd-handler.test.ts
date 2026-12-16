@@ -14,7 +14,8 @@ import {
   ConnectionCloseFrame,
   ErrorCode,
   IlpPacketType,
-  Packet
+  Packet,
+  StreamMaxMoneyFrame
 } from 'ilp-protocol-stream/dist/src/packet.js';
 import {
   ActivatePeerCmd,
@@ -2409,6 +2410,184 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
     assert.equal(confirmed.payload.destinationAmount, '35');
     assert.equal(packets(started).length, 1);
+  });
+
+  // RZB-2, RZB-3: the receiver's Receive Max. A reply reports the room for
+  // the sender's stream in StreamMaxMoney; `arrived` is what the receiver
+  // says it got, in its own units.
+  function replyWithRoom(
+    started: Started,
+    dispatch: DispatchPreparePacketCmd,
+    room: { arrived: string; receiveMax: string; totalReceived: string },
+    encode: typeof encodeStreamFulfillReply
+  ): string {
+    const data = encode({
+      sharedSecret: started.credentials.sharedSecret,
+      prepareData: Buffer.from(dispatch.payload.data as string, 'base64'),
+      prepareAmount: room.arrived,
+      assetCode: 'USD',
+      assetScale: 9,
+      maxMoney: new StreamMaxMoneyFrame(1, room.receiveMax, room.totalReceived)
+    });
+    assert.ok(data);
+    return data.toString('base64');
+  }
+
+  async function fulfillWithRoom(
+    started: Started,
+    dispatch: DispatchPreparePacketCmd,
+    room: { arrived: string; receiveMax: string; totalReceived: string }
+  ) {
+    const cmd = fulfillOf(started, dispatch);
+    cmd.payload.data = replyWithRoom(
+      started,
+      dispatch,
+      room,
+      encodeStreamFulfillReply
+    );
+    await started.consumer.deliver([cmd]);
+  }
+
+  async function refuseForRoom(
+    started: Started,
+    dispatch: DispatchPreparePacketCmd,
+    room: { arrived: string; receiveMax: string; totalReceived: string }
+  ) {
+    await reject(
+      started,
+      dispatch,
+      'F99',
+      replyWithRoom(started, dispatch, room, encodeStreamQuoteReply)
+    );
+  }
+
+  test('a packet is sized down to the room the receiver reports', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 40n)
+    );
+    // 40 arrived as 40; the receiver takes 50 in all and has 40, so 10 left.
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '40',
+      receiveMax: '50',
+      totalReceived: '40'
+    });
+    assert.equal(latest(started).payload.amount, '10');
+    assert.equal(outcome(started), undefined);
+  });
+
+  test('the room is converted at the rate the replies showed, to the most that fits', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 10n)
+    );
+    // 10 arrived as 20, and 7 is left: 3 arrives as 6, 4 would be 8.
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '20',
+      receiveMax: '27',
+      totalReceived: '20'
+    });
+    assert.equal(latest(started).payload.amount, '3');
+  });
+
+  test('with no room left the payment ends with what it sent', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 40n)
+    );
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '40',
+      receiveMax: '40',
+      totalReceived: '40'
+    });
+
+    assert.equal(
+      packets(started).length,
+      2,
+      'no packet after the room ran out'
+    );
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '40');
+  });
+
+  test('a packet refused with F99 for less room goes again within it, and the payment carries on', async () => {
+    const started = await startPayment({ amount: '35' });
+    // Something else took from the incoming payment: 20 is left, not 35.
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '50',
+      totalReceived: '30'
+    });
+    assert.equal(outcome(started), undefined, 'the refusal does not end it');
+
+    const next = latest(started);
+    assert.equal(next.payload.amount, '20');
+    assert.equal(streamOf(started, next).sequence, '2');
+    await fulfillWithRoom(started, next, {
+      arrived: '20',
+      receiveMax: '50',
+      totalReceived: '50'
+    });
+
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '20');
+    assert.equal(packets(started).length, 2);
+  });
+
+  test('a packet refused with F99 and no room at all ends the payment with what it sent', async () => {
+    const started = await startPayment({ amount: '35' });
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '50',
+      totalReceived: '50'
+    });
+
+    assert.equal(packets(started).length, 1);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '0');
+  });
+
+  test('an F99 whose packet fit the room it reports still ends the payment', async () => {
+    const started = await startPayment({ amount: '35' });
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '50',
+      totalReceived: '0'
+    });
+
+    assert.equal(packets(started).length, 1);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.rejectCode, 'F99');
+  });
+
+  test('a receiver whose room keeps falling ends the payment after a few refusals', async () => {
+    const started = await startPayment({ amount: '100' });
+    for (const totalReceived of ['10', '20', '30', '40']) {
+      const packet = latest(started);
+      await refuseForRoom(started, packet, {
+        arrived: packet.payload.amount,
+        receiveMax: '100',
+        totalReceived: String(Number(totalReceived) + 50)
+      });
+    }
+
+    assert.equal(packets(started).length, 4);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.rejectCode, 'F99');
   });
 });
 

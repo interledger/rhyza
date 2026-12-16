@@ -5,8 +5,11 @@ import {
   endSend,
   limitPacketSize,
   nextPacket,
+  receiverIsFull,
   recordPacketFulfilled,
-  recordPacketSent
+  recordPacketSent,
+  recordReply,
+  refusedForRoom
 } from '../../src/send';
 
 function send(overrides: Partial<IPaymentSend> = {}): IPaymentSend {
@@ -104,5 +107,94 @@ describe('a payment send', () => {
     const ended = endSend(send(), 'FAILED');
     assert.equal(ended.state, 'FAILED');
     assert.equal(ended.sharedSecret, undefined);
+  });
+});
+
+// RZB-2, RZB-3: the receiver's room, Receive Max less Total Received, in
+// its units, converted to the sender's at the best rate a reply showed.
+describe("a payment send and the receiver's room", () => {
+  const room = (receiveMax: string, totalReceived: string) => ({
+    receiveMax,
+    totalReceived
+  });
+
+  it('sends as before until a reply reports a room', () => {
+    assert.equal(nextPacket(send())?.amount, 350n);
+    assert.equal(receiverIsFull(send()), false);
+  });
+
+  it('caps a packet at the room, at the rate the reply showed', () => {
+    // 100 arrived as 50: 40 of room takes 81, which arrives as 40.
+    const replied = recordReply(send(), 100n, {
+      prepareAmount: '50',
+      ...room('90', '50')
+    });
+    assert.equal(nextPacket(replied)?.amount, 81n);
+  });
+
+  it('converts the room to the most that arrives within it, never less', () => {
+    // 10 arrived as 20; 7 of room: 3 arrives as 6, 4 as 8.
+    const replied = recordReply(send(), 10n, {
+      prepareAmount: '20',
+      ...room('7', '0')
+    });
+    assert.equal(nextPacket(replied)?.amount, 3n);
+  });
+
+  it('takes the latest room, even when it fell', () => {
+    const wide = recordReply(send(), 100n, {
+      prepareAmount: '100',
+      ...room('300', '0')
+    });
+    const narrow = recordReply(wide, 100n, room('300', '280'));
+    assert.equal(nextPacket(narrow)?.amount, 20n);
+  });
+
+  it('keeps the best rate a reply showed', () => {
+    const good = recordReply(send(), 10n, {
+      prepareAmount: '20',
+      ...room('1000', '0')
+    });
+    const worse = recordReply(good, 10n, { prepareAmount: '10' });
+    assert.deepEqual(worse.expectedRate, {
+      sourceAmount: '10',
+      destinationAmount: '20'
+    });
+  });
+
+  it('is full once the room takes less than one unit of the sender', () => {
+    // 1 arrives as 2, and 1 of room is left.
+    const nearly = recordReply(send(), 10n, {
+      prepareAmount: '20',
+      ...room('21', '20')
+    });
+    assert.equal(receiverIsFull(nearly), true);
+    const none = recordReply(send(), 10n, {
+      prepareAmount: '10',
+      ...room('20', '25')
+    });
+    assert.equal(none.receiveRoom, '0');
+    assert.equal(receiverIsFull(none), true);
+  });
+
+  it('reads a refusal as for room only when what arrived passed it', () => {
+    assert.equal(
+      refusedForRoom({ prepareAmount: '35', ...room('50', '30') }),
+      true
+    );
+    assert.equal(
+      refusedForRoom({ prepareAmount: '20', ...room('50', '30') }),
+      false
+    );
+    assert.equal(refusedForRoom({ prepareAmount: '35' }), false);
+  });
+
+  it('counts resends for room from the last fulfilled packet', () => {
+    const fulfilled = recordPacketFulfilled(
+      { ...send(), resentForRoom: 2 },
+      10n,
+      10n
+    );
+    assert.equal(fulfilled.resentForRoom, 0);
   });
 });
