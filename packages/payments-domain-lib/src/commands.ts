@@ -215,6 +215,9 @@ export type CompleteRemoteQuoteCmdPayload = {
   quoteId: string;
   paymentIntentId: string;
   receiveAmountValue: string;
+  // The amount of the probe that was answered, in the peer's units, when it
+  // differs from the one the quote started with (after an F08, RZB-2).
+  probeSourceAmount?: string;
 };
 
 export class CompleteRemoteQuoteCmd extends PaymentIntentCommand {

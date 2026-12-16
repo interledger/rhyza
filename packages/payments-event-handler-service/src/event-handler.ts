@@ -78,13 +78,14 @@ export class PaymentsEventHandler {
   private async _handleEvent(message: IMessage): Promise<void> {
     switch (message.msgName) {
       case ILPQuoteReceivedEvent.name: {
-        const { quoteId, paymentIntentId, destinationAmount } =
+        const { quoteId, paymentIntentId, destinationAmount, sourceAmount } =
           message.payload as ILPQuoteReceivedEvent['payload'];
         const cmd = new CompleteRemoteQuoteCmd(
           {
             quoteId,
             paymentIntentId,
-            receiveAmountValue: destinationAmount
+            receiveAmountValue: destinationAmount,
+            probeSourceAmount: sourceAmount
           },
           // TODO: requestId required - remove fallback when provided by ILP
           message.requestId ?? ''

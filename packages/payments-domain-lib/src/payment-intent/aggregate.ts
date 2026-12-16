@@ -944,7 +944,8 @@ export class PaymentIntentAggregate {
     this._logger.debug(
       `handleCompleteRemoteQuoteCommand — quoteId: ${cmd.payload.quoteId} paymentIntentId: ${cmd.payload.paymentIntentId}`
     );
-    const { quoteId, paymentIntentId, receiveAmountValue } = cmd.payload;
+    const { quoteId, paymentIntentId, receiveAmountValue, probeSourceAmount } =
+      cmd.payload;
 
     try {
       const paymentIntentObj = this.paymentIntentMap.get(paymentIntentId);
@@ -997,6 +998,10 @@ export class PaymentIntentAggregate {
       const completedQuote = paymentIntent.completeRemoteQuote({
         id: quoteId,
         receiveAmountValue: BigInt(receiveAmountValue),
+        probeSourceAmount:
+          probeSourceAmount !== undefined
+            ? BigInt(probeSourceAmount)
+            : undefined,
         fxRate
       });
 

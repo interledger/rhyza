@@ -123,7 +123,8 @@ export class IlpEventHandler {
             assetCode: payload.assetCode,
             assetScale: payload.assetScale,
             expiresAt: payload.expiresAt,
-            sharedSecret: payload.sharedSecret
+            sharedSecret: payload.sharedSecret,
+            minDestinationAmount: payload.receiveAmount ?? undefined
           },
           payload.requestId
         );

@@ -21,9 +21,15 @@ import {
   IPacketCorrelation,
   IPeeringClient,
   InboundPrepareSnapshot,
-  PacketCorrelation
+  PacketCorrelation,
+  QuoteProbe
 } from '../packet';
 import { PacketNotFound } from '../packet/errors';
+import {
+  REJECT_CODE_AMOUNT_TOO_LARGE,
+  amountWithinLimit,
+  decodeAmountTooLargeData
+} from '../packet/amount-too-large';
 import {
   decodeStreamReply,
   encodeOutgoingStreamPrepare,
@@ -74,6 +80,9 @@ const REJECT_CODE_INTERNAL = 'T00';
 const REJECT_CODE_UNEXPECTED_PAYMENT = 'F06';
 const REJECT_CODE_INVALID_AMOUNT = 'F03';
 const REJECT_CODE_TRANSFER_TIMED_OUT = 'R00';
+// Each F08 names a smaller amount, so a few rounds reach any limit a path
+// sets; a path that keeps refusing gets the quote failed instead.
+const MAX_PROBE_RETRIES_AFTER_F08 = 3;
 
 function isIncomingMoney(
   reply: IncomingMoney | { code?: string; fulfillment?: Buffer }
@@ -363,6 +372,38 @@ export class IlpPeerAggregate {
       ];
     }
 
+    await this.sendProbe({
+      peerId: peer.peerId,
+      paymentIntentId: payload.paymentIntentId,
+      quoteId: payload.quoteId,
+      requestId: cmd.requestId,
+      sharedSecret: payload.sharedSecret,
+      probe: {
+        destinationIlpAddress: payload.destinationIlpAddress,
+        sourceAmount: payload.sourceAmount,
+        sourceAssetCode: payload.sourceAssetCode,
+        sourceAssetScale: payload.sourceAssetScale,
+        retries: 0
+      }
+    });
+
+    return [];
+  }
+
+  private async sendProbe(args: {
+    peerId: string;
+    paymentIntentId: string;
+    quoteId: string;
+    requestId: string;
+    sharedSecret: string;
+    probe: QuoteProbe;
+  }): Promise<void> {
+    const { peerId, paymentIntentId, quoteId, requestId, probe } = args;
+    const sharedSecret = parseSharedSecret(args.sharedSecret);
+    if (!sharedSecret) {
+      throw new Error('missing STREAM shared secret');
+    }
+
     const packetId = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 30_000);
     // A probe cannot be fulfilled, so it asserts no minimum: we are asking
@@ -376,30 +417,67 @@ export class IlpPeerAggregate {
 
     const correlation = PacketCorrelation.createQuote({
       packetId,
-      peerId: peer.peerId,
-      paymentIntentId: payload.paymentIntentId,
+      peerId,
+      paymentIntentId,
       expiresAt,
-      quoteId: payload.quoteId,
-      requestId: cmd.requestId,
-      sharedSecret: payload.sharedSecret
+      quoteId,
+      requestId,
+      sharedSecret: args.sharedSecret,
+      probe
     });
     await this.peerRepo.storePacket(correlation.toObject());
 
     await this.peeringClient.dispatch({
       type: 'QUOTE',
-      peerId: peer.peerId,
+      peerId,
       packetId,
-      paymentIntentId: payload.paymentIntentId,
-      quoteId: payload.quoteId,
-      destinationIlpAddress: payload.destinationIlpAddress,
-      sourceAmount: payload.sourceAmount,
-      sourceAssetCode: payload.sourceAssetCode,
-      sourceAssetScale: payload.sourceAssetScale,
+      paymentIntentId,
+      quoteId,
+      destinationIlpAddress: probe.destinationIlpAddress,
+      sourceAmount: probe.sourceAmount,
+      sourceAssetCode: probe.sourceAssetCode,
+      sourceAssetScale: probe.sourceAssetScale,
       expiresAt: expiresAt.toISOString(),
       data: encoded.data.toString('base64')
     });
+  }
 
-    return [];
+  // A probe refused with F08 is sent again at the amount the F08 names, so a
+  // peer that limits packet size still gives us a rate (RZB-2). Returns
+  // false when there is nothing smaller to try, or no retries left.
+  private async retryProbeWithinLimit(
+    stored: IPacketCorrelation,
+    sharedSecret: string | undefined,
+    payload: ProcessRejectPacketCmd['payload']
+  ): Promise<boolean> {
+    if (
+      stored.kind !== 'QUOTE' ||
+      !stored.probe ||
+      !sharedSecret ||
+      payload.rejectCode !== REJECT_CODE_AMOUNT_TOO_LARGE ||
+      !payload.data ||
+      stored.probe.retries >= MAX_PROBE_RETRIES_AFTER_F08
+    ) {
+      return false;
+    }
+    const limit = decodeAmountTooLargeData(Buffer.from(payload.data, 'base64'));
+    const next =
+      limit && amountWithinLimit(BigInt(stored.probe.sourceAmount), limit);
+    if (!next) return false;
+
+    await this.sendProbe({
+      peerId: stored.peerId,
+      paymentIntentId: stored.paymentIntentId,
+      quoteId: stored.quoteId,
+      requestId: stored.requestId,
+      sharedSecret,
+      probe: {
+        ...stored.probe,
+        sourceAmount: next.toString(),
+        retries: stored.probe.retries + 1
+      }
+    });
+    return true;
   }
 
   private async handleStartRemotePayment(
@@ -441,13 +519,12 @@ export class IlpPeerAggregate {
     }
 
     const packetId = crypto.randomUUID();
-    // Both sides of a direct peer link settle in the same peering asset, so
-    // the amount we send is the amount that arrives and doubles as the floor.
-    // That equality breaks the moment a hop applies FX — a multi-hop path or
-    // slippage policy has to supply a real minimum here instead.
+    // The receiver must get at least the packet's amount at the probed rate,
+    // in its own asset (RZB-2). Without a quote there is no rate, so the floor
+    // stays the amount sent, which holds only on a same-asset direct link.
     const encoded = encodeOutgoingStreamPrepare({
       sharedSecret,
-      minDestinationAmount: payload.amount
+      minDestinationAmount: payload.minDestinationAmount ?? payload.amount
     });
 
     const correlation = PacketCorrelation.createPayment({
@@ -1040,6 +1117,13 @@ export class IlpPeerAggregate {
       .toObject();
     await this.peerRepo.updatePacket(transitioned);
 
+    if (
+      transitioned.kind === 'QUOTE' &&
+      (await this.retryProbeWithinLimit(stored, quoteSecret, payload))
+    ) {
+      return [];
+    }
+
     if (transitioned.kind === 'QUOTE') {
       const streamReply =
         payload.data && quoteSecret
@@ -1065,7 +1149,8 @@ export class IlpPeerAggregate {
               peerId: transitioned.peerId,
               paymentIntentId: transitioned.paymentIntentId,
               quoteId: transitioned.quoteId,
-              destinationAmount
+              destinationAmount,
+              sourceAmount: transitioned.probe?.sourceAmount
             },
             transitioned.requestId
           )

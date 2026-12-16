@@ -1522,6 +1522,275 @@ describe('IlpCommandHandler — remote quote sending', () => {
   });
 });
 
+// RZB-2: a peer that limits packet size refuses a probe with F08, and the
+// sender probes again at the amount the F08 names.
+function amountTooLargeData(received: bigint, maximum: bigint): string {
+  const data = Buffer.alloc(16);
+  data.writeBigUInt64BE(received, 0);
+  data.writeBigUInt64BE(maximum, 8);
+  return data.toString('base64');
+}
+
+function probeDispatches(producer: MockProducer): DispatchPreparePacketCmd[] {
+  return producer.sent.filter(
+    (m) => m.msgName === DispatchPreparePacketCmd.name
+  ) as DispatchPreparePacketCmd[];
+}
+
+function rejectWithF08(
+  packetId: string,
+  data: string | undefined
+): ProcessRejectPacketCmd {
+  return new ProcessRejectPacketCmd({
+    peerId: 'peer-1',
+    paymentIntentId: 'intent-1',
+    packetId,
+    rejectCode: 'F08',
+    rejectMessage: 'packet too large',
+    rejectedAt: new Date().toISOString(),
+    data
+  });
+}
+
+function answerProbe(
+  dispatch: DispatchPreparePacketCmd,
+  prepareAmount: string
+): ProcessRejectPacketCmd {
+  const replyData = encodeStreamQuoteReply({
+    sharedSecret: Buffer.from(TEST_QUOTE_SECRET, 'base64url'),
+    prepareData: Buffer.from(dispatch.payload.data as string, 'base64'),
+    prepareAmount
+  });
+  assert.ok(replyData);
+  return new ProcessRejectPacketCmd({
+    peerId: 'peer-1',
+    paymentIntentId: 'intent-1',
+    packetId: dispatch.payload.packetId,
+    rejectCode: 'F99',
+    rejectMessage: 'quote response',
+    rejectedAt: new Date().toISOString(),
+    data: replyData!.toString('base64')
+  });
+}
+
+describe('IlpCommandHandler — a probe refused with F08 (RZB-2)', () => {
+  test('is sent again at the amount the F08 names, and the answer carries that amount', async () => {
+    const { producer, consumer } = await startedHandler();
+    await consumer.deliver([startQuote()]);
+    const [first] = probeDispatches(producer);
+    assert.equal(first.payload.amount, '100');
+
+    // The peer received 1000 of its units for our 100 and takes at most 100.
+    await consumer.deliver([
+      rejectWithF08(first.payload.packetId, amountTooLargeData(1000n, 100n))
+    ]);
+
+    const dispatches = probeDispatches(producer);
+    assert.equal(dispatches.length, 2, 'expected a second probe');
+    const second = dispatches[1];
+    assert.equal(second.payload.amount, '10');
+    assert.equal(second.payload.paymentIntentId, 'intent-1');
+    assert.notEqual(second.payload.packetId, first.payload.packetId);
+    assert.equal(
+      producer.sent.some((m) => m.msgName === ILPQuoteFailedEvent.name),
+      false,
+      'an F08 with a smaller amount must not fail the quote'
+    );
+
+    await consumer.deliver([answerProbe(second, '9')]);
+    const received = producer.sent.find(
+      (m) => m.msgName === ILPQuoteReceivedEvent.name
+    ) as ILPQuoteReceivedEvent;
+    assert.ok(received, 'expected a ILPQuoteReceivedEvent');
+    assert.equal(received.payload.destinationAmount, '9');
+    assert.equal(received.payload.sourceAmount, '10');
+    assert.equal(received.requestId, 'req-1');
+  });
+
+  test('a probe answered at once carries its own amount', async () => {
+    const { producer, consumer } = await startedHandler();
+    await consumer.deliver([startQuote()]);
+    await consumer.deliver([answerProbe(probeDispatches(producer)[0], '95')]);
+    const received = producer.sent.find(
+      (m) => m.msgName === ILPQuoteReceivedEvent.name
+    ) as ILPQuoteReceivedEvent;
+    assert.equal(received.payload.sourceAmount, '100');
+  });
+
+  test('the retry keeps the STREAM secret, and the old probe keeps none', async () => {
+    const { producer, consumer, repo } = await startedHandler();
+    await consumer.deliver([startQuote()]);
+    const [first] = probeDispatches(producer);
+    await consumer.deliver([
+      rejectWithF08(first.payload.packetId, amountTooLargeData(100n, 10n))
+    ]);
+    const second = probeDispatches(producer)[1];
+
+    const old = await repo.fetchPacketById(first.payload.packetId);
+    assert.equal(old?.state, 'REJECTED');
+    assert.equal(old?.sharedSecret, undefined);
+    const pending = await repo.fetchPacketById(second.payload.packetId);
+    assert.equal(pending?.state, 'PENDING');
+    assert.equal(pending?.sharedSecret, TEST_QUOTE_SECRET);
+    assert.equal(pending?.kind === 'QUOTE' && pending.quoteId, 'quote-1');
+    assert.equal(pending?.requestId, 'req-1');
+  });
+
+  for (const [name, data] of [
+    ['without data', undefined],
+    ['with data too short to read', Buffer.alloc(8).toString('base64')],
+    ['naming no smaller amount', amountTooLargeData(100n, 100n)],
+    ['naming nothing at all', amountTooLargeData(0n, 0n)],
+    ['naming an amount that rounds to zero', amountTooLargeData(1000n, 1n)]
+  ] as const) {
+    test(`fails the quote when the F08 comes ${name}`, async () => {
+      const { producer, consumer } = await startedHandler();
+      await consumer.deliver([startQuote()]);
+      await consumer.deliver([
+        rejectWithF08(dispatchedPacketId(producer), data)
+      ]);
+
+      assert.equal(probeDispatches(producer).length, 1, 'no second probe');
+      const failed = producer.sent.find(
+        (m) => m.msgName === ILPQuoteFailedEvent.name
+      ) as ILPQuoteFailedEvent;
+      assert.ok(failed, 'expected a ILPQuoteFailedEvent');
+      assert.equal(failed.payload.rejectCode, 'F08');
+    });
+  }
+
+  test('gives up after three probes sent again', async () => {
+    const { producer, consumer } = await startedHandler();
+    await consumer.deliver([
+      new StartRemoteQuoteCmd(
+        { ...startQuote().payload, sourceAmount: '1000000' },
+        'req-1'
+      )
+    ]);
+    for (let i = 0; i < 4; i++) {
+      const latest = probeDispatches(producer).at(-1)!;
+      await consumer.deliver([
+        rejectWithF08(latest.payload.packetId, amountTooLargeData(10n, 5n))
+      ]);
+    }
+
+    const amounts = probeDispatches(producer).map((d) => d.payload.amount);
+    assert.deepEqual(amounts, ['1000000', '500000', '250000', '125000']);
+    const failed = producer.sent.filter(
+      (m) => m.msgName === ILPQuoteFailedEvent.name
+    ) as ILPQuoteFailedEvent[];
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].payload.rejectCode, 'F08');
+  });
+
+  test('an F08 on a payment still fails the payment', async () => {
+    const { producer, consumer } = await startedHandler();
+    const { credentials } = createRemoteReceiver();
+    await consumer.deliver([
+      new StartRemotePaymentCmd(
+        {
+          peerId: 'peer-1',
+          paymentIntentId: 'intent-1',
+          paymentId: 'pay-1',
+          destinationIlpAddress: credentials.ilpAddress,
+          amount: '100',
+          assetCode: 'USD',
+          assetScale: 2,
+          expiresAt: new Date(Date.now() + 30_000).toISOString(),
+          sharedSecret: credentials.sharedSecret.toString('base64url')
+        },
+        'req-pay-1'
+      )
+    ]);
+    await consumer.deliver([
+      rejectWithF08(dispatchedPacketId(producer), amountTooLargeData(100n, 10n))
+    ]);
+
+    assert.equal(probeDispatches(producer).length, 1);
+    const failed = producer.sent.find(
+      (m) => m.msgName === ILPPaymentFailedEvent.name
+    ) as ILPPaymentFailedEvent;
+    assert.ok(failed, 'expected ILPPaymentFailedEvent');
+    assert.equal(failed.payload.rejectCode, 'F08');
+  });
+});
+
+// RZB-2: each packet asks the receiver to get at least its amount at the
+// probed rate, in the receiver's asset: the quote's receive amount.
+describe('IlpCommandHandler — the minimum a payment packet asks for (RZB-2)', () => {
+  async function dispatchPayment(minDestinationAmount: string | undefined) {
+    const dispatches: PacketDispatch[] = [];
+    const peeringClient: IPeeringClient = {
+      async dispatch(input) {
+        dispatches.push(input);
+      },
+      async dispatchReject() {},
+      async dispatchFulfill() {}
+    };
+    const consumer = new MockConsumer();
+    const fake = createFakeResolveStreamCredentials();
+    const handler = new IlpCommandHandler(
+      consumer,
+      new MockProducer(),
+      new IlpPeerAggregate(
+        new InMemoryPeerRepository([PEER]),
+        peeringClient,
+        fake.resolveStreamCredentials,
+        fake.streamServer,
+        fake.serverAddress
+      ),
+      new ConsoleLogger()
+    );
+    await handler.start();
+
+    const { streamServer, credentials } = createRemoteReceiver();
+    await consumer.deliver([
+      new StartRemotePaymentCmd(
+        {
+          peerId: 'peer-1',
+          paymentIntentId: 'intent-1',
+          paymentId: 'pay-1',
+          destinationIlpAddress: credentials.ilpAddress,
+          amount: '50',
+          assetCode: 'USD',
+          assetScale: 9,
+          expiresAt: new Date(Date.now() + 30_000).toISOString(),
+          sharedSecret: credentials.sharedSecret.toString('base64url'),
+          minDestinationAmount
+        },
+        'req-pay-1'
+      )
+    ]);
+    assert.equal(dispatches.length, 1);
+    const dispatch = dispatches[0];
+    assert.equal(dispatch.type, 'PAYMENT');
+    // What the receiver makes of the packet when `arriving` reaches it.
+    return (arriving: string) =>
+      streamServer.createReply({
+        destination: credentials.ilpAddress,
+        amount: arriving,
+        expiresAt: new Date(Date.now() + 30_000),
+        executionCondition: Buffer.from(
+          (dispatch as { executionCondition: string }).executionCondition,
+          'base64'
+        ),
+        data: Buffer.from(dispatch.data, 'base64')
+      });
+  }
+
+  test('the receiver refuses less than the quote receive amount, and takes it', async () => {
+    const replyTo = await dispatchPayment('500000000');
+    assert.equal(isIncomingMoney(replyTo('499999999')), false);
+    assert.ok(isIncomingMoney(replyTo('500000000')));
+  });
+
+  test('without a quote the minimum stays the amount sent', async () => {
+    const replyTo = await dispatchPayment(undefined);
+    assert.equal(isIncomingMoney(replyTo('49')), false);
+    assert.ok(isIncomingMoney(replyTo('50')));
+  });
+});
+
 describe('KafkaPeeringClient', () => {
   test('maps a QUOTE dispatch to a DispatchPreparePacketCmd on the connector topic', async () => {
     const producer = new MockProducer();

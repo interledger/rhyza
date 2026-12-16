@@ -721,17 +721,75 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           paymentIntentId: string;
           quoteId: string;
           receiveAmountValue: string;
+          probeSourceAmount: string;
         }> = {}
       ): CompleteRemoteQuoteCmd {
         return new CompleteRemoteQuoteCmd(
           {
             paymentIntentId: overrides.paymentIntentId ?? crypto.randomUUID(),
             quoteId: overrides.quoteId ?? crypto.randomUUID(),
-            receiveAmountValue: overrides.receiveAmountValue ?? '10000'
+            receiveAmountValue: overrides.receiveAmountValue ?? '10000',
+            probeSourceAmount: overrides.probeSourceAmount
           },
           crypto.randomUUID()
         );
       }
+
+      // RZB-2: after an F08 the answered probe was smaller than the first,
+      // and the rate is what arrived for what that probe sent.
+      describe('the rate from the probe answered', () => {
+        async function completeWith(
+          overrides: Partial<{
+            receiveAmountValue: string;
+            probeSourceAmount: string;
+          }>
+        ) {
+          const quoteId = crypto.randomUUID();
+          // The quote's first probe was 100, for a debit of 500.
+          const paymentIntent =
+            makeRemotePaymentIntentWithPendingQuote(quoteId);
+          await repo.storeMany([paymentIntent]);
+          const { events } = await aggregate.handleBatch([
+            makeCompleteRemoteQuoteCmd({
+              paymentIntentId: paymentIntent.id,
+              quoteId,
+              ...overrides
+            })
+          ]);
+          assert.equal(events.length, 1);
+          return events[0];
+        }
+
+        it('takes the rate from a smaller probe sent after an F08', async () => {
+          const event = await completeWith({
+            receiveAmountValue: '9',
+            probeSourceAmount: '10'
+          });
+          assert.equal(event.msgName, QuoteCompletedEvent.name);
+          const payload = (event as QuoteCompletedEvent).payload;
+          assert.equal(payload.debitAmount, '500');
+          assert.equal(payload.receiveAmount, '450');
+          assert.equal(payload.exchangeRate, 0.9);
+        });
+
+        it('takes the rate from the first probe when none came after', async () => {
+          const event = await completeWith({ receiveAmountValue: '9' });
+          const payload = (event as QuoteCompletedEvent).payload;
+          assert.equal(payload.receiveAmount, '45');
+        });
+
+        it('fails the quote on a probe amount of zero', async () => {
+          const event = await completeWith({
+            receiveAmountValue: '9',
+            probeSourceAmount: '0'
+          });
+          assert.equal(event.msgName, QuoteCreateFailedEvent.name);
+          assert.equal(
+            (event as QuoteCreateFailedEvent).payload.errorName,
+            'InvalidQuoteStateError'
+          );
+        });
+      });
 
       it('emits QuoteCompletedEvent on success', async () => {
         const quoteId = crypto.randomUUID();

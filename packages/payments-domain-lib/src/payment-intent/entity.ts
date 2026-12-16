@@ -182,6 +182,7 @@ class Quote implements IBaseQuote {
 
   completeRemote(args: {
     receiveAmountValue: bigint;
+    probeSourceAmount?: bigint;
     fxRate?: number;
     paymentIntentExpiresAt: Date;
   }): ICompletedQuote {
@@ -191,6 +192,16 @@ class Quote implements IBaseQuote {
       throw new InvalidQuoteStateError(
         `Quote ${this._id} has no route; cannot complete as remote`
       );
+    }
+    // After an F08 the answered probe was smaller than the first, and the
+    // rate is what arrived for what that probe sent (RZB-2).
+    if (args.probeSourceAmount !== undefined) {
+      if (args.probeSourceAmount <= 0n) {
+        throw new InvalidQuoteStateError(
+          `Quote ${this._id} probe amount must be positive`
+        );
+      }
+      this._route = { ...this._route, sourceAmount: args.probeSourceAmount };
     }
     const { peerAssetCode, sourceAmount, senderAssetCode } = this._route;
     const { debitAmount: requestedDebit, receiveAmount: requestedReceive } =
@@ -1207,9 +1218,10 @@ export class PaymentIntent implements IPaymentIntent {
   completeRemoteQuote(args: {
     id: string;
     receiveAmountValue: bigint;
+    probeSourceAmount?: bigint;
     fxRate?: number;
   }): ICompletedQuote {
-    const { id, receiveAmountValue, fxRate } = args;
+    const { id, receiveAmountValue, probeSourceAmount, fxRate } = args;
 
     const quote = this._quotes.find((q) => q.id === id);
     if (!quote) {
@@ -1226,6 +1238,7 @@ export class PaymentIntent implements IPaymentIntent {
 
     return quote.completeRemote({
       receiveAmountValue,
+      probeSourceAmount,
       fxRate,
       paymentIntentExpiresAt: this.expiresAt
     });
