@@ -435,6 +435,14 @@ export class LedgerIncomingTransferRejectedEvent extends LedgerHighLevelSuccessR
 export type LedgerHighLevelFailureResponseEventPayload =
   LedgerHighLevelSuccessResponseEventPayload & {
     errorMessage: string;
+    /**
+     * Set when the command named a ledger account or a pending transfer that
+     * doesn't exist. `PENDING` on a commit or a void means the transfer is
+     * no longer held: it was already committed or voided (a replayed
+     * command), or never reserved. `ACCOUNT` means a missing account, so a
+     * reservation may still be held.
+     */
+    notFound?: 'ACCOUNT' | 'PENDING';
   };
 
 export class LedgerHighLevelFailureResponseEvent extends LedgerDomainEvent {

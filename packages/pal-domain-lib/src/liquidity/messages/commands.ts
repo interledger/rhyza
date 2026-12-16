@@ -162,9 +162,17 @@ export class CommitTransferCmd extends LedgerCommand {
   }
 }
 
+export type RejectTransferCmdPayload = CommitOrRejectTransferCmdPayload & {
+  // The part of an outgoing transfer that was sent before the payment
+  // failed (RZB-2), in `keptAmountScale`. It goes to the peer as a commit
+  // would, and the rest of the reservation is released.
+  keptAmount?: string;
+  keptAmountScale?: number;
+};
+
 export class RejectTransferCmd extends LedgerCommand {
-  payload: CommitOrRejectTransferCmdPayload;
-  constructor(aggId: string, payload: CommitOrRejectTransferCmdPayload) {
+  payload: RejectTransferCmdPayload;
+  constructor(aggId: string, payload: RejectTransferCmdPayload) {
     super(aggId);
     this.payload = payload;
   }

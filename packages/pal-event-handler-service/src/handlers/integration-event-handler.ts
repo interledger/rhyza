@@ -9,11 +9,13 @@ import {
 } from 'common-types-lib';
 import {
   InboundPaymentValidatedEvent,
-  InboundPaymentFailedEvent,
+  InboundPaymentAcceptFailedEvent,
+  InboundPaymentFulfillFailedEvent,
+  InboundPaymentFulfilledEvent,
+  InboundPaymentStepFailedPayload,
   RemotePaymentSendApprovedEvent,
   RemotePaymentSendConfirmedEvent,
-  RemotePaymentSendRejectedEvent,
-  InboundPaymentAcceptedEvent
+  RemotePaymentSendRejectedEvent
 } from 'payments-public-types-lib';
 import {
   CheckBalanceAndReserveTransferCmd,
@@ -72,10 +74,13 @@ export class IntegrationEventHandler {
       await this._handleRemotePaymentSendRejected(evt);
     } else if (evt.msgName === InboundPaymentValidatedEvent.name) {
       await this._handleInboundPaymentValidated(evt);
-    } else if (evt.msgName === InboundPaymentAcceptedEvent.name) {
-      await this._handleInboundPaymentAccepted(evt);
-    } else if (evt.msgName === InboundPaymentFailedEvent.name) {
-      // RejectTransferCmd (INCOMING)
+    } else if (evt.msgName === InboundPaymentFulfilledEvent.name) {
+      await this._handleInboundPaymentFulfilled(evt);
+    } else if (
+      evt.msgName === InboundPaymentAcceptFailedEvent.name ||
+      evt.msgName === InboundPaymentFulfillFailedEvent.name
+    ) {
+      await this._voidInboundReservation(evt);
     }
   }
 
@@ -119,7 +124,14 @@ export class IntegrationEventHandler {
         transferId: evt.payload.ledgerTransferId,
         transferDirection: 'OUTGOING',
         paymentIntentId: evt.payload.paymentIntentId,
-        paymentId: evt.payload.paymentId
+        paymentId: evt.payload.paymentId,
+        // What was sent before the payment failed stays with the peer
+        // (RZB-2).
+        ...(evt.payload.sentAmount !== undefined &&
+          evt.payload.sentAmount !== '0' && {
+            keptAmount: evt.payload.sentAmount,
+            keptAmountScale: evt.payload.assetScale
+          })
       })
     );
   }
@@ -130,7 +142,7 @@ export class IntegrationEventHandler {
     this._pendingMessages.push(
       new ReserveTransferCmd(evt.payload.receiveAssetCode, {
         requestId: evt.payload.requestId,
-        transferId: crypto.randomUUID(),
+        transferId: evt.payload.ledgerTransferId,
         peerId: evt.payload.peerId,
         amount: evt.payload.receiveAmount,
         amountScale: evt.payload.receiveAssetScale,
@@ -141,11 +153,25 @@ export class IntegrationEventHandler {
     );
   }
 
-  private async _handleInboundPaymentAccepted(
-    evt: InboundPaymentAcceptedEvent
+  private async _handleInboundPaymentFulfilled(
+    evt: InboundPaymentFulfilledEvent
   ): Promise<void> {
     this._pendingMessages.push(
       new CommitTransferCmd(evt.payload.receiveAssetCode, {
+        requestId: evt.payload.requestId,
+        transferId: evt.payload.ledgerTransferId,
+        transferDirection: 'INCOMING',
+        paymentIntentId: evt.payload.paymentIntentId,
+        paymentId: evt.payload.inboundPaymentId
+      })
+    );
+  }
+
+  private async _voidInboundReservation(
+    evt: DomainEvent & { payload: InboundPaymentStepFailedPayload }
+  ): Promise<void> {
+    this._pendingMessages.push(
+      new RejectTransferCmd(evt.payload.receiveAssetCode, {
         requestId: evt.payload.requestId,
         transferId: evt.payload.ledgerTransferId,
         transferDirection: 'INCOMING',

@@ -196,6 +196,10 @@ export interface ILPPaymentFailedPayload {
   reason: ILPPaymentFailureReason;
   rejectCode?: string;
   rejectMessage?: string;
+  // What the payment's fulfilled packets sent before it failed, in the
+  // sender's units (RZB-2). Absent from a payment sent before sends were
+  // kept, which sent nothing.
+  sentAmount?: string;
 }
 
 export class ILPPaymentFailedEvent extends DomainEvent {

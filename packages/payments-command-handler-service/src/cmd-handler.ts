@@ -23,7 +23,7 @@ import {
   CompleteRemotePaymentCmd,
   ValidateInboundPaymentCmd,
   AcceptInboundPaymentCmd,
-  MarkInboundPaymentFulfillableCmd,
+  MarkInboundPaymentFulfilledCmd,
   FailInboundPaymentCmd,
   FinalizeInboundPaymentCmd,
   ExpirePaymentIntentCmd,
@@ -114,7 +114,7 @@ export class PaymentsCommandHandler {
         case AcceptInboundPaymentCmd.name:
           commandMessages.push(msg);
           break;
-        case MarkInboundPaymentFulfillableCmd.name:
+        case MarkInboundPaymentFulfilledCmd.name:
           commandMessages.push(msg);
           break;
         case FailInboundPaymentCmd.name:

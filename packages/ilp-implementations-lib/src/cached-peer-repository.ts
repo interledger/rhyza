@@ -2,6 +2,7 @@ import { Redis } from 'ioredis';
 import { ICache, ILogger } from 'common-types-lib';
 import {
   IPacketCorrelation,
+  IPaymentSend,
   IPeer,
   IPeerRepository,
   IPeerStore
@@ -143,6 +144,16 @@ export class CachedPeerRepository implements IPeerRepository {
   async updatePacket(packet: IPacketCorrelation): Promise<void> {
     await this._store.updatePacket(packet);
     await this._cacheSet(packet);
+  }
+
+  // A send changes with every packet, and only this service writes it, so it
+  // goes straight to the store.
+  async fetchPaymentSend(paymentId: string): Promise<IPaymentSend | undefined> {
+    return this._store.fetchPaymentSend(paymentId);
+  }
+
+  async savePaymentSend(send: IPaymentSend): Promise<void> {
+    await this._store.savePaymentSend(send);
   }
 
   async fetchLateFulfilledPackets(

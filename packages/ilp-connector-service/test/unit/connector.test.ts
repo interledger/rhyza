@@ -141,6 +141,13 @@ describe('IlpConnector', () => {
     assert.equal(producer.sent.length, 0);
   });
 
+  test('a prepare dispatched again while it is on its way is not sent twice', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+
+    assert.equal(transport.prepares.length, 1);
+  });
+
   test('a peer reject produces a ProcessRejectPacketCmd keyed by paymentIntentId', async () => {
     await connector.handleConnectorCommands([dispatchPrepare()]);
     await transport.triggerResponse({
@@ -246,6 +253,42 @@ describe('IlpConnector', () => {
     assert.equal(cmd.payload.packetId, 'packet-1');
     assert.equal(cmd.payload.fulfillment, fulfillment);
     assert.ok(Number.isFinite(Date.parse(cmd.payload.fulfilledAt)));
+  });
+
+  // The peer sends its answer again when it could not store that it had sent it.
+  test('a second reject for a packet is dropped', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    const reject = {
+      kind: 'REJECT' as const,
+      packetId: 'packet-1',
+      rejectCode: 'F99'
+    };
+    await transport.triggerResponse(reject);
+    await transport.triggerResponse(reject);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ProcessRejectPacketCmd.name]
+    );
+  });
+
+  // The aggregate ignores the late one: the packet is FULFILLED by then, or
+  // still PENDING and not expired.
+  test('a second fulfill for a packet does not fulfill it again', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    const fulfill = {
+      kind: 'FULFILL' as const,
+      packetId: 'packet-1',
+      fulfillment: Buffer.alloc(32, 3).toString('base64'),
+      peerId: 'peer-1'
+    };
+    await transport.triggerResponse(fulfill);
+    await transport.triggerResponse(fulfill);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ProcessFulfillPacketCmd.name, ProcessLateFulfillPacketCmd.name]
+    );
   });
 
   test('a fulfill for an unknown packet with no peer, or a reject for one, is dropped', async () => {
