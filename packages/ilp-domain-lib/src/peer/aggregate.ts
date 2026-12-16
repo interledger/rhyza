@@ -680,12 +680,16 @@ export class IlpPeerAggregate {
     // A send saved before current packets were kept: nothing to send again.
     if (!current) return [];
     const packet = await this.peerRepo.fetchPacketById(current.packetId);
-    // Answered: that answer carries the payment on.
-    if (packet?.state !== 'PENDING') return [];
-    if (packetHasExpired(send.expiresAt)) {
-      await this.peerRepo.updatePacket(
-        PacketCorrelation.fromObject(packet).expire().toObject()
-      );
+    // Fulfilled or rejected: that answer carries the payment on. An expired
+    // packet may have no answer to come, if it never left: the payment ends
+    // here, or what it sent would never be reported.
+    if (packet?.state !== 'PENDING' && packet?.state !== 'EXPIRED') return [];
+    if (packet.state === 'EXPIRED' || packetHasExpired(send.expiresAt)) {
+      if (packet.state === 'PENDING') {
+        await this.peerRepo.updatePacket(
+          PacketCorrelation.fromObject(packet).expire().toObject()
+        );
+      }
       return this.failSend(send, {
         failedAt: new Date().toISOString(),
         reason: ILPPaymentFailureReason.EXPIRED
@@ -737,7 +741,9 @@ export class IlpPeerAggregate {
       await this.peerRepo.updatePacket(
         answer(PacketCorrelation.fromObject(stored)).toObject()
       );
-      return { kind: 'done', events: [] };
+      // A late Fulfill handled at the same time can write an answered packet
+      // back as unanswered, so this can be a repeat too.
+      return { kind: 'done', events: this.failureEvents(send) };
     }
     return {
       kind: 'done',

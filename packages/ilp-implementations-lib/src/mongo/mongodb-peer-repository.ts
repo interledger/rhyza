@@ -18,6 +18,11 @@ const TIMEOUT_MS = 5_000;
 // The durable history lives in the Payments BC. Without it the collection grows without bound.
 export const PACKET_RETENTION_SECONDS = 7 * 24 * 60 * 60;
 
+// A field left undefined is left out of a packet or send, not stored as null,
+// which would read back as a value. Only for writes: in a query, leaving a
+// missing id out would match any document.
+const WRITE_OPTIONS = { ignoreUndefined: true } as const;
+
 // Single-writer store for ILP peer configuration and packet correlations.
 // Only ilp-command-handler-service should mutate this repo
 // API service processes publish CreatePeerCmd/UpdatePeerCmd instead of writing directly,
@@ -52,10 +57,7 @@ export class MongoDbPeerRepository implements IPeerStore {
     this._logger.info(`Initializing ${this.constructor.name}...`);
     try {
       this._client = new MongoClient(this._connectionString, {
-        timeoutMS: TIMEOUT_MS,
-        // A field left undefined is left out, not stored as null, which
-        // would read back as a value.
-        ignoreUndefined: true
+        timeoutMS: TIMEOUT_MS
       });
       await this._client.connect();
       const db: Db = this._client.db(DB_NAME);
@@ -189,7 +191,12 @@ export class MongoDbPeerRepository implements IPeerStore {
     this._checkInitialisedOrThrow();
 
     try {
-      const doc = await this._packetCollection.findOne({ packetId });
+      const doc = await this._packetCollection.findOne(
+        { packetId },
+        // Cached as JSON, an _id would come back as a string and make the
+        // packet's next update fail.
+        { projection: { _id: 0 } }
+      );
       return doc ?? undefined;
     } catch (e) {
       this._logger.error(e);
@@ -203,7 +210,7 @@ export class MongoDbPeerRepository implements IPeerStore {
     this._checkInitialisedOrThrow();
 
     try {
-      await this._packetCollection.insertOne({ ...packet });
+      await this._packetCollection.insertOne({ ...packet }, WRITE_OPTIONS);
     } catch (e) {
       this._logger.error(e);
       throw new Error(
@@ -219,7 +226,7 @@ export class MongoDbPeerRepository implements IPeerStore {
       await this._packetCollection.replaceOne(
         { packetId: packet.packetId },
         packet,
-        { upsert: true }
+        { ...WRITE_OPTIONS, upsert: true }
       );
     } catch (e) {
       this._logger.error(e);
@@ -253,7 +260,7 @@ export class MongoDbPeerRepository implements IPeerStore {
       await this._sendCollection.replaceOne(
         { paymentId: send.paymentId },
         send,
-        { upsert: true }
+        { ...WRITE_OPTIONS, upsert: true }
       );
     } catch (e) {
       this._logger.error(e);

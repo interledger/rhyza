@@ -796,6 +796,43 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         });
       });
 
+      // ILP reports a quote's result again when its command is redelivered.
+      // A failure here could reach the client before the first completion.
+      for (const [name, batches] of [
+        ['one batch', 1],
+        ['two batches', 2]
+      ] as const) {
+        it(`repeats QuoteCompletedEvent for a completed quote, in ${name}`, async () => {
+          const quoteId = crypto.randomUUID();
+          const paymentIntent =
+            makeRemotePaymentIntentWithPendingQuote(quoteId);
+          await repo.storeMany([paymentIntent]);
+          const cmd = makeCompleteRemoteQuoteCmd({
+            paymentIntentId: paymentIntent.id,
+            quoteId
+          });
+
+          const events = [];
+          if (batches === 1) {
+            events.push(...(await aggregate.handleBatch([cmd, cmd])).events);
+          } else {
+            events.push(...(await aggregate.handleBatch([cmd])).events);
+            await aggregate.flush();
+            events.push(...(await aggregate.handleBatch([cmd])).events);
+          }
+
+          assert.deepEqual(
+            events.map((event) => event.msgName),
+            [QuoteCompletedEvent.name, QuoteCompletedEvent.name]
+          );
+          assert.deepEqual(
+            (events[1] as QuoteCompletedEvent).payload,
+            (events[0] as QuoteCompletedEvent).payload
+          );
+          assert.equal(events[1].requestId, cmd.requestId);
+        });
+      }
+
       it('emits QuoteCompletedEvent on success', async () => {
         const quoteId = crypto.randomUUID();
         const paymentIntent = makeRemotePaymentIntentWithPendingQuote(quoteId);
@@ -974,6 +1011,27 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         assert.equal(payload.paymentIntentId, paymentIntent.id);
         assert.equal(payload.errorName, 'IlpQuoteError');
         assert.equal(payload.message, 'No route to destination');
+      });
+
+      it('repeats the same failure for a quote already FAILED', async () => {
+        const quoteId = crypto.randomUUID();
+        const paymentIntent = makeRemotePaymentIntentWithPendingQuote(quoteId);
+        await repo.storeMany([paymentIntent]);
+        const cmd = makeFailRemoteQuoteCmd({
+          paymentIntentId: paymentIntent.id,
+          quoteId,
+          errorName: 'F02',
+          message: 'No route to destination'
+        });
+
+        const { events } = await aggregate.handleBatch([cmd, cmd]);
+
+        assert.equal(events.length, 2);
+        assert.equal(events[1].msgName, QuoteCreateFailedEvent.name);
+        assert.deepEqual(
+          (events[1] as QuoteCreateFailedEvent).payload,
+          (events[0] as QuoteCreateFailedEvent).payload
+        );
       });
 
       it('fails when payment intent not found', async () => {

@@ -6,6 +6,7 @@ import { Db, MongoClient } from 'mongodb';
 import { GenericContainer, StartedTestContainer } from 'testcontainers';
 import { ConsoleLogger } from 'common-types-lib';
 import { IPacketCorrelation, IPaymentSend } from 'ilp-domain-lib';
+import { parsePacketCorrelation } from '../../src/cached-peer-repository';
 import { MongoDbPeerRepository } from '../../src/mongo/mongodb-peer-repository';
 
 const MONGO_IMAGE = 'mongo:8';
@@ -173,5 +174,37 @@ describe('MongoDbPeerRepository', () => {
 
     assert.ok(stored?.kind === 'QUOTE');
     assert.deepEqual(stored.result, { rejectCode: 'F02', expired: false });
+  });
+
+  // The cached repository keeps a packet as JSON, which would turn Mongo's
+  // _id into a string, and the next update would fail on it.
+  test('a packet read and kept as JSON can be updated', async () => {
+    await repo.storePacket(outboundPayment('packet-1', 'peer-1'));
+    const cached = parsePacketCorrelation(
+      JSON.stringify(await repo.fetchPacketById('packet-1'))
+    );
+
+    await repo.updatePacket({ ...cached, state: 'EXPIRED' });
+
+    const stored = await repo.fetchPacketById('packet-1');
+    assert.equal(stored?.state, 'EXPIRED');
+  });
+
+  test('a missing id finds nothing', async () => {
+    await repo.store({
+      peerId: 'peer-1',
+      http: {
+        outgoing: {
+          endpoint: 'https://peer.example/ilp',
+          callbackEndpoint: 'https://peer.example/ilp/callback',
+          authToken: 't'
+        }
+      }
+    });
+    await repo.storePacket(outboundPayment('packet-1', 'peer-1'));
+    const missing = undefined as unknown as string;
+
+    assert.equal(await repo.fetchById(missing), undefined);
+    assert.equal(await repo.fetchPacketById(missing), undefined);
   });
 });

@@ -987,6 +987,16 @@ describe('IlpCommandHandler — remote payment sending', () => {
       eventsNamed(producer, ILPPaymentConfirmedEvent.name).length,
       0
     );
+    assert.deepEqual(
+      (
+        eventsNamed(
+          producer,
+          ILPPaymentFailedEvent.name
+        ) as ILPPaymentFailedEvent[]
+      ).map((event) => event.payload.rejectCode),
+      ['R00', 'R00'],
+      'each repeats the failure'
+    );
     const stored = await repo.fetchPacketById(packetId);
     assert.ok(stored?.kind === 'PAYMENT');
     assert.equal(stored.state, 'REJECTED');
@@ -2393,6 +2403,48 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(kept?.sentAmount, '10');
   });
 
+  // The next packet is stored but never leaves, and the payment's deadline
+  // passes before the Fulfill comes again.
+  test('what was sent is reported when ending an expired payment fails at first', async (context) => {
+    const started = await startPayment();
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+    failNextDispatch(started);
+    const first = fulfillOf(started, latest(started));
+    await assert.rejects(started.consumer.deliver([first]), /dispatch failed/);
+    const later = Date.now() + 60_000;
+    context.mock.method(Date, 'now', () => later);
+    const save = started.repo.savePaymentSend.bind(started.repo);
+    started.repo.savePaymentSend = async () => {
+      started.repo.savePaymentSend = save;
+      throw new Error('database unavailable');
+    };
+    await assert.rejects(started.consumer.deliver([first]), /database/);
+    assert.equal(outcome(started), undefined);
+
+    await started.consumer.deliver([first]);
+
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.reason, 'EXPIRED');
+    assert.equal(failed.payload.sentAmount, '10');
+  });
+
+  // Mongo used to keep a field left out as null.
+  test('a payment stored with a null minimum goes on', async () => {
+    const started = await startPayment();
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.ok(send);
+    await started.repo.savePaymentSend({
+      ...send,
+      minDestinationAmount: null as unknown as undefined
+    });
+
+    await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
+
+    assert.equal(latest(started).payload.amount, '10');
+    assert.equal(streamOf(started, latest(started)).minimum, '10');
+  });
+
   test('the send drops its STREAM secret when it ends', async () => {
     const started = await startPayment();
     const sending = await started.repo.fetchPaymentSend('pay-1');
@@ -2744,6 +2796,39 @@ describe('IlpCommandHandler — a result whose event was lost', () => {
 
     await started.consumer.deliver([cmd]);
     only(started.producer, ILPPaymentConfirmedEvent.name);
+  });
+
+  test('an expiry for a settled packet that has no send does not block the commands behind it', async () => {
+    const started = await startedPayment();
+    started.repo.fetchPaymentSend = async () => undefined;
+    await started.consumer.deliver([
+      fulfill(started.packetId, started.fulfillment)
+    ]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([expire(started.packetId), startQuote()]);
+
+    only(started.producer, DispatchPreparePacketCmd.name);
+  });
+
+  // A late Fulfill handled at the same time can write the packet back as it
+  // read it, still unanswered, after the reject stored the failure.
+  test('a lost failure is reported again when the packet reads as unanswered', async () => {
+    const started = await startedPayment();
+    const before = await started.repo.fetchPacketById(started.packetId);
+    assert.ok(before);
+    const cmd = reject(started.packetId, 'R00');
+    await started.consumer.deliver([cmd]);
+    await started.repo.updatePacket(before);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([cmd]);
+
+    const failed = only<ILPPaymentFailedEvent>(
+      started.producer,
+      ILPPaymentFailedEvent.name
+    );
+    assert.equal(failed.payload.reason, 'EXPIRED');
   });
 
   test("a reject naming a peer's own probe does not block the commands behind it", async () => {

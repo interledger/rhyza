@@ -16,6 +16,8 @@ import {
   InboundPaymentState,
   IWalletAddress,
   QuoteState,
+  ICompletedQuote,
+  IQuote,
   ILocalPaymentIntent,
   IInboundPayment
 } from './interfaces';
@@ -945,6 +947,58 @@ export class PaymentIntentAggregate {
     }
   }
 
+  private _quoteCompletedEvent(
+    paymentIntent: PaymentIntent,
+    quote: ICompletedQuote,
+    requestId: string
+  ): QuoteCompletedEvent {
+    return new QuoteCompletedEvent(
+      {
+        id: quote.id,
+        paymentIntentId: paymentIntent.id,
+        senderWalletAddress: quote.senderWalletAddress,
+        senderWalletAddressId: quote.senderWalletAddressId,
+        expiresAt: quote.expiresAt.toISOString(),
+        createdAt: quote.createdAt.toISOString(),
+        debitAmount: String(quote.debitAmount),
+        receiveAmount: String(quote.receiveAmount),
+        exchangeRate: quote.exchangeRate,
+        receiveAssetCode: paymentIntent.assetCode,
+        receiveAssetScale: paymentIntent.assetScale,
+        paymentIntentRemoteUrl: paymentIntent.remoteUrl
+      },
+      requestId
+    );
+  }
+
+  // ILP reports a quote's result again when its command is redelivered. A
+  // remote quote that already ended answers as it first did: the first
+  // answer may never have left, and a different one could reach the client
+  // before it, since the two events aren't ordered.
+  private _settledQuoteEvent(
+    paymentIntent: PaymentIntent,
+    quote: IQuote | undefined,
+    requestId: string,
+    // Not kept on the quote.
+    errorType: QuoteCreateFailedEvent['payload']['errorType'] = 'Internal'
+  ): QuoteCompletedEvent | QuoteCreateFailedEvent | undefined {
+    if (quote?.state === 'COMPLETED') {
+      return this._quoteCompletedEvent(paymentIntent, quote, requestId);
+    }
+    if (quote?.state === 'FAILED') {
+      return new QuoteCreateFailedEvent(
+        {
+          paymentIntentId: paymentIntent.id,
+          errorName: quote.errorName,
+          errorType,
+          message: quote.message
+        },
+        requestId
+      );
+    }
+    return undefined;
+  }
+
   private async handleCompleteRemoteQuoteCommand(cmd: CompleteRemoteQuoteCmd) {
     this._logger.debug(
       `handleCompleteRemoteQuoteCommand — quoteId: ${cmd.payload.quoteId} paymentIntentId: ${cmd.payload.paymentIntentId}`
@@ -965,6 +1019,12 @@ export class PaymentIntentAggregate {
       const pendingQuoteObj = paymentIntent.quotes.find(
         (q) => q.id === quoteId
       );
+      const settled = this._settledQuoteEvent(
+        paymentIntent,
+        pendingQuoteObj,
+        cmd.requestId
+      );
+      if (settled) return settled;
       if (!pendingQuoteObj || pendingQuoteObj.state !== 'PENDING') {
         throw new InvalidQuoteIdError(
           `Pending quote ${quoteId} not found for payment intent ${paymentIntentId}`
@@ -1013,21 +1073,9 @@ export class PaymentIntentAggregate {
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
       this.updatedQuotePaymentIntentIds.add(paymentIntent.id);
 
-      return new QuoteCompletedEvent(
-        {
-          id: quoteId,
-          paymentIntentId,
-          senderWalletAddress: completedQuote.senderWalletAddress,
-          senderWalletAddressId: completedQuote.senderWalletAddressId,
-          expiresAt: completedQuote.expiresAt.toISOString(),
-          createdAt: completedQuote.createdAt.toISOString(),
-          debitAmount: String(completedQuote.debitAmount),
-          receiveAmount: String(completedQuote.receiveAmount),
-          exchangeRate: completedQuote.exchangeRate,
-          receiveAssetCode: paymentIntent.assetCode,
-          receiveAssetScale: paymentIntent.assetScale,
-          paymentIntentRemoteUrl: paymentIntent.remoteUrl
-        },
+      return this._quoteCompletedEvent(
+        paymentIntent,
+        completedQuote,
         cmd.requestId
       );
     } catch (err) {
@@ -1057,6 +1105,14 @@ export class PaymentIntentAggregate {
       }
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
+
+      const settled = this._settledQuoteEvent(
+        paymentIntent,
+        paymentIntent.quotes.find((q) => q.id === quoteId),
+        cmd.requestId,
+        errorType
+      );
+      if (settled) return settled;
 
       paymentIntent.failRemoteQuote({ id: quoteId, errorName, message });
 

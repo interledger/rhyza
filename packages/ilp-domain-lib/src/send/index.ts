@@ -91,9 +91,10 @@ export function nextPacket(send: IPaymentSend): NextPacket | undefined {
 
 // A packet's share of the payment's minimum, rounded down so the shares
 // never ask for more than the whole. Without a quote there is no rate, and
-// the floor is the amount sent, as before RZB-2.
+// the floor is the amount sent, as before RZB-2. Sends saved before Mongo
+// left undefined fields out hold a null.
 function packetMinimum(send: IPaymentSend, packet: bigint): bigint {
-  if (send.minDestinationAmount === undefined) return packet;
+  if (send.minDestinationAmount == null) return packet;
   return (packet * BigInt(send.minDestinationAmount)) / BigInt(send.amount);
 }
 
