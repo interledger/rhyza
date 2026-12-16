@@ -979,6 +979,9 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
+    if (stored.state !== 'PENDING') {
+      return this.processFulfillForFinishedPacket(stored, payload);
+    }
 
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.
@@ -1071,6 +1074,31 @@ export class IlpPeerAggregate {
     return [];
   }
 
+  // The connector produces a packet's command before it forgets the packet,
+  // so a command can come twice: the peer retried its callback, or a send
+  // that failed was written anyway. A Fulfill can also follow the R00 that
+  // the expiry worker produced first. Throwing would only redeliver it, and
+  // hold up the commands behind it, so a Fulfill for a finished packet is
+  // recorded as late if it may have paid the packet, and dropped otherwise.
+  private async processFulfillForFinishedPacket(
+    stored: IPacketCorrelation,
+    payload: ProcessFulfillPacketCmd['payload']
+  ): Promise<IMessage[]> {
+    if (
+      stored.kind !== 'PAYMENT' ||
+      stored.inboundPrepare ||
+      stored.state === 'FULFILLED' ||
+      !fulfillmentMatches(payload.fulfillment, stored.executionCondition)
+    ) {
+      return [];
+    }
+    const recorded = PacketCorrelation.fromObject(stored)
+      .recordLateFulfill(timeOf(payload.fulfilledAt))
+      .toObject();
+    await this.peerRepo.updatePacket(recorded);
+    return [];
+  }
+
   // A Fulfill the connector got after it had given up on the packet. It
   // only records the packet as late-fulfilled: the payment has failed, or
   // will at its R00, so there is nothing to confirm. Anything that isn't a
@@ -1106,6 +1134,11 @@ export class IlpPeerAggregate {
     const stored = await this.peerRepo.fetchPacketById(payload.packetId);
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
+    }
+    // A repeat, or a Reject (an R00 included) that lost the race with the
+    // packet's Fulfill: the packet's outcome is already decided.
+    if (stored.state !== 'PENDING') {
+      return [];
     }
     // Read before transitioning: going terminal drops the secret so it isn't
     // left at rest in the correlation.

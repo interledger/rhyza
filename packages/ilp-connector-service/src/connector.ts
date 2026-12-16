@@ -111,10 +111,11 @@ export class IlpConnector {
   }
 
   // Called by OutboundExpiryWorker. Claims due packetIds from the shared
-  // store, then takeOutboundCorrelation. If a peer callback already took the
-  // entry, this is a no-op. One packet whose R00 can't be produced doesn't
-  // stop the others claimed with it: its correlation is put back, with its
-  // expiry, so a later poll tries it again.
+  // store and produces an R00 for each one that still has its correlation.
+  // If a peer callback already took the entry, this is a no-op. Claiming
+  // takes a packet off the expiry index, so one whose R00 can't be produced
+  // is put back on it, due now, and the next poll tries it again. That
+  // works while its correlation lives, up to a minute past its expiry.
   async processExpiredOutboundPackets(): Promise<void> {
     const packetIds = await this._correlationStore.claimExpiredOutbound(100);
     const failed: string[] = [];
@@ -129,14 +130,28 @@ export class IlpConnector {
         });
       } catch (err) {
         failed.push(packetId);
-        this._logger.warn(
-          `Expiry of packet ${packetId} failed, it will be tried again: ${(err as Error).message}`
-        );
+        await this._retryExpiry(packetId, err as Error);
       }
     }
     if (failed.length > 0) {
       throw new Error(
         `expiry failed for ${failed.length} of ${packetIds.length} packets`
+      );
+    }
+  }
+
+  private async _retryExpiry(packetId: string, cause: Error): Promise<void> {
+    try {
+      await this._correlationStore.scheduleOutboundExpiry(
+        packetId,
+        new Date().toISOString()
+      );
+      this._logger.warn(
+        `Expiry of packet ${packetId} failed, it will be tried again: ${cause.message}`
+      );
+    } catch (err) {
+      this._logger.error(
+        `Expiry of packet ${packetId} failed and could not be scheduled again, so the packet gets no R00: ${cause.message}; ${(err as Error).message}`
       );
     }
   }
@@ -175,26 +190,29 @@ export class IlpConnector {
 
   // Resolves only once the command it produces is acknowledged, so the
   // transport answers a peer's callback with 2xx only when a failure can no
-  // longer lose the response (RHY-287). If the command can't be produced,
-  // the correlation taken for it is put back, with its expiry, and the error
-  // is thrown: the peer retries its callback, and finds the packet as
-  // before, or the expiry worker rejects it with R00.
+  // longer lose the response (RHY-287). The correlation is read, not taken,
+  // until then: if the command isn't produced, or the process stops first,
+  // the packet is as before. The peer's retry is matched to it again, or the
+  // expiry worker rejects it with R00. A command produced twice, by a retry
+  // or by a callback and the expiry worker racing, is ignored by the peer
+  // aggregate the second time.
   private async _handleWireResponse(response: WireResponse): Promise<void> {
     this._logger.debug(
       `Wire response — ${response.kind} packet ${response.packetId}` +
         (response.kind === 'REJECT' ? ` rejectCode ${response.rejectCode}` : '')
     );
-    await this._correlationStore.cancelOutboundExpiry(response.packetId);
 
-    const correlation = await this._correlationStore.takeOutboundCorrelation(
+    const correlation = await this._correlationStore.getOutboundCorrelation(
       response.packetId
     );
     if (!correlation) {
       if (response.kind === 'FULFILL' && response.peerId) {
-        // Most often the Prepare expired and got its R00 first. The peer may
-        // have paid it, so the aggregate records it (RZB-4).
+        // Most often the Prepare expired and got its R00 first, or this
+        // repeats a Fulfill already processed. The peer may have paid it,
+        // so the aggregate records it if it came after expiry (RZB-4), and
+        // drops it otherwise.
         this._logger.warn(
-          `Late fulfill for packetId ${response.packetId} from peer ${response.peerId}; recording it`
+          `Fulfill for packetId ${response.packetId} from peer ${response.peerId} with no correlation; passing it on as late`
         );
         await this._producer.send(
           new ProcessLateFulfillPacketCmd({
@@ -212,11 +230,17 @@ export class IlpConnector {
       return;
     }
 
+    await this._producer.send(this._processCommand(response, correlation));
+
+    // The response is stored. Taking the correlation also cancels the
+    // expiry. If that fails, the answer stays 2xx: a retry, or the R00 that
+    // the expiry still produces, is ignored by the aggregate.
     try {
-      await this._producer.send(this._processCommand(response, correlation));
+      await this._correlationStore.takeOutboundCorrelation(response.packetId);
     } catch (err) {
-      await this._restoreOutboundCorrelation(response.packetId, correlation);
-      throw err;
+      this._logger.warn(
+        `Packet ${response.packetId} is processed, but its correlation could not be removed: ${(err as Error).message}`
+      );
     }
   }
 
@@ -246,31 +270,6 @@ export class IlpConnector {
       rejectedAt: new Date().toISOString(),
       data: response.data
     });
-  }
-
-  // Puts back a correlation taken for a response whose command wasn't
-  // produced, so the peer's retry is matched to the packet again instead of
-  // being taken for a late Fulfill. If that fails too, the retry is recorded
-  // as a late Fulfill, or dropped for a Reject, and the packet waits for
-  // its payment to expire.
-  private async _restoreOutboundCorrelation(
-    packetId: string,
-    correlation: OutboundPacketCorrelation
-  ): Promise<void> {
-    try {
-      await this._correlationStore.storeOutboundCorrelation(
-        packetId,
-        correlation
-      );
-      await this._correlationStore.scheduleOutboundExpiry(
-        packetId,
-        correlation.expiresAt
-      );
-    } catch (err) {
-      this._logger.error(
-        `Could not put back the correlation of packet ${packetId} after its response failed: ${(err as Error).message}`
-      );
-    }
   }
 
   private async _handleInboundPrepare(prepare: WirePrepare): Promise<void> {

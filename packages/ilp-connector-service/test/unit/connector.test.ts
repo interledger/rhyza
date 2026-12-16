@@ -36,8 +36,13 @@ class MockProducer implements IMessageProducer {
   // A send whose messages this matches fails, as one Kafka doesn't
   // acknowledge does, and nothing is produced.
   failWhen?: (messages: IMessage[]) => boolean;
+  // A send waits for this, as one Kafka has not acknowledged yet does.
+  hold?: Promise<void>;
   async send(message: IMessage | IMessage[]): Promise<IMessageProducerAcks[]> {
     const messages = Array.isArray(message) ? message : [message];
+    if (this.hold) {
+      await this.hold;
+    }
     if (this.failWhen?.(messages)) {
       throw new Error('Kafka did not acknowledge the send');
     }
@@ -508,17 +513,156 @@ describe('IlpConnector when a command cannot be produced', () => {
     );
   });
 
-  test('if the correlation cannot be put back either, the error of the send is still thrown', async () => {
-    await connector.handleConnectorCommands([dispatchPrepare()]);
+  test('an R00 that cannot be scheduled again is not tried again', async () => {
+    await connector.handleConnectorCommands([
+      dispatchPrepare({ expiresAt: new Date(Date.now() - 1).toISOString() })
+    ]);
     producer.failWhen = () => true;
-    correlationStore.storeOutboundCorrelation = async () => {
+    correlationStore.scheduleOutboundExpiry = async () => {
       throw new Error('store down');
     };
 
     await assert.rejects(
-      transport.triggerResponse(fulfill),
-      /did not acknowledge/
+      connector.processExpiredOutboundPackets(),
+      /expiry failed for 1 of 1 packets/
     );
+    producer.failWhen = undefined;
+    await connector.processExpiredOutboundPackets();
+    assert.equal(producer.sent.length, 0);
+  });
+});
+
+describe('IlpConnector keeps a correlation until its command is acknowledged', () => {
+  let producer: MockProducer;
+  let transport: ManualTransport;
+  let correlationStore: InMemoryTransportCorrelationStore;
+  let connector: IlpConnector;
+
+  beforeEach(() => {
+    producer = new MockProducer();
+    transport = new ManualTransport();
+    correlationStore = new InMemoryTransportCorrelationStore();
+    connector = new IlpConnector(producer, transport, correlationStore);
+    connector.init();
+  });
+
+  const fulfill: WireFulfill = {
+    kind: 'FULFILL',
+    packetId: 'packet-1',
+    fulfillment: Buffer.alloc(32, 7).toString('base64'),
+    peerId: 'peer-1'
+  };
+
+  const sentNames = () => producer.sent.map((m) => m.msgName);
+
+  test('the correlation and the expiry stay while the send is pending, and go once it is acknowledged', async () => {
+    await connector.handleConnectorCommands([
+      dispatchPrepare({ expiresAt: new Date(Date.now() - 1).toISOString() })
+    ]);
+    let ack!: () => void;
+    producer.hold = new Promise((resolve) => (ack = resolve));
+
+    const handled = transport.triggerResponse(fulfill);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(
+      await correlationStore.hasOutboundCorrelation('packet-1'),
+      true
+    );
+
+    ack();
+    await handled;
+    assert.equal(
+      await correlationStore.hasOutboundCorrelation('packet-1'),
+      false
+    );
+    producer.hold = undefined;
+    producer.sent.length = 0;
+    await connector.processExpiredOutboundPackets();
+    assert.deepEqual(producer.sent, []);
+  });
+
+  test('a retry while the first send is pending is processed as the fulfill too', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    let ack!: () => void;
+    producer.hold = new Promise((resolve) => (ack = resolve));
+    const first = transport.triggerResponse(fulfill);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    producer.hold = undefined;
+    await transport.triggerResponse(fulfill);
+    ack();
+    await first;
+
+    // The aggregate ignores the second (see the command handler tests).
+    assert.deepEqual(sentNames(), [
+      ProcessFulfillPacketCmd.name,
+      ProcessFulfillPacketCmd.name
+    ]);
+  });
+
+  test('after a restart during the send, the retry is processed as the fulfill, and without one the R00 still comes', async () => {
+    await connector.handleConnectorCommands([
+      dispatchPrepare({ expiresAt: new Date(Date.now() - 1).toISOString() })
+    ]);
+    // The send never completes: the process stops while it is pending.
+    producer.hold = new Promise(() => {});
+    void transport.triggerResponse(fulfill);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const restarted = () => {
+      const p = new MockProducer();
+      const t = new ManualTransport();
+      const c = new IlpConnector(p, t, correlationStore);
+      c.init();
+      return { p, t, c };
+    };
+
+    const withRetry = restarted();
+    await withRetry.t.triggerResponse(fulfill);
+    assert.deepEqual(
+      withRetry.p.sent.map((m) => m.msgName),
+      [ProcessFulfillPacketCmd.name]
+    );
+
+    // Same again, with no retry from the peer this time.
+    await correlationStore.storeOutboundCorrelation('packet-2', {
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      expiresAt: new Date(Date.now() - 1).toISOString()
+    });
+    await correlationStore.scheduleOutboundExpiry(
+      'packet-2',
+      new Date(Date.now() - 1).toISOString()
+    );
+    void transport.triggerResponse({ ...fulfill, packetId: 'packet-2' });
+    await new Promise((resolve) => setImmediate(resolve));
+    const withoutRetry = restarted();
+    await withoutRetry.c.processExpiredOutboundPackets();
+    const r00 = withoutRetry.p.sent as ProcessRejectPacketCmd[];
+    assert.equal(r00.length, 1);
+    assert.equal(r00[0].payload.packetId, 'packet-2');
+    assert.equal(r00[0].payload.rejectCode, 'R00');
+  });
+
+  test('a repeat of a fulfill already processed resolves, and goes on as late for the aggregate to drop', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    await transport.triggerResponse(fulfill);
+    await transport.triggerResponse(fulfill);
+
+    assert.deepEqual(sentNames(), [
+      ProcessFulfillPacketCmd.name,
+      ProcessLateFulfillPacketCmd.name
+    ]);
+  });
+
+  test('a fulfill whose correlation cannot be removed afterwards still resolves', async () => {
+    await connector.handleConnectorCommands([dispatchPrepare()]);
+    correlationStore.takeOutboundCorrelation = async () => {
+      throw new Error('store down');
+    };
+
+    await transport.triggerResponse(fulfill);
+    assert.deepEqual(sentNames(), [ProcessFulfillPacketCmd.name]);
   });
 });
 
