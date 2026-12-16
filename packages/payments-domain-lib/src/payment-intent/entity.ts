@@ -901,9 +901,14 @@ class InboundPayment {
     return this._streamRef;
   }
 
-  /** Validated, and neither fulfilled on the wire nor failed. */
+  /** Validated, and neither accepted nor failed. */
   get isInFlight(): boolean {
-    return this._state === 'VALIDATED' || this._state === 'ACCEPTED';
+    return this._state === 'VALIDATED';
+  }
+
+  /** Received, but not yet credited to the intent's `receivedAmount`. */
+  get isAwaitingCredit(): boolean {
+    return this._state === 'ACCEPTED' || this._state === 'FULFILLED';
   }
 }
 
@@ -1926,7 +1931,7 @@ export class PaymentIntent implements IPaymentIntent {
     const totalReceived = this._sumInbound(
       (inbound) =>
         inbound.streamRef === streamRef &&
-        (inbound.state === 'FULFILLABLE' || inbound.state === 'FINALIZED')
+        (inbound.isAwaitingCredit || inbound.state === 'FINALIZED')
     );
     const lacking = this._lacking();
     if (lacking === null) {
@@ -1940,8 +1945,8 @@ export class PaymentIntent implements IPaymentIntent {
   }
 
   /**
-   * `incomingAmount` less what was received, or null when there is none. A
-   * FULFILLABLE payment counts as received: its fulfill goes out before the
+   * `incomingAmount` less what was received, or null when there is none. An
+   * ACCEPTED payment counts as received: its fulfill goes out before the
    * payment is finalized into `receivedAmount`.
    */
   private _lacking(): bigint | null {
@@ -1951,7 +1956,7 @@ export class PaymentIntent implements IPaymentIntent {
     const lacking =
       this._incomingAmount -
       this._receivedAmount -
-      this._sumInbound((inbound) => inbound.state === 'FULFILLABLE');
+      this._sumInbound((inbound) => inbound.isAwaitingCredit);
     return lacking > 0n ? lacking : 0n;
   }
 

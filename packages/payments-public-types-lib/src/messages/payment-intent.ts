@@ -780,6 +780,8 @@ export type InboundPaymentAcceptedPayload = {
   receiveAmount: string;
   receiveAssetCode: string;
   receiveAssetScale: number;
+  /** Totals of the packet's STREAM stream, this packet included. */
+  streamTotals?: StreamTotals;
   state: InboundPaymentState;
 };
 
@@ -871,7 +873,6 @@ export type InboundPaymentFulfilledPayload = {
   receiveAmount: string;
   receiveAssetCode: string;
   receiveAssetScale: number;
-  streamTotals?: StreamTotals;
   state: InboundPaymentState;
 };
 

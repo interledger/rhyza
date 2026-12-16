@@ -1939,6 +1939,10 @@ export class PaymentIntentAggregate {
             receiveAmount: String(inboundPayment.receiveAmount),
             receiveAssetCode: paymentIntent.assetCode,
             receiveAssetScale: paymentIntent.assetScale,
+            streamTotals: this._streamTotals(
+              paymentIntent,
+              inboundPayment.streamRef
+            ),
             state: inboundPayment.state
           },
           cmd.requestId
