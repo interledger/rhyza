@@ -258,9 +258,17 @@ export class PaymentsEventHandler {
         if (payload.notFound === 'PENDING') {
           // Nothing is held. The accept, fail and mark-fulfilled handlers
           // send their event again on replay, so PAL commits or voids again
-          // and the ledger refuses: that is expected. (If the ledger lost the
-          // transfer instead, see RHY-293.)
-          this._logger.info(`${what} (already settled, or never reserved)`);
+          // and the ledger refuses: that is expected.
+          const settled = `${what} (already settled, or never reserved)`;
+          if (
+            message.msgName === LedgerIncomingTransferRejectFailedEvent.name
+          ) {
+            this._logger.info(settled);
+          } else {
+            // But if the first commit's event was lost, the receiver was never
+            // credited, and only this line shows it (RHY-293).
+            this._logger.warn(settled);
+          }
           break;
         }
         // The fulfill may already have gone out, and the reservation is still

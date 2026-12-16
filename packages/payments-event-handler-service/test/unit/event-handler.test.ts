@@ -45,9 +45,12 @@ class MockProducer implements IMessageProducer {
 }
 
 class RecordingLogger extends NullLogger {
-  readonly lines: { level: 'info' | 'error'; text: string }[] = [];
+  readonly lines: { level: 'info' | 'warn' | 'error'; text: string }[] = [];
   override info(...args: unknown[]): void {
     this.lines.push({ level: 'info', text: args.join(' ') });
+  }
+  override warn(...args: unknown[]): void {
+    this.lines.push({ level: 'warn', text: args.join(' ') });
   }
   override error(...args: unknown[]): void {
     this.lines.push({ level: 'error', text: args.join(' ') });
@@ -203,18 +206,6 @@ describe('PaymentsEventHandler inbound payments', () => {
       assert.equal(producer.sent.length, 0);
     });
 
-    it(`logs ${Event.name} for a replay, a transfer no longer pending, as info`, async () => {
-      await consumer.deliver([
-        new Event('USD', { ...ledgerFailure, notFound: 'PENDING' })
-      ]);
-
-      assert.equal(producer.sent.length, 0);
-      assert.deepEqual(
-        logger.lines.map((line) => line.level),
-        ['info']
-      );
-    });
-
     it(`logs ${Event.name} as an error when a reservation may still be held`, async () => {
       await consumer.deliver([
         new Event('USD', { ...ledgerFailure, notFound: 'ACCOUNT' })
@@ -227,4 +218,36 @@ describe('PaymentsEventHandler inbound payments', () => {
       );
     });
   }
+
+  it('logs a repeated release, of a transfer no longer pending, as info', async () => {
+    await consumer.deliver([
+      new LedgerIncomingTransferRejectFailedEvent('USD', {
+        ...ledgerFailure,
+        notFound: 'PENDING'
+      })
+    ]);
+
+    assert.equal(producer.sent.length, 0);
+    assert.deepEqual(
+      logger.lines.map((line) => line.level),
+      ['info']
+    );
+  });
+
+  // Usually a repeat too. But when the first commit's event was lost, this is
+  // the only sign that the receiver was never credited.
+  it('logs a repeated commit, of a transfer no longer pending, as a warning', async () => {
+    await consumer.deliver([
+      new LedgerIncomingTransferCommitFailedEvent('USD', {
+        ...ledgerFailure,
+        notFound: 'PENDING'
+      })
+    ]);
+
+    assert.equal(producer.sent.length, 0);
+    assert.deepEqual(
+      logger.lines.map((line) => line.level),
+      ['warn']
+    );
+  });
 });
