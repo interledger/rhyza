@@ -8,6 +8,7 @@ import {
 } from 'payments-domain-lib';
 
 import type { IRemotePaymentIntentDetails } from 'payments-domain-lib';
+import type { IGrantedIncomingPaymentReader } from './granted-incoming-payment-reader';
 
 type IncomingPaymentAmount = {
   value: string;
@@ -15,39 +16,49 @@ type IncomingPaymentAmount = {
   assetScale: number;
 };
 
-type IncomingPaymentWithoutAccessToken = {
+type IncomingPayment = {
   id: string;
   completed: boolean;
   createdAt: string;
   receivedAmount: IncomingPaymentAmount;
   incomingAmount?: IncomingPaymentAmount;
   expiresAt?: string;
-  authServer: string;
   methods: {
-    type: 'ilp';
+    type: string;
     ilpAddress: string;
     sharedSecret: string;
   }[];
 };
 
-// TODO: Consider replacing fetch with the open-payments-node client.
-// That would require either: (a) key pair initialization for authenticated
-// requests, or (b) the remote server exposing asset details on the public
-// incoming payment endpoint (e.g., excluding only receiver wallet address).
-// Ideally we shouldn't need to make an authenticated request for this.
+/**
+ * What a read without a token returns. A Rhyza answers with the whole incoming
+ * payment. Open Payments only asks for `receivedAmount` and `authServer`.
+ */
+type PublicIncomingPayment =
+  | (IncomingPayment & { authServer?: string })
+  | { authServer?: string; methods?: undefined };
+
+/** How long the read without a token may take, its body included. */
+const PUBLIC_READ_TIMEOUT_MS = 10_000;
+
+const MAX_AUTH_SERVER_LENGTH = 2048;
+
+/**
+ * Reads without a token first, and with a grant only when that answer has no
+ * `methods`. Without a `grantedReader`, only the public read is possible.
+ */
 export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
+  constructor(
+    private readonly _grantedReader?: IGrantedIncomingPaymentReader,
+    private readonly _timeoutMs: number = PUBLIC_READ_TIMEOUT_MS
+  ) {}
+
   async fetchPaymentIntent(url: string): Promise<IRemotePaymentIntentDetails> {
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' }
-    });
-
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch remote incoming payment at ${url}: ${response.status} ${response.statusText}`
-      );
-    }
-
-    const data = (await response.json()) as IncomingPaymentWithoutAccessToken;
+    const answer = await this._readPublicly(url);
+    const data: IncomingPayment =
+      answer.methods === undefined
+        ? await this._readWithGrant(url, answer.authServer)
+        : answer;
 
     const ilpMethod = data.methods?.find((method) => method.type === 'ilp');
     if (!ilpMethod?.sharedSecret) {
@@ -90,4 +101,64 @@ export class RemotePaymentIntentAdapter implements IRemotePaymentIntentService {
       sharedSecret: ilpMethod.sharedSecret
     };
   }
+
+  private async _readPublicly(url: string): Promise<PublicIncomingPayment> {
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(this._timeoutMs)
+      });
+
+      if (!response.ok) {
+        throw new Error(
+          `Failed to fetch remote incoming payment at ${url}: ${response.status} ${response.statusText}`
+        );
+      }
+
+      return (await response.json()) as PublicIncomingPayment;
+    } catch (err) {
+      if (!(err instanceof Error) || err.name !== 'TimeoutError') throw err;
+      throw new Error(
+        `Failed to fetch remote incoming payment at ${url}: no answer within ${this._timeoutMs} ms`,
+        { cause: err }
+      );
+    }
+  }
+
+  private async _readWithGrant(
+    url: string,
+    authServer: string | undefined
+  ): Promise<IncomingPayment> {
+    if (!authServer) {
+      throw new Error(
+        `Remote incoming payment ${url} has no methods and names no authServer`
+      );
+    }
+    if (!this._grantedReader) {
+      throw new Error(
+        `Remote incoming payment ${url} needs a grant, and no Open Payments client is configured`
+      );
+    }
+    // The remote server chooses where Rhyza sends the grant request.
+    const protocols = isWebUrl(url, ['https:'])
+      ? ['https:']
+      : ['https:', 'http:'];
+    if (
+      // The type is only what the answer should have.
+      typeof authServer !== 'string' ||
+      authServer.length > MAX_AUTH_SERVER_LENGTH ||
+      !isWebUrl(authServer, protocols)
+    ) {
+      throw new Error(
+        `Remote incoming payment ${url} names an authServer that is not an ${
+          protocols.length === 1 ? 'https' : 'http or https'
+        } URL of at most ${MAX_AUTH_SERVER_LENGTH} characters`
+      );
+    }
+    return await this._grantedReader.read(url, authServer);
+  }
+}
+
+function isWebUrl(url: string, protocols: string[]): boolean {
+  return URL.canParse(url) && protocols.includes(new URL(url).protocol);
 }

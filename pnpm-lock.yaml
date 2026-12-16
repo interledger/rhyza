@@ -1267,6 +1267,12 @@ importers:
 
   packages/payments-implementations-lib:
     dependencies:
+      '@interledger/http-signature-utils':
+        specifier: ^2.0.3
+        version: 2.0.3
+      '@interledger/open-payments':
+        specifier: ^7.4.0
+        version: 7.4.0
       common-types-lib:
         specifier: workspace:*
         version: link:../common-types-lib
