@@ -427,7 +427,8 @@ describe('IlpEventHandler', () => {
 
   for (const Event of [
     InboundPaymentReserveFailedEvent,
-    InboundPaymentAcceptFailedEvent
+    InboundPaymentAcceptFailedEvent,
+    InboundPaymentFulfillFailedEvent
   ]) {
     test(`maps an ${Event.name} to a RejectInboundPaymentCmd`, async () => {
       const producer = new MockProducer();
@@ -451,7 +452,7 @@ describe('IlpEventHandler', () => {
     });
   }
 
-  test('ignores InboundPaymentFulfillFailedEvent and InboundPaymentFailedEvent', async () => {
+  test('ignores InboundPaymentFailedEvent', async () => {
     const producer = new MockProducer();
     const consumer = new MockConsumer();
     const handler = new IlpEventHandler(
@@ -462,7 +463,6 @@ describe('IlpEventHandler', () => {
     await handler.start();
 
     await consumer.deliver([
-      new InboundPaymentFulfillFailedEvent(stepFailedPayload()),
       new InboundPaymentFailedEvent({
         paymentIntentId: 'intent-1',
         inboundPaymentId: 'rp-1',

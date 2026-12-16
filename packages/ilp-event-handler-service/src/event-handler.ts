@@ -24,6 +24,7 @@ import {
   InboundPaymentValidationFailedEvent,
   InboundPaymentReserveFailedEvent,
   InboundPaymentAcceptFailedEvent,
+  InboundPaymentFulfillFailedEvent,
   InboundPaymentStepFailedPayload
 } from 'payments-public-types-lib';
 import { PeerActivatedEvent, PeerDeactivatedEvent } from 'pal-public-types-lib';
@@ -169,7 +170,8 @@ export class IlpEventHandler {
         });
       }
       case InboundPaymentReserveFailedEvent.name:
-      case InboundPaymentAcceptFailedEvent.name: {
+      case InboundPaymentAcceptFailedEvent.name:
+      case InboundPaymentFulfillFailedEvent.name: {
         const payload = message.payload as InboundPaymentStepFailedPayload;
         this._logger.debug(
           `${message.msgName} for packet ${payload.packetId}; dispatching reject`
