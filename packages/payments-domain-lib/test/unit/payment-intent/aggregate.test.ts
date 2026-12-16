@@ -1275,30 +1275,32 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         assert.equal(payload.state, 'VALIDATED');
       });
 
-      it('fails with InboundPaymentExpiredError when the packet expires within the fulfill margin', async () => {
+      it('validates a packet too late to fulfill, which accepting it then refuses', async () => {
         const intent = makeLocalIntent();
         await repo.storeMany([intent]);
-
         const cmd = makeValidateInboundPaymentCmd({
           paymentIntentId: intent.id,
           expiresAt: new Date(
             Date.now() + INBOUND_FULFILL_MARGIN_MS / 2
           ).toISOString()
         });
-        const { events } = await aggregate.handleBatch([cmd]);
-        await aggregate.flush();
 
-        assert.equal(
-          events[0].msgName,
-          InboundPaymentValidationFailedEvent.name
+        const { events } = await aggregate.handleBatch([
+          cmd,
+          new AcceptInboundPaymentCmd(
+            { inboundPaymentId: cmd.payload.id, paymentIntentId: intent.id },
+            crypto.randomUUID()
+          )
+        ]);
+
+        // Only the second failure sends the peer a reject.
+        assert.deepEqual(
+          events.map((e) => e.msgName),
+          [
+            InboundPaymentValidatedEvent.name,
+            InboundPaymentAcceptFailedEvent.name
+          ]
         );
-        const payload = (events[0] as InboundPaymentValidationFailedEvent)
-          .payload;
-        assert.equal(payload.errorName, 'InboundPaymentExpiredError');
-        assert.equal(payload.packetId, cmd.payload.packetId);
-        assert.equal(payload.peerId, cmd.payload.peerId);
-        const stored = repo.getAll().find((p) => p.id === intent.id);
-        assert.equal(stored?.inboundPayments.length, 0);
       });
 
       it('stores expiresAt on the inbound payment', async () => {
@@ -1672,28 +1674,35 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           });
         }
 
-        it('fails the payment with InboundPaymentAcceptFailedEvent when the intent is EXPIRED', async () => {
-          const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
-            intentState: 'EXPIRED'
+        for (const intentState of ['EXPIRED', 'COMPLETED'] as const) {
+          it(`fails the payment with InboundPaymentAcceptFailedEvent when the intent is ${intentState}`, async () => {
+            const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
+              intentState
+            });
+            await repo.storeMany([intent]);
+
+            const { events } = await aggregate.handleBatch([
+              makeAcceptCmd(inboundPaymentId, intent.id)
+            ]);
+            await aggregate.flush();
+
+            assert.equal(events.length, 1);
+            assert.equal(
+              events[0].msgName,
+              InboundPaymentAcceptFailedEvent.name
+            );
+            const payload = (events[0] as InboundPaymentAcceptFailedEvent)
+              .payload;
+            assertStepFailedPayload(payload, intent, inboundPaymentId);
+            assert.match(payload.reason, new RegExp(intentState));
+
+            const stored = await storedInboundPayment(inboundPaymentId);
+            assert.equal(stored.state, 'FAILED');
+            assert.equal(stored.failReason, payload.reason);
+            const storedIntent = repo.getAll().find((p) => p.id === intent.id);
+            assert.equal(storedIntent?.receivedAmount, 0n);
           });
-          await repo.storeMany([intent]);
-
-          const { events } = await aggregate.handleBatch([
-            makeAcceptCmd(inboundPaymentId, intent.id)
-          ]);
-          await aggregate.flush();
-
-          assert.equal(events.length, 1);
-          assert.equal(events[0].msgName, InboundPaymentAcceptFailedEvent.name);
-          const payload = (events[0] as InboundPaymentAcceptFailedEvent)
-            .payload;
-          assertStepFailedPayload(payload, intent, inboundPaymentId);
-          assert.match(payload.reason, /EXPIRED/);
-
-          const stored = await storedInboundPayment(inboundPaymentId);
-          assert.equal(stored.state, 'FAILED');
-          assert.equal(stored.failReason, payload.reason);
-        });
+        }
 
         it('fails the payment with InboundPaymentAcceptFailedEvent when the packet expires within the fulfill margin', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({

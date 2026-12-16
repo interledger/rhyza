@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { isRemoteSentPayment } from '../../../src/payment-intent/interfaces';
 
 import {
+  INBOUND_FULFILL_MARGIN_MS,
   PaymentIntent,
   PAYMENT_EXPIRED_REASON,
   PAYMENT_EXPIRY_GRACE_MS
@@ -3774,6 +3775,51 @@ describe('PaymentIntent Entity', () => {
         }
       );
     });
+  });
+
+  describe('acceptInboundPayment', () => {
+    const now = new Date();
+
+    for (const [left, outcome] of [
+      [INBOUND_FULFILL_MARGIN_MS - 1, 'FAILED'],
+      [INBOUND_FULFILL_MARGIN_MS, 'ACCEPTED'],
+      [undefined, 'ACCEPTED']
+    ] as const) {
+      it(`is ${outcome} with ${left ?? 'no limit of'} ms left to fulfill`, () => {
+        const intent = PaymentIntent.fromObject({
+          id: 'intent-1',
+          receivedAmount: 0n,
+          receiverWalletAddress: 'domain.com/alice',
+          receiverWalletAddressId: 'wallet-1',
+          assetCode: 'USD',
+          assetScale: 2,
+          state: 'CREATED',
+          destination: 'LOCAL',
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + 60_000),
+          incomingAmount: null,
+          quotes: [],
+          sentPayments: [],
+          inboundPayments: []
+        });
+        intent.addInboundPayment({
+          id: 'in-1',
+          packetId: 'packet-1',
+          peerId: 'peer-1',
+          peerAssetCode: 'USD',
+          peerAssetScale: 2,
+          sourceAmount: 100n,
+          expiresAt:
+            left === undefined ? undefined : new Date(now.getTime() + left),
+          ledgerTransferId: 'transfer-1'
+        });
+
+        assert.equal(
+          intent.acceptInboundPayment({ id: 'in-1', now }).outcome,
+          outcome
+        );
+      });
+    }
   });
 
   describe('convertPeerAmount', () => {

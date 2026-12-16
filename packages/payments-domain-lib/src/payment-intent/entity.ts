@@ -1,7 +1,6 @@
 import {
   DuplicatePaymentIdError,
   IncomingAmountExceededError,
-  InboundPaymentExpiredError,
   InvalidPaymentAmountError,
   InvalidPaymentIntentError,
   InvalidPaymentIntentExpiryError,
@@ -1824,7 +1823,6 @@ export class PaymentIntent implements IPaymentIntent {
     expiresAt?: Date;
     streamRef?: string;
     ledgerTransferId: string;
-    now?: Date;
   }): IInboundPayment {
     const {
       id,
@@ -1833,8 +1831,7 @@ export class PaymentIntent implements IPaymentIntent {
       peerAssetCode,
       peerAssetScale,
       fxRate,
-      ledgerTransferId,
-      now = new Date()
+      ledgerTransferId
     } = args;
 
     if (this._destination !== 'LOCAL') {
@@ -1910,12 +1907,6 @@ export class PaymentIntent implements IPaymentIntent {
       streamRef: args.streamRef,
       ledgerTransferId
     });
-
-    if (inboundPayment.isTooLateToFulfill(now)) {
-      throw new InboundPaymentExpiredError(
-        `Inbound payment ${id} expires too soon to fulfill: ${args.expiresAt?.toISOString()}`
-      );
-    }
 
     this._inboundPayments.push(inboundPayment);
     return inboundPayment.toObject();
