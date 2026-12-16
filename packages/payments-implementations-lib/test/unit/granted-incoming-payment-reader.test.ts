@@ -376,6 +376,110 @@ describe('GrantedIncomingPaymentReader.read', () => {
     );
   });
 
+  test('gets a new token after an answer that the client fails on', async () => {
+    const { client, grants } = fakeClient({
+      onGet: (call) => {
+        if (call === 2) throw new TypeError('Cannot read t1 of null');
+      }
+    });
+    const reader = new GrantedIncomingPaymentReader(client);
+
+    await reader.read(URL, AUTH);
+    await assert.rejects(reader.read(URL, AUTH), {
+      message: `Granted read of ${URL} failed: no usable answer`
+    });
+    await reader.read(URL, AUTH);
+
+    assert.equal(grants.length, 2);
+  });
+
+  test('keeps the token after a read without an answer', async () => {
+    const { client, grants } = fakeClient();
+    const { get } = client.incomingPayment;
+    const reader = new GrantedIncomingPaymentReader(client, Date.now, 20);
+
+    await reader.read(URL, AUTH);
+    client.incomingPayment.get = () => new Promise(() => undefined);
+    await assert.rejects(reader.read(URL, AUTH), /no answer within 20 ms/);
+    client.incomingPayment.get = get;
+    await reader.read(URL, AUTH);
+
+    assert.equal(grants.length, 1);
+  });
+
+  test('replaces a refused token whose error code is not text', async () => {
+    const refusal = new OpenPaymentsClientError('refused', {
+      description: 'd',
+      status: 401,
+      code: { toString: 1 } as unknown as string
+    });
+    const { client, grants } = fakeClient({
+      onGet: (call) => {
+        if (call === 2) throw refusal;
+      }
+    });
+    const reader = new GrantedIncomingPaymentReader(client);
+
+    await reader.read(URL, AUTH);
+    assert.equal(await reader.read(URL, AUTH), PAYMENT);
+
+    assert.equal(grants.length, 2);
+  });
+
+  test('keeps the new token when the old one is refused late', async () => {
+    const { client, grants, gets } = fakeClient();
+    let refuseLate: () => void = () => undefined;
+    client.incomingPayment.get = async (args) => {
+      gets.push(args);
+      if (gets.length === 2) {
+        await new Promise<void>((resolve) => (refuseLate = resolve));
+        throw clientError(401);
+      }
+      if (gets.length === 3) throw clientError(401);
+      return PAYMENT;
+    };
+    const reader = new GrantedIncomingPaymentReader(client);
+
+    await reader.read(URL, AUTH);
+    const late = reader.read(URL, AUTH);
+    await reader.read(URL, AUTH);
+    refuseLate();
+    await late;
+
+    assert.equal(grants.length, 2);
+  });
+
+  test('says when an answer is not valid, without its text', async () => {
+    const { client } = fakeClient({
+      onGet: () => {
+        throw new OpenPaymentsClientError('invalid', {
+          description: 'd',
+          status: 200,
+          validationErrors: ['t1 is wrong']
+        });
+      }
+    });
+
+    await assert.rejects(
+      new GrantedIncomingPaymentReader(client).read(URL, AUTH),
+      {
+        message: `Granted read of ${URL} failed: the answer is not valid Open Payments`
+      }
+    );
+  });
+
+  test('leaves no timer behind', async () => {
+    const timers = () =>
+      process.getActiveResourcesInfo().filter((name) => name === 'Timeout')
+        .length;
+    const { client } = fakeClient();
+    const before = timers();
+
+    await new GrantedIncomingPaymentReader(client).read(URL, AUTH);
+
+    assert.equal(timers(), before);
+  });
+
   test('refuses a grant with an empty token', async () => {
     const { client, gets } = fakeClient({ onGrant: () => grantAnswer('') });
 

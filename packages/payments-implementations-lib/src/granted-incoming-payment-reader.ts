@@ -85,7 +85,9 @@ export class GrantedIncomingPaymentReader
         this._client.incomingPayment.get({ url, accessToken })
       );
     } catch (err) {
-      if (isTokenRefused(err)) this._discard(key, entry);
+      if (isTokenRefused(err) || isClientCrash(err)) {
+        this._discard(key, entry);
+      }
       throw err;
     }
   }
@@ -154,7 +156,8 @@ export class GrantedIncomingPaymentReader
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(
-        () => reject(new Error(`no answer within ${this._deadlineMs} ms`)),
+        () =>
+          reject(new DeadlineError(`no answer within ${this._deadlineMs} ms`)),
         this._deadlineMs
       );
     });
@@ -182,6 +185,8 @@ export class GrantedIncomingPaymentReader
   }
 }
 
+class DeadlineError extends Error {}
+
 function isTokenRefused(err: unknown): boolean {
   const cause = err instanceof Error ? err.cause : undefined;
   return (
@@ -191,15 +196,27 @@ function isTokenRefused(err: unknown): boolean {
 }
 
 /**
- * Why a request failed. The remote server can write into an error's
- * description, and may repeat the token there, so that is left out.
+ * Whether the client failed on an answer it couldn't handle, such as a 401
+ * with `null` as its body. It hides the status, so the token may be refused.
+ */
+function isClientCrash(err: unknown): boolean {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return !(
+    cause instanceof OpenPaymentsClientError || cause instanceof DeadlineError
+  );
+}
+
+/**
+ * Why a request failed. The remote server can write into an error's message
+ * or description, and may repeat the token there, so those are left out.
  */
 function reason(err: unknown): string {
-  if (!(err instanceof OpenPaymentsClientError)) {
-    return err instanceof Error ? err.message : 'unknown error';
-  }
+  if (err instanceof DeadlineError) return err.message;
+  if (!(err instanceof OpenPaymentsClientError)) return 'no usable answer';
   if (err.validationErrors) return 'the answer is not valid Open Payments';
   if (err.status === undefined) return 'no usable answer';
-  const code = /^[a-z_]{1,40}$/.test(err.code ?? '') ? ` (${err.code})` : '';
-  return `status ${err.status}${code}`;
+  // The type is only what the answer should have.
+  const isPlainWord =
+    typeof err.code === 'string' && /^[a-z_]{1,40}$/.test(err.code);
+  return `status ${err.status}${isPlainWord ? ` (${err.code})` : ''}`;
 }

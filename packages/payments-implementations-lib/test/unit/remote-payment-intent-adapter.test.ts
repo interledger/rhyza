@@ -3,6 +3,7 @@
 import { createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { afterEach, describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import * as assert from 'node:assert/strict';
 import { IncomingPaymentWithPaymentMethods } from '@interledger/open-payments';
 import { PaymentIntentState } from 'payments-domain-lib';
@@ -244,9 +245,14 @@ describe('RemotePaymentIntentAdapter.fetchPaymentIntent', () => {
 
     try {
       await assert.rejects(
-        new RemotePaymentIntentAdapter(undefined, 50).fetchPaymentIntent(
-          `http://127.0.0.1:${port}/ip-1`
-        ),
+        Promise.race([
+          new RemotePaymentIntentAdapter(undefined, 50).fetchPaymentIntent(
+            `http://127.0.0.1:${port}/ip-1`
+          ),
+          sleep(2000, undefined, { ref: false }).then(() => {
+            throw new Error('still waiting');
+          })
+        ]),
         {
           message: `Failed to fetch remote incoming payment at http://127.0.0.1:${port}/ip-1: no answer within 50 ms`
         }

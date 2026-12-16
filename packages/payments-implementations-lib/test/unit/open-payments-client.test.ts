@@ -9,6 +9,7 @@ import {
 import { AddressInfo } from 'node:net';
 import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import * as assert from 'node:assert/strict';
 import {
   generateJwk,
@@ -104,8 +105,11 @@ describe('createGrantedReader', () => {
     response: ServerResponse
   ) => boolean;
 
+  let answerDelayMs: number;
+
   beforeEach(() => {
     requests = [];
+    answerDelayMs = 0;
     intercept = () => false;
   });
 
@@ -124,10 +128,10 @@ describe('createGrantedReader', () => {
     );
   }
 
-  async function readPayment() {
+  async function readPayment(deadlineMs?: number) {
     const config = openPaymentsClientConfig(ENV);
     assert.ok(config);
-    const reader = await createGrantedReader(config);
+    const reader = await createGrantedReader(config, deadlineMs);
     return await reader.read(`${base}/incoming-payments/ip-1`, `${base}/`);
   }
 
@@ -135,7 +139,8 @@ describe('createGrantedReader', () => {
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk) => (body += chunk));
-      request.on('end', () => {
+      request.on('end', async () => {
+        await sleep(answerDelayMs);
         requests.push({ request, body });
         if (intercept(request, response)) return;
         response.setHeader('Content-Type', 'application/json');
@@ -248,6 +253,34 @@ describe('createGrantedReader', () => {
     });
   }
 
+  test('waits for the headers as long as for the rest', async (t) => {
+    // Timers run 20 times as fast: the client's own 5 seconds end after 250 ms.
+    const realSetTimeout = globalThis.setTimeout;
+    t.mock.method(globalThis, 'setTimeout', ((
+      callback: (...args: unknown[]) => void,
+      ms = 0,
+      ...args: unknown[]
+    ) => realSetTimeout(callback, ms / 20, ...args)) as typeof setTimeout);
+    answerDelayMs = 350;
+
+    const payment = await readPayment();
+
+    assert.equal(payment.methods[0]?.ilpAddress, 'test.example.bob');
+  });
+
+  test('sends no retry after the deadline', async () => {
+    intercept = (request, response) => {
+      if (request.method !== 'GET') return false;
+      response.writeHead(503, { 'Retry-After': '0.3' }).end();
+      return true;
+    };
+
+    await assert.rejects(readPayment(200), /no answer within 200 ms/);
+    await sleep(400);
+
+    assert.equal(requests.length, 2);
+  });
+
   test('drops the connection of an answer that never ends', async () => {
     let closed: () => void = () => undefined;
     const connectionClosed = new Promise<void>((resolve) => (closed = resolve));
@@ -266,8 +299,15 @@ describe('createGrantedReader', () => {
       assert.ok(config);
       const reader = await createGrantedReader(config, 100);
 
-      await assert.rejects(reader.read(`${url}/ip-1`, `${url}/`));
-      await connectionClosed;
+      await assert.rejects(
+        reader.read(`${url}/ip-1`, `${url}/`),
+        /no answer within 100 ms/
+      );
+      const isClosed = await Promise.race([
+        connectionClosed.then(() => true),
+        sleep(2000, false, { ref: false })
+      ]);
+      assert.ok(isClosed, 'the connection is still open');
     } finally {
       endless.closeAllConnections();
       endless.close();

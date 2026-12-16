@@ -46,8 +46,9 @@ export async function createGrantedReader(
   // which hold access tokens and STREAM shared secrets.
   const client = await createAuthenticatedClient({
     walletAddressUrl: config.walletAddressUrl,
-    // The client's own timeout ends when the headers arrive, so a body could
-    // go on forever. Signing here is the only way to give a request a signal.
+    requestTimeoutMs: deadlineMs,
+    // That limit ends when the headers arrive, so a body could go on forever.
+    // Signing here is the only way to give a request a signal.
     authenticatedRequestInterceptor: async (request) =>
       new Request(await sign(request, config), {
         // The URL was checked; where it redirects to was not.
