@@ -73,7 +73,12 @@ export class IlpCommandHandlerService {
       producer = producer ?? kafkaBuilder.buildProducer({});
       consumer =
         consumer ??
-        kafkaBuilder.buildConsumer({ consumerGroupId: CONSUMER_GROUP_ID });
+        kafkaBuilder.buildConsumer({
+          consumerGroupId: CONSUMER_GROUP_ID,
+          // A failed command makes Kafka deliver its whole batch again, and
+          // most ILP commands are not safe to run twice.
+          batchSize: 1
+        });
     }
     this._producer = producer;
     this._consumer = consumer;
