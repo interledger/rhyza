@@ -1414,8 +1414,9 @@ components:
           type: boolean
           description: >-
             Whether the peer is active, in both PAL and the ILP connector
-            service. Packets from a peer are refused while the ILP connector
-            service has it inactive. Packets to it are still sent.
+            service. While the ILP connector service has a peer inactive,
+            packets from it are refused, and new quotes and payments to it
+            fail. A payment already being sent to it carries on.
         connector:
           $ref: '#/components/schemas/PeerConnector'
     PeerConnector:
