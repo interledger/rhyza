@@ -125,6 +125,8 @@ export class PaymentIntentAggregate {
   private expiredRemotePayments = new Map<string, string[]>(); // paymentIntentId, paymentIds
   private expiredPaymentIntentIds: string[] = [];
   private completingPaymentIntentIds = new Set<string>();
+  // Expired with nothing received, then credited in this batch.
+  private lateExpiryNotices = new Map<string, string>(); // paymentIntentId, requestId
   private cancelledPayments = new Map<string, string[]>(); // paymentIntentId, paymentIds
   private newInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
   private acceptedInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
@@ -156,6 +158,7 @@ export class PaymentIntentAggregate {
     this._logger.debug(`handleBatch — ${batch.length} cmd(s)`);
     const cmds = this._orderExpiryLast(batch);
     const outputEvents: IMessage[] = [];
+    this.lateExpiryNotices.clear();
 
     // prefetch any external data needed to process the batch
     const walletAddressIdSet = new Set<string>();
@@ -386,13 +389,26 @@ export class PaymentIntentAggregate {
       outputEvents.push(...events);
     }
 
+    // After every credit in the batch, so that one notice has them all.
+    for (const [paymentIntentId, requestId] of this.lateExpiryNotices) {
+      outputEvents.push(
+        new PaymentIntentExpiredEvent(
+          this._toExpiredPayload(
+            this._getPaymentIntent(paymentIntentId).toObject()
+          ),
+          requestId
+        )
+      );
+    }
+
     return { events: outputEvents };
   }
 
   /**
-   * Moves expire commands after every other command in the batch, and drops
-   * repeats. A confirm or reject for the same payment in this batch then
-   * settles it first, and the expiry finds it no longer expirable. The expiry
+   * Moves the expiry check's commands after every other command in the batch,
+   * and drops repeats. A confirm or reject for the same payment in this batch
+   * then settles it first, and the expiry finds it no longer expirable. A credit
+   * in this batch is counted before its intent stops waiting for it. The expiry
    * check can resend a command before the first is handled, hence the dedupe.
    */
   private _orderExpiryLast(cmds: IMessage[]): IMessage[] {
@@ -402,6 +418,10 @@ export class PaymentIntentAggregate {
       if (cmd.msgName === ExpirePaymentIntentCmd.name) {
         const { paymentIntentId } = (cmd as ExpirePaymentIntentCmd).payload;
         expiries.set(`intent:${paymentIntentId}`, cmd);
+      } else if (cmd.msgName === FinishPaymentIntentCompletionCmd.name) {
+        const { paymentIntentId } = (cmd as FinishPaymentIntentCompletionCmd)
+          .payload;
+        expiries.set(`completion:${paymentIntentId}`, cmd);
       } else if (cmd.msgName === ExpireRemotePaymentCmd.name) {
         const { paymentIntentId, paymentId } = (cmd as ExpireRemotePaymentCmd)
           .payload;
@@ -2168,6 +2188,7 @@ export class PaymentIntentAggregate {
     try {
       const paymentIntent = this._getPaymentIntent(paymentIntentId);
       const hadEnded = paymentIntent.state !== 'CREATED';
+      const hadReceivedNothing = paymentIntent.receivedAmount === 0n;
       const { finalized, inboundPayment } =
         paymentIntent.finalizeInboundPayment({ id: inboundPaymentId });
       if (!finalized) {
@@ -2200,12 +2221,16 @@ export class PaymentIntentAggregate {
           cmd.requestId
         )
       ];
-      if (hadEnded) {
+      if (paymentIntent.state === 'EXPIRED' && hadReceivedNothing) {
+        // The FSP is not notified of an intent that expires with nothing
+        // received, so this is its one final notice.
+        this.lateExpiryNotices.set(paymentIntent.id, cmd.requestId);
+      } else if (hadEnded && !this.lateExpiryNotices.has(paymentIntent.id)) {
         // The FSP already has its one final notice, without this money.
         this._logger.error(
           `Inbound payment ${inboundPaymentId} was credited after payment intent ${paymentIntent.id} ended as ${paymentIntent.state}: its final amount left out ${inboundPayment.receiveAmount}`
         );
-      } else {
+      } else if (!hadEnded) {
         events.push(...this._recordCompletion(paymentIntent, cmd.requestId));
       }
       return events;
@@ -2965,6 +2990,8 @@ export class PaymentIntentAggregate {
           id: string;
           receivedAmount: bigint;
           state: PaymentIntentState;
+          completionDueAt?: Date;
+          completionRequestId?: string;
         };
         inboundPayments: { id: string; state: InboundPaymentState }[];
       }[] = [];
@@ -2985,7 +3012,9 @@ export class PaymentIntentAggregate {
           paymentIntent: {
             id: paymentIntent.id,
             state: paymentIntent.state,
-            receivedAmount: paymentIntent.receivedAmount
+            receivedAmount: paymentIntent.receivedAmount,
+            completionDueAt: paymentIntent.completionDueAt,
+            completionRequestId: paymentIntent.completionRequestId
           },
           inboundPayments: paymentIntent.inboundPayments
             .filter((rp) => inboundPaymentIds.includes(rp.id))
@@ -3002,6 +3031,8 @@ export class PaymentIntentAggregate {
           id: string;
           receivedAmount: bigint;
           state: PaymentIntentState;
+          completionDueAt?: Date;
+          completionRequestId?: string;
         };
         sentPayments: {
           id: string;
@@ -3026,7 +3057,9 @@ export class PaymentIntentAggregate {
           paymentIntent: {
             id: paymentIntent.id,
             state: paymentIntent.state,
-            receivedAmount: paymentIntent.receivedAmount
+            receivedAmount: paymentIntent.receivedAmount,
+            completionDueAt: paymentIntent.completionDueAt,
+            completionRequestId: paymentIntent.completionRequestId
           },
           sentPayments: this._collectPayments(
             paymentIntent.sentPayments,
@@ -3280,6 +3313,12 @@ export class PaymentIntentAggregate {
         completionRequestId?: string;
       }[] = [];
       for (const id of this.completingPaymentIntentIds) {
+        if (
+          this.completedLocalPayments.has(id) ||
+          this.finalizedInboundPayments.has(id)
+        ) {
+          continue; // stored above, in the same write as the money
+        }
         const paymentIntent = this.paymentIntentMap.get(id);
         if (!paymentIntent?.completionDueAt) {
           this._logger.error(
@@ -3295,7 +3334,9 @@ export class PaymentIntentAggregate {
         });
       }
 
-      promises.push(this._repo.storeCompletionWaits(waits));
+      if (waits.length > 0) {
+        promises.push(this._repo.storeCompletionWaits(waits));
+      }
     }
 
     if (this.expiredRemotePayments.size > 0) {

@@ -326,6 +326,8 @@ export interface IPaymentIntentRepository {
         id: string;
         receivedAmount: bigint;
         state: PaymentIntentState;
+        completionDueAt?: Date;
+        completionRequestId?: string;
       };
       inboundPayments: { id: string; state: InboundPaymentState }[];
     }[]
@@ -336,6 +338,8 @@ export interface IPaymentIntentRepository {
         id: string;
         receivedAmount: bigint;
         state: PaymentIntentState;
+        completionDueAt?: Date;
+        completionRequestId?: string;
       };
       sentPayments: {
         id: string;
@@ -406,7 +410,7 @@ export interface IPaymentIntentRepository {
       }[];
     }[]
   ): Promise<void>;
-  /** Ids of CREATED intents whose expiresAt is at or before `now`, oldest first. */
+  /** Ids of CREATED intents, not completing, whose expiresAt is at or before `now`, oldest first. */
   fetchExpiredPaymentIntentIds(now: Date, limit: number): Promise<string[]>;
   /** Ids of CREATED intents whose completionDueAt is at or before `now`, oldest first. */
   fetchOverdueCompletionIds(now: Date, limit: number): Promise<string[]>;

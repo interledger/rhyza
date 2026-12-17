@@ -1828,17 +1828,24 @@ export class PaymentIntent implements IPaymentIntent {
     if (!this.isCompleting || this._completionDueAt === undefined) {
       return;
     }
-    if (
-      this.uncreditedPaymentIds.length === 0 ||
-      now.getTime() >= this._completionDueAt.getTime()
-    ) {
+    if (now.getTime() >= this._completionDueAt.getTime()) {
+      this._state = 'COMPLETED';
+      return;
+    }
+    this._completeIfCredited();
+  }
+
+  // Ignores the time limit: when one packet is credited late, the credits of
+  // the others may be right behind it. Only `finishCompletion` gives up on them.
+  private _completeIfCredited(): void {
+    if (this.isCompleting && this.uncreditedPaymentIds.length === 0) {
       this._state = 'COMPLETED';
     }
   }
 
   private _completeOnceCredited(now: Date): void {
     this._completionDueAt = new Date(now.getTime() + UNCREDITED_WAIT_MS);
-    this.finishCompletion(now);
+    this._completeIfCredited();
   }
 
   private _assertNotCompleting(): void {
@@ -2088,7 +2095,7 @@ export class PaymentIntent implements IPaymentIntent {
     const inboundPayment = this._findInboundPayment(args.id);
     const failed = inboundPayment.fail(args.reason);
     if (failed) {
-      this.finishCompletion();
+      this._completeIfCredited();
     }
     return { failed, inboundPayment: inboundPayment.toObject() };
   }
@@ -2116,7 +2123,7 @@ export class PaymentIntent implements IPaymentIntent {
     if (finalized) {
       this._receivedAmount += inboundPayment.receiveAmount;
       if (this.isCompleting) {
-        this.finishCompletion();
+        this._completeIfCredited();
       } else if (this._state === 'CREATED' && this.isIncomingAmountMet) {
         this._completeOnceCredited(new Date());
       }

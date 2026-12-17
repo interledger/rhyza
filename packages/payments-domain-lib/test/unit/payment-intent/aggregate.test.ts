@@ -2122,7 +2122,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(stored.state, 'COMPLETED');
         });
 
-        it('credits an EXPIRED intent and completes it only once fully paid', async () => {
+        it('credits an EXPIRED intent, and reports its first money', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
             inboundPaymentState: 'FULFILLED',
             intentState: 'EXPIRED',
@@ -2135,15 +2135,17 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           ]);
           await aggregate.flush();
 
-          assert.equal(events.length, 1);
-          assert.equal(events[0].msgName, InboundPaymentFinalizedEvent.name);
+          assert.deepEqual(
+            events.map((e) => e.msgName),
+            [InboundPaymentFinalizedEvent.name, PaymentIntentExpiredEvent.name]
+          );
           const stored = repo.getAll().find((p) => p.id === intent.id);
           assert(stored);
           assert.equal(stored.receivedAmount, 100n);
           assert.equal(stored.state, 'EXPIRED');
         });
 
-        it('leaves an EXPIRED intent as reported even once fully paid', async () => {
+        it('leaves an EXPIRED intent EXPIRED even once fully paid', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
             inboundPaymentState: 'FULFILLED',
             intentState: 'EXPIRED',
@@ -2158,7 +2160,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
 
           assert.deepEqual(
             events.map((e) => e.msgName),
-            [InboundPaymentFinalizedEvent.name]
+            [InboundPaymentFinalizedEvent.name, PaymentIntentExpiredEvent.name]
           );
           const stored = repo.getAll().find((p) => p.id === intent.id);
           assert.equal(stored?.state, 'EXPIRED');

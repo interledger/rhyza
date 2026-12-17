@@ -250,7 +250,8 @@ describe('final notice of an incoming payment', () => {
     });
 
     it('stops waiting at the limit, and sends no second notice for a later credit', async () => {
-      await storeIntent([inbound('a', 'FULFILLED')], 100n);
+      await storeIntent([inbound('a', 'FULFILLED'), inbound('b', 'FULFILLED')]);
+      await send(credit('b'));
 
       mock.timers.setTime(NOW + EXPIRES_IN_MS + UNCREDITED_WAIT_MS - 1);
       await send(expire());
@@ -258,12 +259,34 @@ describe('final notice of an incoming payment', () => {
 
       mock.timers.setTime(NOW + EXPIRES_IN_MS + UNCREDITED_WAIT_MS);
       await send(expire());
-      assertOneNotice(PaymentIntentExpiredEvent, '0');
+      assertOneNotice(PaymentIntentExpiredEvent, '100');
 
       assert.deepEqual(names(await send(credit('a'))), [
         InboundPaymentFinalizedEvent.name
       ]);
-      assert.equal(stored().receivedAmount, 100n);
+      assert.equal(stored().receivedAmount, 200n);
+      assert.equal(stored().state, 'EXPIRED');
+    });
+
+    // The FSP is not notified of an intent that expires with nothing received,
+    // so the first money credited after that is the first it hears of.
+    it('reports late credits of an intent that expired with nothing', async () => {
+      await storeIntent([
+        inbound('a', 'FULFILLED'),
+        inbound('b', 'FULFILLED'),
+        inbound('c', 'FULFILLED')
+      ]);
+      mock.timers.setTime(NOW + EXPIRES_IN_MS + UNCREDITED_WAIT_MS);
+      await send(expire());
+      assertOneNotice(PaymentIntentExpiredEvent, '0');
+      notices = [];
+
+      await send(credit('a'), credit('b'));
+      assertOneNotice(PaymentIntentExpiredEvent, '200');
+
+      await send(credit('c'));
+      assertOneNotice(PaymentIntentExpiredEvent, '200');
+      assert.equal(stored().receivedAmount, 300n);
       assert.equal(stored().state, 'EXPIRED');
     });
   });
@@ -405,6 +428,37 @@ describe('final notice of an incoming payment', () => {
       assert.equal(stored().receivedAmount, 100n);
     });
 
+    it('counts a packet credited in the batch that ends the wait', async () => {
+      await storeIntent([inbound('a', 'FULFILLED')]);
+      await send(complete());
+
+      mock.timers.setTime(NOW + UNCREDITED_WAIT_MS);
+      await send(finishCompletion(), finishCompletion(), credit('a'));
+
+      assertOneNotice(PaymentIntentCompletedEvent, '100');
+      assert.equal(stored().state, 'COMPLETED');
+    });
+
+    it('counts every packet credited in one batch after the wait is over', async () => {
+      await storeIntent([inbound('a', 'FULFILLED'), inbound('b', 'FULFILLED')]);
+      await send(complete());
+
+      mock.timers.setTime(NOW + UNCREDITED_WAIT_MS);
+      await send(credit('a'), credit('b'));
+
+      assertOneNotice(PaymentIntentCompletedEvent, '200');
+    });
+
+    it('counts a packet credited after another failed, once the wait is over', async () => {
+      await storeIntent([inbound('a', 'ACCEPTED'), inbound('b', 'FULFILLED')]);
+      await send(complete());
+
+      mock.timers.setTime(NOW + UNCREDITED_WAIT_MS);
+      await send(fail('a'), credit('b'));
+
+      assertOneNotice(PaymentIntentCompletedEvent, '100');
+    });
+
     it('is not ended by a repeated failure of a packet', async () => {
       await storeIntent([inbound('a', 'FULFILLED'), inbound('b', 'ACCEPTED')]);
       await send(complete());
@@ -452,6 +506,21 @@ describe('final notice of an incoming payment', () => {
       await send(credit('a'));
 
       assertOneNotice(PaymentIntentCompletedEvent, '250');
+    });
+
+    it('stores the wait together with the money that filled it', async () => {
+      await storeIntent([inbound('a', 'FULFILLED')], 150n);
+      mock.method(repo, 'storeCompletionWaits', async () => {
+        throw new Error('not stored');
+      });
+
+      await payLocally(150);
+
+      assert.equal(stored().receivedAmount, 150n);
+      assert.equal(
+        stored().completionDueAt?.getTime(),
+        NOW + UNCREDITED_WAIT_MS
+      );
     });
 
     it('answers a client that completes it while it waits', async () => {

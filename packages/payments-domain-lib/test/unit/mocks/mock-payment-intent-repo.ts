@@ -307,6 +307,8 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
         id: string;
         receivedAmount: bigint;
         state: PaymentIntentState;
+        completionDueAt?: Date;
+        completionRequestId?: string;
       };
       inboundPayments: { id: string; state: InboundPaymentState }[];
     }[]
@@ -319,6 +321,11 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
 
       paymentIntent.state = update.paymentIntent.state;
       paymentIntent.receivedAmount = update.paymentIntent.receivedAmount;
+      if (update.paymentIntent.completionDueAt) {
+        paymentIntent.completionDueAt = update.paymentIntent.completionDueAt;
+        paymentIntent.completionRequestId =
+          update.paymentIntent.completionRequestId;
+      }
 
       for (const inboundPayment of update.inboundPayments) {
         const found = paymentIntent.inboundPayments.find(
@@ -338,6 +345,8 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
         id: string;
         receivedAmount: bigint;
         state: PaymentIntentState;
+        completionDueAt?: Date;
+        completionRequestId?: string;
       };
       sentPayments: {
         id: string;
@@ -354,6 +363,11 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
 
       paymentIntent.state = update.paymentIntent.state;
       paymentIntent.receivedAmount = update.paymentIntent.receivedAmount;
+      if (update.paymentIntent.completionDueAt) {
+        paymentIntent.completionDueAt = update.paymentIntent.completionDueAt;
+        paymentIntent.completionRequestId =
+          update.paymentIntent.completionRequestId;
+      }
 
       for (const payment of update.sentPayments) {
         const foundPayment = paymentIntent.sentPayments.find(
@@ -487,7 +501,10 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
   ): Promise<string[]> {
     return this.getAll()
       .filter(
-        (p) => p.state === 'CREATED' && p.expiresAt.getTime() <= now.getTime()
+        (p) =>
+          p.state === 'CREATED' &&
+          p.completionDueAt === undefined &&
+          p.expiresAt.getTime() <= now.getTime()
       )
       .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime())
       .slice(0, limit)

@@ -91,8 +91,10 @@ export class PaymentsServiceServer {
   private readonly _responseTimeoutMs: number;
   // Holds pending gRPC callbacks keyed by command ID (UUID).
   // Kafka consumer resolves/rejects these when response events arrive.
+  // Several callers can wait for one ID, as when a payment intent is completed
+  // again while it waits for its last packets: the first event answers them all.
   // Entries are cleaned up on response or when the deadline expires.
-  private readonly _responseMap: Map<string, PendingResponse> = new Map();
+  private readonly _responseMap: Map<string, PendingResponse[]> = new Map();
   private readonly _logger: ILogger;
   private _startedAt: number = 0;
   private _terminating: boolean = false;
@@ -731,17 +733,25 @@ export class PaymentsServiceServer {
     timeoutMs = Math.max(timeoutMs, 0);
 
     const timer = setTimeout(() => {
-      const pending = this._responseMap.get(commandId);
-      if (pending) {
+      const others = (this._responseMap.get(commandId) ?? []).filter(
+        (other) => other !== pending
+      );
+      if (others.length > 0) {
+        this._responseMap.set(commandId, others);
+      } else {
         this._responseMap.delete(commandId);
-        pending.callback({
-          code: grpc.status.DEADLINE_EXCEEDED,
-          message: 'Response timeout exceeded'
-        });
       }
+      callback({
+        code: grpc.status.DEADLINE_EXCEEDED,
+        message: 'Response timeout exceeded'
+      });
     }, timeoutMs);
 
-    this._responseMap.set(commandId, { callback, timer });
+    const pending: PendingResponse = { callback, timer };
+    this._responseMap.set(commandId, [
+      ...(this._responseMap.get(commandId) ?? []),
+      pending
+    ]);
   }
 
   private async _handleBatch(messages: IMessage[]): Promise<void> {
@@ -940,13 +950,15 @@ export class PaymentsServiceServer {
   }
 
   private _resolvePendingResponse(
-    pending: PendingResponse,
+    pending: PendingResponse[],
     commandId: string,
     error: grpc.ServiceError | null,
     response?: any
   ): void {
-    clearTimeout(pending.timer);
     this._responseMap.delete(commandId);
-    pending.callback(error, response);
+    for (const { callback, timer } of pending) {
+      clearTimeout(timer);
+      callback(error, response);
+    }
   }
 }

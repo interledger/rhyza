@@ -97,6 +97,19 @@ function toSentPayment(
   return { ...base, destination: 'LOCAL', receiveAmount };
 }
 
+// Leaves out what is not set: the expiry check looks for a missing field.
+const completionFields = (paymentIntent: {
+  completionDueAt?: Date;
+  completionRequestId?: string;
+}) => ({
+  ...(paymentIntent.completionDueAt && {
+    completionDueAt: paymentIntent.completionDueAt
+  }),
+  ...(paymentIntent.completionRequestId && {
+    completionRequestId: paymentIntent.completionRequestId
+  })
+});
+
 export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
   private readonly _connectionString: string;
   private readonly _logger: ILogger;
@@ -325,14 +338,11 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
 
     try {
       await this._paymentIntentCollection.bulkWrite(
-        paymentIntents.map(({ id, completionDueAt, completionRequestId }) => ({
+        paymentIntents.map((paymentIntent) => ({
           updateOne: {
-            filter: { id },
+            filter: { id: paymentIntent.id },
             update: {
-              $set: {
-                completionDueAt,
-                ...(completionRequestId ? { completionRequestId } : {})
-              }
+              $set: completionFields(paymentIntent)
             }
           }
         }))
@@ -831,6 +841,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         id: string;
         receivedAmount: bigint;
         state: PaymentIntentState;
+        completionDueAt?: Date;
+        completionRequestId?: string;
       };
       inboundPayments: { id: string; state: InboundPaymentState }[];
     }[]
@@ -846,7 +858,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
           update: {
             $set: {
               state: update.paymentIntent.state,
-              receivedAmount: update.paymentIntent.receivedAmount
+              receivedAmount: update.paymentIntent.receivedAmount,
+              ...completionFields(update.paymentIntent)
             }
           }
         }
@@ -879,6 +892,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         id: string;
         receivedAmount: bigint;
         state: PaymentIntentState;
+        completionDueAt?: Date;
+        completionRequestId?: string;
       };
       sentPayments: {
         id: string;
@@ -898,7 +913,8 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
           update: {
             $set: {
               state: update.paymentIntent.state,
-              receivedAmount: update.paymentIntent.receivedAmount
+              receivedAmount: update.paymentIntent.receivedAmount,
+              ...completionFields(update.paymentIntent)
             }
           }
         }
@@ -1279,7 +1295,12 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
     try {
       const docs = await this._paymentIntentCollection
         .find(
-          { state: 'CREATED', expiresAt: { $lte: now } },
+          // completing ones end through fetchOverdueCompletionIds instead
+          {
+            state: 'CREATED',
+            expiresAt: { $lte: now },
+            completionDueAt: { $exists: false }
+          },
           { projection: { _id: 0, id: 1 } }
         )
         .sort({ expiresAt: 1 })

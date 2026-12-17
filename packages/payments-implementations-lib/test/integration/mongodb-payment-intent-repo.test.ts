@@ -674,6 +674,56 @@ describe('MongoDbPaymentIntentRepo keyset pagination', () => {
       ]);
     });
 
+    test('fetchExpiredPaymentIntentIds leaves out intents that are completing', async () => {
+      const completing = makeIntentExpiringAt(new Date(T0));
+      const due = makeIntentExpiringAt(new Date(T0 + 1));
+      await repo.storeMany([completing, due]);
+      await repo.storeCompletionWaits([
+        { id: completing.id, completionDueAt: new Date(NOW.getTime() + 1) }
+      ]);
+
+      assert.deepEqual(await repo.fetchExpiredPaymentIntentIds(NOW, 1), [
+        due.id
+      ]);
+    });
+
+    test('a credit or local payment stores the wait with the received amount, only when there is one', async () => {
+      const [credited, paid, open] = [1, 2, 3].map((ms) =>
+        makeIntentExpiringAt(new Date(T0 + ms))
+      );
+      await repo.storeMany([credited, paid, open]);
+      const update = (id: string, completionDueAt?: Date) => ({
+        id,
+        state: 'CREATED' as const,
+        receivedAmount: 5n,
+        completionDueAt
+      });
+      const creditedPayments = [
+        { id: randomUUID(), state: 'FINALIZED' as const }
+      ];
+      const sentPayments = [
+        { id: randomUUID(), state: 'COMPLETED' as const, sentAmount: 5n }
+      ];
+      await repo.storeFinalizedInboundPayments([
+        {
+          paymentIntent: update(credited.id, NOW),
+          inboundPayments: creditedPayments
+        },
+        { paymentIntent: update(open.id), inboundPayments: creditedPayments }
+      ]);
+      await repo.storeCompletedLocalPayments([
+        { paymentIntent: update(paid.id, NOW), sentPayments }
+      ]);
+
+      assert.deepEqual(
+        new Set(await repo.fetchOverdueCompletionIds(NOW, 10)),
+        new Set([credited.id, paid.id])
+      );
+      assert.deepEqual(await repo.fetchExpiredPaymentIntentIds(NOW, 10), [
+        open.id
+      ]);
+    });
+
     test('storeCompletionWaits is read back, and fetchOverdueCompletionIds returns due CREATED intents, oldest first', async () => {
       const later = new Date(T0 + 1_000_000);
       const [due2, due1, notDue, completed, notCompleting] = [
