@@ -335,6 +335,31 @@ export class ProcessRejectPacketCmd extends CommandMsg {
   }
 }
 
+export interface WakePaymentSendCmdPayload {
+  peerId: string;
+  paymentIntentId: string;
+  paymentId: string;
+}
+
+// Carries on a payment's send that is waiting on the clock: its backoff
+// has ended, its deadline has passed, or a packet in flight is lost (RZB-2).
+// The send timer produces it. Keyed like the payment's packet answers, so
+// it is handled in turn with them.
+export class WakePaymentSendCmd extends CommandMsg {
+  contextName: string = BOUNDED_CONTEXT_NAME;
+  aggregateName: string = AGGREGATE_NAME;
+  msgKey: string;
+  msgTopic: string = CommandTopics.IlpCommands;
+  payload: WakePaymentSendCmdPayload;
+
+  constructor(payload: WakePaymentSendCmdPayload, requestId: string) {
+    super(payload.peerId);
+    this.requestId = requestId;
+    this.msgKey = payload.paymentIntentId;
+    this.payload = payload;
+  }
+}
+
 // Published by the expiry worker when a packet's `expiresAt` passes without
 // a terminal response.
 export interface ExpirePacketCmdPayload {

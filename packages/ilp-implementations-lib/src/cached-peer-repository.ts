@@ -162,6 +162,13 @@ export class CachedPeerRepository implements IPeerRepository {
     await this._store.savePaymentSend(send);
   }
 
+  async fetchWakeablePaymentSends(
+    now: Date,
+    limit: number
+  ): Promise<IPaymentSend[]> {
+    return this._store.fetchWakeablePaymentSends(now, limit);
+  }
+
   async fetchLateFulfilledPackets(
     peerId: string,
     since: Date

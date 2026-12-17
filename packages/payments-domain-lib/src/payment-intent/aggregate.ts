@@ -110,6 +110,12 @@ const fxKey = (
 const intraFxKey = (sourceAssetCode: string, destinationAssetCode: string) =>
   `INTRA:${sourceAssetCode}:${destinationAssetCode}`;
 
+export interface PaymentIntentAggregateOptions {
+  // How long a remote payment has to send before it ends partly paid
+  // (RZB-2). Defaults to DEFAULT_REMOTE_PAYMENT_SEND_TIMEOUT_MS.
+  remotePaymentSendTimeoutMs?: number;
+}
+
 // Whether Payments' expiry ended the payment. PAL's release of the
 // reservation moves an expired payment on to FAILED, and keeps the reason.
 function hasExpired(payment: IRemoteSentPayment): boolean {
@@ -159,7 +165,8 @@ export class PaymentIntentAggregate {
     private _repo: IPaymentIntentRepository,
     private _palService: IPalService,
     private _remotePaymentIntentService: IRemotePaymentIntentService,
-    private _logger: ILogger
+    private _logger: ILogger,
+    private _options: PaymentIntentAggregateOptions = {}
   ) {}
 
   async handleBatch(batch: IMessage[]): Promise<{ events: IMessage[] }> {
@@ -1402,9 +1409,10 @@ export class PaymentIntentAggregate {
           paymentIntent.remoteUrl
         );
 
-      const { payment, packetExpiresAt } = paymentIntent.prepareRemotePayment({
+      const { payment, sendDeadline } = paymentIntent.prepareRemotePayment({
         id: paymentId,
-        ledgerTransferId
+        ledgerTransferId,
+        sendTimeoutMs: this._options.remotePaymentSendTimeoutMs
       });
       errorContext = {
         sentAmount: payment.sentAmount.toString(),
@@ -1435,9 +1443,10 @@ export class PaymentIntentAggregate {
           assetCode: payment.assetCode,
           assetScale: payment.assetScale,
           sharedSecret: remoteDetails.sharedSecret,
-          // The packet deadline. The payment itself expires a grace period
-          // later, so a fulfill that arrives in time reaches Payments first.
-          expiresAt: packetExpiresAt.toISOString()
+          // The send's deadline (RZB-2). Each packet expires well before it.
+          // The payment itself expires a grace period later, so a fulfill
+          // that arrives in time reaches Payments first.
+          expiresAt: sendDeadline.toISOString()
         },
         cmd.requestId
       );
