@@ -827,6 +827,8 @@ export type InboundPaymentStepFailedPayload = {
   ledgerTransferId: string;
   receiveAssetCode: string;
   reason: string;
+  /** The payment intent can take no more packets, so a retry can't help. */
+  paymentIntentEnded?: boolean;
   state: InboundPaymentState;
 };
 

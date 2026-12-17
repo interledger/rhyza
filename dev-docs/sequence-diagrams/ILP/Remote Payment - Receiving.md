@@ -28,14 +28,14 @@ sequenceDiagram
     ILPBC -->> PBC: Read InboundPaymentValidationFailedEvent
     alt Packet would pass the incomingAmount
     ILPBC ->> Peer: Reject with F99, the stream's total and what it may still send
-    else Payment intent unknown, completed or expired
+    else Payment intent unknown, not local, completed or expired, or an invalid amount
     ILPBC ->> Peer: Reject with F99, closing the STREAM connection
-    else Packet already received
-    Note over Peer, ILPBC: No reject, it would settle the first delivery
+    else Packet already received or already refused
+    Note over Peer, ILPBC: No reject, it would settle the first delivery,<br>or was already sent
     else Anything else, such as no FX rate
     ILPBC ->> Peer: Reject with T00, the sender may retry
     end
-    Note over Peer, PBC: Nothing is added, and the flow ends here
+    Note over Peer, PBC: No payment is added. A refusal that may pass is stored,<br>so the packet isn't taken when its event comes again. The flow ends here
     end
 
     PBC ->> PBC: Publish InboundPaymentValidatedEvent
@@ -62,7 +62,7 @@ sequenceDiagram
     PBC ->> PBC: Publish InboundPaymentAcceptFailedEvent
     par
     ILPBC -->> PBC: Read InboundPaymentAcceptFailedEvent
-    ILPBC ->> Peer: Reject packet
+    ILPBC ->> Peer: Reject packet, with F99 if the intent ended, else T00
     and
     PAL -->> PBC: Read InboundPaymentAcceptFailedEvent
     PAL ->> PAL: Void reservation

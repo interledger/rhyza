@@ -1,6 +1,7 @@
 import { IPage, IPageOpts } from 'common-types-lib';
 
 import {
+  InboundPaymentValidationFailedPayload,
   PaymentIntentState,
   SentPaymentState,
   InboundPaymentState
@@ -148,6 +149,23 @@ export interface IInboundPayment {
   streamRef?: string;
 }
 
+/**
+ * An inbound packet refused for a reason that may pass, such as no FX rate.
+ * ILP rejected it, so it must not be taken when its event comes again.
+ */
+export interface IRefusedInboundPacket {
+  paymentIntentId: string;
+  packetId: string;
+  peerId: string;
+  /** The payment id of the delivery that was refused. */
+  inboundPaymentId: string;
+  refusal: Pick<
+    InboundPaymentValidationFailedPayload,
+    'errorName' | 'errorType' | 'message' | 'overIncomingAmount'
+  >;
+  createdAt: Date;
+}
+
 /** A stream's side of a payment intent, in the payment intent's asset. */
 export interface IStreamTotals {
   totalReceived: bigint;
@@ -282,6 +300,14 @@ export interface IPaymentIntentRepository {
       paymentIntent: IPaymentIntent;
     }[]
   ): Promise<void>;
+  fetchRefusedInboundPackets(
+    packets: Pick<
+      IRefusedInboundPacket,
+      'paymentIntentId' | 'packetId' | 'peerId'
+    >[]
+  ): Promise<IRefusedInboundPacket[]>;
+  /** Keeps the first refusal of a packet that is stored twice. */
+  storeRefusedInboundPackets(packets: IRefusedInboundPacket[]): Promise<void>;
   storeAcceptedInboundPayments(
     inboundPaymentUpdates: {
       inboundPayments: {

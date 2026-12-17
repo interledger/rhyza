@@ -1759,6 +1759,11 @@ describe('PaymentIntentAggregate.handleBatch', () => {
             events.map((e) => e.msgName),
             [InboundPaymentAcceptFailedEvent.name]
           );
+          assert.equal(
+            (events[0] as InboundPaymentAcceptFailedEvent).payload
+              .paymentIntentEnded,
+            true
+          );
         });
 
         // The state is stored before its event is sent. When sending fails,
@@ -1875,6 +1880,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
               .payload;
             assertStepFailedPayload(payload, intent, inboundPaymentId);
             assert.match(payload.reason, new RegExp(intentState));
+            assert.equal(payload.paymentIntentEnded, true);
 
             const stored = await storedInboundPayment(inboundPaymentId);
             assert.equal(stored.state, 'FAILED');
@@ -1896,6 +1902,11 @@ describe('PaymentIntentAggregate.handleBatch', () => {
 
           assert.equal(events.length, 1);
           assert.equal(events[0].msgName, InboundPaymentAcceptFailedEvent.name);
+          assert.equal(
+            (events[0] as InboundPaymentAcceptFailedEvent).payload
+              .paymentIntentEnded,
+            false
+          );
           assertStepFailedPayload(
             (events[0] as InboundPaymentAcceptFailedEvent).payload,
             intent,

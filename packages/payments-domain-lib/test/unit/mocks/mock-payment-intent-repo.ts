@@ -3,6 +3,7 @@ import {
   IPaymentIntent,
   IPaymentIntentRepository,
   ISentPayment,
+  IRefusedInboundPacket,
   isRemoteSentPayment,
   PaymentIntentDestination,
   PaymentIntentState,
@@ -19,6 +20,7 @@ import {
 
 export class MockPaymentIntentRepo implements IPaymentIntentRepository {
   private _store: Map<string, IPaymentIntent> = new Map();
+  readonly refusedInboundPackets: IRefusedInboundPacket[] = [];
 
   async storeMany(payments: IPaymentIntent[]): Promise<void> {
     for (const p of payments) {
@@ -216,6 +218,28 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
     for (const update of inboundPaymentUpdates) {
       this._store.set(update.paymentIntent.id, update.paymentIntent);
     }
+  }
+
+  async fetchRefusedInboundPackets(
+    packets: Pick<
+      IRefusedInboundPacket,
+      'paymentIntentId' | 'packetId' | 'peerId'
+    >[]
+  ): Promise<IRefusedInboundPacket[]> {
+    return this.refusedInboundPackets.filter((refused) =>
+      packets.some(
+        (packet) =>
+          packet.paymentIntentId === refused.paymentIntentId &&
+          packet.packetId === refused.packetId &&
+          packet.peerId === refused.peerId
+      )
+    );
+  }
+
+  async storeRefusedInboundPackets(
+    packets: IRefusedInboundPacket[]
+  ): Promise<void> {
+    this.refusedInboundPackets.push(...packets);
   }
 
   async storeAcceptedInboundPayments(

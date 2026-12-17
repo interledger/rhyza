@@ -17,7 +17,8 @@ import {
   IWalletAddress,
   QuoteState,
   ILocalPaymentIntent,
-  IInboundPayment
+  IInboundPayment,
+  IRefusedInboundPacket
 } from './interfaces';
 import { PaymentIntent } from './entity';
 import {
@@ -105,6 +106,12 @@ const fxKey = (
   assetCode: string
 ) => `${peerId}:${direction}:${assetCode}`;
 
+const inboundPacketKey = (packet: {
+  paymentIntentId: string;
+  packetId: string;
+  peerId: string;
+}) => JSON.stringify([packet.paymentIntentId, packet.peerId, packet.packetId]);
+
 const intraFxKey = (sourceAssetCode: string, destinationAssetCode: string) =>
   `INTRA:${sourceAssetCode}:${destinationAssetCode}`;
 
@@ -125,6 +132,8 @@ export class PaymentIntentAggregate {
   private expiredPaymentIntentIds: string[] = [];
   private cancelledPayments = new Map<string, string[]>(); // paymentIntentId, paymentIds
   private newInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
+  private refusedInboundPackets = new Map<string, IRefusedInboundPacket>(); // inboundPacketKey, refusal
+  private newRefusedInboundPackets: IRefusedInboundPacket[] = [];
   private acceptedInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
   private failedInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
   private fulfilledInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
@@ -181,13 +190,26 @@ export class PaymentIntentAggregate {
       if (cmd.msgKey) paymentIntentIdsSet.add(cmd.msgKey);
     }
 
+    const inboundPackets = cmds
+      .filter((cmd) => cmd.msgName === ValidateInboundPaymentCmd.name)
+      .map((cmd) => (cmd as ValidateInboundPaymentCmd).payload);
+
     const uniqueRemoteUrls = [...new Set(remoteUrlByProposedId.values())];
-    const [walletAddresses, existingPaymentIntents, existingByUrl] =
-      await Promise.all([
-        this._palService.getWalletAddresses([...walletAddressIdSet]),
-        this._repo.fetchByIdsWithPayments([...paymentIntentIdsSet]),
-        this._repo.fetchIdsByRemoteUrls(uniqueRemoteUrls)
-      ]);
+    const [
+      walletAddresses,
+      existingPaymentIntents,
+      existingByUrl,
+      refusedInboundPackets
+    ] = await Promise.all([
+      this._palService.getWalletAddresses([...walletAddressIdSet]),
+      this._repo.fetchByIdsWithPayments([...paymentIntentIdsSet]),
+      this._repo.fetchIdsByRemoteUrls(uniqueRemoteUrls),
+      this._repo.fetchRefusedInboundPackets(inboundPackets)
+    ]);
+
+    for (const refused of refusedInboundPackets) {
+      this.refusedInboundPackets.set(inboundPacketKey(refused), refused);
+    }
 
     for (const walletAddress of walletAddresses) {
       this.walletAddressMap.set(walletAddress.id, walletAddress);
@@ -1776,7 +1798,33 @@ export class PaymentIntentAggregate {
       ledgerTransferId
     } = cmd.payload;
 
+    // Set once only a refusal that may pass is left: the same packet could be
+    // taken later, so it has to be remembered.
+    let refusalMayPass = false;
+
     try {
+      const refused = this.refusedInboundPackets.get(
+        inboundPacketKey(cmd.payload)
+      );
+      if (refused?.inboundPaymentId === inboundPaymentId) {
+        // The same command again: its event may have been lost.
+        return new InboundPaymentValidationFailedEvent(
+          {
+            paymentIntentId,
+            inboundPaymentId,
+            packetId,
+            peerId,
+            ...refused.refusal
+          },
+          cmd.requestId
+        );
+      }
+      if (refused) {
+        throw new DuplicatePaymentIdError(
+          `Packet ${packetId} from peer ${peerId} was already refused for ${paymentIntentId} payment intent`
+        );
+      }
+
       const paymentIntentObj = this.paymentIntentMap.get(paymentIntentId);
       if (!paymentIntentObj) {
         throw new PaymentIntentNotFoundError(
@@ -1806,6 +1854,7 @@ export class PaymentIntentAggregate {
         peerId,
         sourceAmount
       });
+      refusalMayPass = true;
 
       // Peer asset is resolved from PAL by peerId (prefetched into peersById),
       // not carried on the inbound ILP event.
@@ -1863,15 +1912,24 @@ export class PaymentIntentAggregate {
       this._logger.debug(
         `handleValidateInboundPaymentCommand — failed paymentIntentId: ${paymentIntentId} error: ${(err as Error).message}`
       );
-      return new InboundPaymentValidationFailedEvent(
-        {
+      const refusal = {
+        overIncomingAmount: this._overIncomingAmount(cmd, err),
+        ...getErrorDetails(err)
+      };
+      if (refusalMayPass) {
+        const refused: IRefusedInboundPacket = {
           paymentIntentId,
-          inboundPaymentId,
           packetId,
           peerId,
-          overIncomingAmount: this._overIncomingAmount(cmd, err),
-          ...getErrorDetails(err)
-        },
+          inboundPaymentId,
+          refusal,
+          createdAt: new Date()
+        };
+        this.refusedInboundPackets.set(inboundPacketKey(refused), refused);
+        this.newRefusedInboundPackets.push(refused);
+      }
+      return new InboundPaymentValidationFailedEvent(
+        { paymentIntentId, inboundPaymentId, packetId, peerId, ...refusal },
         cmd.requestId
       );
     }
@@ -2178,6 +2236,8 @@ export class PaymentIntentAggregate {
       ledgerTransferId: inboundPayment.ledgerTransferId,
       receiveAssetCode: paymentIntent.assetCode,
       reason: inboundPayment.failReason ?? 'Inbound payment failed',
+      paymentIntentEnded:
+        paymentIntent.state !== 'CREATED' || paymentIntent.isExpired,
       state: inboundPayment.state
     };
   }
@@ -2800,6 +2860,12 @@ export class PaymentIntentAggregate {
       promises.push(this._repo.storeInboundPayments(updates));
     }
 
+    if (this.newRefusedInboundPackets.length > 0) {
+      promises.push(
+        this._repo.storeRefusedInboundPackets(this.newRefusedInboundPackets)
+      );
+    }
+
     if (this.acceptedInboundPayments.size > 0) {
       const updates: {
         inboundPayments: {
@@ -3291,6 +3357,8 @@ export class PaymentIntentAggregate {
       this.walletAddressMap.clear(); // TODO: wallet addresses are OK to be cached
       this.newSentPaymentsMap.clear();
       this.newInboundPayments.clear();
+      this.refusedInboundPackets.clear();
+      this.newRefusedInboundPackets = [];
       this.acceptedInboundPayments.clear();
       this.failedInboundPayments.clear();
       this.fulfilledInboundPayments.clear();
