@@ -27,6 +27,9 @@ docs {
   read the payment until it is COMPLETED. Last, read Bob's incoming payment
   again to see what it received.
 
+  Set the collection's JavaScript sandbox to Developer Mode: the signing
+  script needs Node's `crypto`.
+
   Bob's URLs are at `dassiepay.net`, which only the network's front door
   knows. Bruno reaches it through the network's proxy, set once in Bruno's
   preferences, with the network's CA:

@@ -10,6 +10,22 @@ get {
   auth: none
 }
 
+script:pre-request {
+  // Waits until the payment ends, so a run of the whole folder reads it
+  // done; sent by hand, it just reads the state again.
+  const url = bru.interpolate(
+    "http://{{adminApiUrl}}/payment-intents/{{quotePaymentIntentId}}/payments/{{paymentId}}"
+  );
+  if (typeof bru.sendRequest === "function") {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const response = await bru.sendRequest({ method: "GET", url, timeout: 10000 });
+      const state = response?.data?.state;
+      if (state === "COMPLETED" || state === "FAILED") break;
+      await bru.sleep(1000);
+    }
+  }
+}
+
 tests {
   test("completed", function () {
     expect(res.getStatus()).to.equal(200);
@@ -18,6 +34,8 @@ tests {
 }
 
 docs {
-  Alice's payment. It takes a few seconds: send this again until `state` is
-  COMPLETED. FAILED carries a `failReason`.
+  Alice's payment. It first waits, up to 30 seconds, until the payment is
+  COMPLETED or FAILED, so the folder runs straight through. FAILED carries a
+  `failReason`. If your Bruno can't wait (it has no `bru.sendRequest`), send
+  this again until `state` is COMPLETED.
 }
