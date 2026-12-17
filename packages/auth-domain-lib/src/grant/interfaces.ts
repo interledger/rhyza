@@ -179,11 +179,28 @@ export interface ISpcOrigins {
   frameOrigin?: string;
 }
 
+export interface ISpcPasskey {
+  credentialId: string;
+  rpId: string;
+  /** COSE public key, base64url-encoded. */
+  publicKey: string;
+}
+
 export interface ISpcAccount {
   displayName: string;
   assetCode: string;
   /** Active passkeys only. */
-  passkeys: { credentialId: string; rpId: string }[];
+  passkeys: ISpcPasskey[];
+}
+
+/** The parts of the WebAuthn assertion that are needed to verify it. */
+export interface ISpcAssertion {
+  id: string;
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+  };
 }
 
 export interface ISpcAccountService {
@@ -299,6 +316,7 @@ export interface IGrantRepository {
   storeMany(grants: IGrant[]): Promise<void>;
   storeRotatedGrants(updates: IRotatedGrantUpdate[]): Promise<void>;
   storeContinuedGrants(grants: IContinuedGrantUpdate[]): Promise<void>;
+  claimSpcInteraction(grantId: string, challenge: string): Promise<boolean>;
   storeFinishedInteractiveGrants(
     grants: IFinishedInteractiveGrantUpdate[]
   ): Promise<void>;

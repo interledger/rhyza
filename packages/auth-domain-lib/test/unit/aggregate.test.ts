@@ -66,7 +66,9 @@ import {
 import {
   MockGrantRepo,
   MockSpcAccountService,
-  MockWalletAddressService
+  MockWalletAddressService,
+  SignOptions,
+  SpcAuthenticator
 } from './mocks';
 
 const REQUEST_URL = 'https://auth.example/create';
@@ -525,9 +527,9 @@ describe('GrantAggregate.handleBatch', () => {
           displayName: 'Alice',
           assetCode: 'EUR',
           passkeys: [
-            { credentialId: 'cred-1', rpId: 'wallet.example' },
-            { credentialId: 'cred-2', rpId: 'other.example' },
-            { credentialId: 'cred-3', rpId: 'wallet.example' }
+            { credentialId: 'cred-1', rpId: 'wallet.example', publicKey: '' },
+            { credentialId: 'cred-2', rpId: 'other.example', publicKey: '' },
+            { credentialId: 'cred-3', rpId: 'wallet.example', publicKey: '' }
           ]
         };
 
@@ -915,6 +917,341 @@ describe('GrantAggregate.handleBatch', () => {
         assert.equal(events[0].msgName, GrantCreatedEvent.name);
         const payload = (events[0] as GrantCreatedEvent).payload;
         assert.deepEqual(payload.subjectIds, subjectIds);
+      });
+    });
+
+    describe('continuing with an SPC assertion', () => {
+      const ALICE = 'https://wallet.example/alice';
+
+      async function setup(
+        start: string[] = ['spc', 'redirect'],
+        finishUri: string | undefined = 'https://shop.example/return',
+        continueWaitSeconds?: number,
+        payeeName: string | null = 'Bob'
+      ) {
+        const authenticator = new SpcAuthenticator('cred1', 'wallet.example');
+        const accounts = new MockSpcAccountService();
+        accounts.setAccount(ALICE, {
+          displayName: 'Alice',
+          assetCode: 'USD',
+          passkeys: [authenticator.passkey]
+        });
+        const grants = new MockGrantRepo();
+        const wallets = new MockWalletAddressService();
+        const keys = generateTestKeys();
+        const client = 'https://wallet.example/shop';
+        wallets.setKeys(client, [keys.publicKey]);
+        wallets.setPublicName(client, 'Shop');
+        if (payeeName) {
+          accounts.setPayeeName(
+            'https://wallet.example/incoming-payments/1',
+            payeeName
+          );
+        }
+        const spcAggregate = new GrantAggregate(
+          grants,
+          wallets,
+          new NullLogger(),
+          undefined,
+          continueWaitSeconds,
+          accounts
+        );
+        const signatureData = await signedSignatureData(
+          keys.privateKey,
+          keys.publicKey.kid
+        );
+
+        const { events } = await spcAggregate.handleBatch([
+          await makeCreateGrantCmd({
+            client,
+            signatureData,
+            access: [
+              {
+                type: AccessType.OUTGOING_PAYMENT,
+                actions: [AccessAction.CREATE],
+                identifier: ALICE,
+                limits: {
+                  receiver: 'https://wallet.example/incoming-payments/1',
+                  assetCode: 'USD',
+                  assetScale: 2,
+                  debitAmount: 500n
+                }
+              }
+            ],
+            interact: {
+              start,
+              spc: { origin: 'https://shop.example' },
+              ...(finishUri && {
+                finish: { method: 'redirect', uri: finishUri, nonce: 'nonce' }
+              })
+            }
+          })
+        ]);
+        await spcAggregate.flush();
+        const created = (events[0] as GrantCreatedEvent).payload;
+        assert.ok(created.spc);
+        const spc = created.spc;
+
+        return {
+          id: created.id,
+          grants,
+          accounts,
+          passkey: authenticator.passkey,
+          aggregate: spcAggregate,
+          stored: () => grants.fetchById(created.id),
+          pollCmd: () =>
+            new ContinueGrantCmd(
+              {
+                id: created.id,
+                continueId: created.continueId!,
+                continueToken: created.continueToken!,
+                signatureData
+              },
+              randomUUID()
+            ),
+          continueCmd: (options: SignOptions = {}, continueToken?: string) =>
+            new ContinueGrantCmd(
+              {
+                id: created.id,
+                continueId: created.continueId!,
+                continueToken: continueToken ?? created.continueToken!,
+                spcAssertion: authenticator.sign(spc, options),
+                signatureData
+              },
+              randomUUID()
+            )
+        };
+      }
+
+      function assertInvalidInteraction(event: IMessage) {
+        assert.equal(event.msgName, GrantContinueFailedEvent.name);
+        assert.equal(
+          (event as GrantContinueFailedEvent).payload.errorName,
+          'InvalidInteractionError'
+        );
+      }
+
+      for (const start of [['spc'], ['spc', 'redirect']]) {
+        it(`issues an access token without waiting for a grant with start [${start}]`, async () => {
+          const spc = await setup(
+            start,
+            start.includes('redirect') ? undefined : ''
+          );
+
+          const { events } = await spc.aggregate.handleBatch([
+            spc.continueCmd()
+          ]);
+          await spc.aggregate.flush();
+
+          assert.equal(events[0].msgName, GrantContinuedEvent.name);
+          const { payload } = events[0] as GrantContinuedEvent;
+          assert.equal(payload.state, GrantState.ISSUED);
+          assert.ok(payload.accessTokenValue);
+          const grant = await spc.stored();
+          assert.equal(grant?.state, GrantState.ISSUED);
+          assert.equal(grant?.accessTokens.length, 1);
+        });
+      }
+
+      describe('for a grant offered without a payee name', () => {
+        const setupWithoutPayeeName = () =>
+          setup(['spc', 'redirect'], undefined, undefined, null);
+
+        it('issues an access token', async () => {
+          const spc = await setupWithoutPayeeName();
+          const offered = (await spc.stored())?.spc;
+          assert.ok(offered);
+          assert.ok(!('payeeName' in offered));
+
+          const { events } = await spc.aggregate.handleBatch([
+            spc.continueCmd()
+          ]);
+          await spc.aggregate.flush();
+
+          assert.equal(events[0].msgName, GrantContinuedEvent.name);
+          const grant = await spc.stored();
+          assert.equal(grant?.state, GrantState.ISSUED);
+        });
+
+        it('rejects an assertion that shows a payee name', async () => {
+          const spc = await setupWithoutPayeeName();
+
+          const { events } = await spc.aggregate.handleBatch([
+            spc.continueCmd({ payment: { payeeName: 'Bob' } })
+          ]);
+          await spc.aggregate.flush();
+
+          assertInvalidInteraction(events[0]);
+          assert.equal((await spc.stored())?.state, GrantState.PENDING);
+        });
+      });
+
+      it('uses up the challenge on a failed attempt but keeps the redirect', async () => {
+        const spc = await setup();
+
+        const failed = await spc.aggregate.handleBatch([
+          spc.continueCmd({ payment: { payeeName: 'Other' } })
+        ]);
+        await spc.aggregate.flush();
+        const retried = await spc.aggregate.handleBatch([spc.continueCmd()]);
+        await spc.aggregate.flush();
+
+        assertInvalidInteraction(failed.events[0]);
+        assertInvalidInteraction(retried.events[0]);
+        const grant = await spc.stored();
+        assert.ok(grant);
+        assert.equal(grant.state, GrantState.PENDING);
+        assert.equal(grant.accessTokens.length, 0);
+        assert.ok(GrantEntity.fromObject(grant).startInteraction());
+      });
+
+      it('accepts an assertion once when it is sent twice in a batch', async () => {
+        const spc = await setup();
+
+        const { events } = await spc.aggregate.handleBatch([
+          spc.continueCmd(),
+          spc.continueCmd()
+        ]);
+        await spc.aggregate.flush();
+
+        assert.deepEqual(
+          events.map((event) => event.msgName),
+          [GrantContinuedEvent.name, GrantContinueFailedEvent.name]
+        );
+        assert.equal((await spc.stored())?.accessTokens.length, 1);
+      });
+
+      it('keeps the challenge when the client polls first', async () => {
+        const spc = await setup(['spc'], '', 0);
+
+        const polled = await spc.aggregate.handleBatch([spc.pollCmd()]);
+        await spc.aggregate.flush();
+        assert.equal(polled.events[0].msgName, GrantContinuedEvent.name);
+        const { continueId, continueToken } = (
+          polled.events[0] as GrantContinuedEvent
+        ).payload;
+        const cmd = spc.continueCmd();
+        Object.assign(cmd.payload, { continueId, continueToken });
+        const { events } = await spc.aggregate.handleBatch([cmd]);
+
+        assert.equal(events[0].msgName, GrantContinuedEvent.name);
+        assert.ok((events[0] as GrantContinuedEvent).payload.accessTokenValue);
+      });
+
+      it('rejects an expired challenge', async (context) => {
+        const spc = await setup();
+        const cmd = spc.continueCmd();
+        context.mock.timers.enable({
+          apis: ['Date'],
+          now: Date.now() + 601_000
+        });
+
+        const { events } = await spc.aggregate.handleBatch([cmd]);
+
+        assertInvalidInteraction(events[0]);
+      });
+
+      it('only accepts the origin the client declared', async () => {
+        const spc = await setup();
+
+        const { events } = await spc.aggregate.handleBatch([
+          spc.continueCmd({ origin: 'https://evil.example' })
+        ]);
+
+        assertInvalidInteraction(events[0]);
+      });
+
+      it('rejects a passkey that was revoked after it was offered', async () => {
+        const spc = await setup();
+        spc.accounts.setAccount(ALICE, {
+          displayName: 'Alice',
+          assetCode: 'USD',
+          passkeys: []
+        });
+
+        const { events } = await spc.aggregate.handleBatch([spc.continueCmd()]);
+
+        assertInvalidInteraction(events[0]);
+      });
+
+      it('does not use up the challenge when the passkeys or the continue token are unavailable', async () => {
+        const spc = await setup();
+        const lookup = mock.method(
+          spc.accounts,
+          'getSpcAccount',
+          async () => undefined
+        );
+        const unavailable = await spc.aggregate.handleBatch([
+          spc.continueCmd()
+        ]);
+        await spc.aggregate.flush();
+        lookup.mock.restore();
+        const wrongToken = await spc.aggregate.handleBatch([
+          spc.continueCmd({}, 'wrong')
+        ]);
+        await spc.aggregate.flush();
+
+        const retried = await spc.aggregate.handleBatch([spc.continueCmd()]);
+
+        assertInvalidInteraction(unavailable.events[0]);
+        assert.equal(
+          (wrongToken.events[0] as GrantContinueFailedEvent).payload.errorName,
+          'InvalidContinuationError'
+        );
+        assert.equal(retried.events[0].msgName, GrantContinuedEvent.name);
+      });
+      it('rejects a wrong continue token before checking for SPC', async () => {
+        const spc = await setup();
+        mock.method(spc.accounts, 'getSpcAccount', async () => undefined);
+
+        const { events } = await spc.aggregate.handleBatch([
+          spc.continueCmd({}, 'wrong')
+        ]);
+
+        assert.equal(
+          (events[0] as GrantContinueFailedEvent).payload.errorName,
+          'InvalidContinuationError'
+        );
+      });
+
+      it('rejects an assertion after the RO rejected the grant in the redirect', async () => {
+        const spc = await setup();
+        await spc.aggregate.handleBatch([
+          new StartInteractionCmd({ id: spc.id }, randomUUID())
+        ]);
+        await spc.aggregate.flush();
+        await spc.aggregate.handleBatch([
+          new RejectInteractionCmd({ id: spc.id }, randomUUID())
+        ]);
+        await spc.aggregate.flush();
+
+        const { events } = await spc.aggregate.handleBatch([spc.continueCmd()]);
+        await spc.aggregate.flush();
+
+        assertInvalidInteraction(events[0]);
+        const grant = await spc.stored();
+        assert.equal(grant?.state, GrantState.PENDING);
+        assert.equal(grant?.accessTokens.length, 0);
+      });
+
+      it('rejects an assertion whose challenge another handler already claimed', async () => {
+        const spc = await setup();
+        const claim = spc.grants.claimSpcInteraction.bind(spc.grants);
+        mock.method(
+          spc.grants,
+          'claimSpcInteraction',
+          async (id: string, value: string) => {
+            // Another handler that loaded the same pending grant claims it first.
+            assert.ok(await claim(id, value));
+            return claim(id, value);
+          }
+        );
+
+        const { events } = await spc.aggregate.handleBatch([spc.continueCmd()]);
+        await spc.aggregate.flush();
+
+        assertInvalidInteraction(events[0]);
+        assert.equal((await spc.stored())?.accessTokens.length, 0);
       });
     });
 

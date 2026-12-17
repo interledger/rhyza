@@ -9,7 +9,9 @@ import {
   IContinuedGrantUpdate,
   IFinishedInteractiveGrantUpdate,
   IUpdatedSpentAmountGrant,
-  ISpentAmounts
+  ISpentAmounts,
+  GrantState,
+  InteractionState
 } from 'auth-domain-lib';
 import { ILogger, InvalidArgument, IPage } from 'common-types-lib';
 import { fetchPageDocs } from 'implementations-lib';
@@ -310,6 +312,31 @@ export class MongoDbGrantRepo implements IGrantRepository {
       this._logger.error(err);
       throw new Error(
         `Unable to store continued grants - error: ${(err as Error).message}`
+      );
+    }
+  }
+
+  async claimSpcInteraction(
+    grantId: string,
+    challenge: string
+  ): Promise<boolean> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      const result = await this._grantCollection.updateOne(
+        {
+          id: grantId,
+          state: GrantState.PENDING,
+          'spc.challenge': challenge,
+          'interaction.state': { $in: [null, InteractionState.PENDING] }
+        },
+        { $unset: { spc: '' } }
+      );
+      return result.modifiedCount === 1;
+    } catch (err) {
+      this._logger.error(err);
+      throw new Error(
+        `Unable to claim SPC interaction - error: ${(err as Error).message}`
       );
     }
   }

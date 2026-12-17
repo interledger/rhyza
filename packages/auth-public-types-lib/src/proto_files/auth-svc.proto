@@ -172,6 +172,15 @@ message ContinueGrantRequest {
 	string continue_token = 3;
 	optional string interact_ref = 4;
 	SignatureData signature_data = 5;
+	optional SpcAssertion spc_assertion = 6;
+}
+
+// WebAuthn assertion from SPC. All fields are base64url-encoded.
+message SpcAssertion {
+	string id = 1;
+	string client_data_json = 2;
+	string authenticator_data = 3;
+	string signature = 4;
 }
 
 message ContinueGrantResponse {

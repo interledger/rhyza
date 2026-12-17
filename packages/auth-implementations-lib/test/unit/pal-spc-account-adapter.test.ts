@@ -29,8 +29,18 @@ function setup(overrides: object = {}, getPaymentIntent?: () => never) {
       };
     },
     getWalletAddressPasskeys: async () => [
-      { credentialId: 'cred-1', rpId: 'wallet.example', revoked: false },
-      { credentialId: 'cred-2', rpId: 'wallet.example', revoked: true }
+      {
+        credentialId: 'cred-1',
+        rpId: 'wallet.example',
+        publicKey: 'a2V5',
+        revoked: false
+      },
+      {
+        credentialId: 'cred-2',
+        rpId: 'wallet.example',
+        publicKey: 'a2V5',
+        revoked: true
+      }
     ],
     ...overrides
   } as unknown as PalClient;
@@ -53,7 +63,9 @@ describe('PalSpcAccountAdapter', () => {
     assert.deepEqual(await adapter.getSpcAccount(ALICE), {
       displayName: 'Alice',
       assetCode: 'USD',
-      passkeys: [{ credentialId: 'cred-1', rpId: 'wallet.example' }]
+      passkeys: [
+        { credentialId: 'cred-1', rpId: 'wallet.example', publicKey: 'a2V5' }
+      ]
     });
     assert.deepEqual(lookups, [[null, 'alice']]);
   });

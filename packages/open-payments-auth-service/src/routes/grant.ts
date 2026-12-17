@@ -246,15 +246,7 @@ export async function grantRoutes(
     async (request, reply) => {
       const continueToken = request.gnapToken!;
       const body = request.body ?? {};
-
-      // TODO (RHY-274): verify the assertion. Until then, don't treat it as a poll.
-      if ('spc' in body) {
-        throw new OpenPaymentsAuthServerRouteError(
-          400,
-          'SPC assertions are not supported yet',
-          'invalid_interaction'
-        );
-      }
+      const spcAssertion = 'spc' in body ? body.spc : undefined;
 
       const { grantId, otherId: continueId } = decodeCompoundId(
         request.params.id
@@ -267,7 +259,8 @@ export async function grantRoutes(
           extractSignatureData(request),
           continueId,
           continueToken,
-          'interact_ref' in body ? body.interact_ref : undefined
+          'interact_ref' in body ? body.interact_ref : undefined,
+          spcAssertion
         );
       } catch (err) {
         if (err instanceof AuthClientUnauthorizedRequestError) {
@@ -299,6 +292,13 @@ export async function grantRoutes(
           );
         }
         if (err instanceof AuthClientInvalidInteractionError) {
+          if (spcAssertion) {
+            throw new OpenPaymentsAuthServerRouteError(
+              400,
+              err.message,
+              'invalid_interaction'
+            );
+          }
           throw new OpenPaymentsAuthServerRouteError(
             404,
             'grant not found',

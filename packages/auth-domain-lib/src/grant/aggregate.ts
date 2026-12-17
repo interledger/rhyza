@@ -67,7 +67,9 @@ import {
   IUpdatedSpentAmountGrant,
   ISpentAmounts,
   ISerializedSpentAmounts,
+  ISpcAccount,
   ISpcAccountService,
+  ISpcAssertion,
   ISpcInteraction
 } from './interfaces';
 import {
@@ -79,8 +81,10 @@ import {
   createSpcInteraction,
   DEFAULT_SPC_INSTRUMENT_ICON,
   getSpcAccess,
+  getSpcPayer,
   hasStartMethod
 } from './spc';
+import { verifySpcAssertion } from './spc-assertion';
 import { JWK, validateSignature } from '@interledger/http-signature-utils';
 
 export interface IGrantService {
@@ -111,6 +115,7 @@ export class GrantAggregate {
   private requestIdToClientKeyMap = new Map<string, IJsonWebKey>();
   private requestIdToClientNameMap = new Map<string, string>();
   private requestIdToSpcMap = new Map<string, ISpcInteraction>();
+  private requestIdToSpcAccountMap = new Map<string, ISpcAccount>();
 
   constructor(
     private _repo: IGrantRepository,
@@ -267,9 +272,13 @@ export class GrantAggregate {
     await Promise.all([...walletAddressKeyRequestSet].map((wa) => getKeys(wa)));
     await Promise.all([...clientNameRequestSet].map((wa) => getClientName(wa)));
     await Promise.all(
-      cmds
-        .filter((cmd) => cmd.msgName === CreateGrantCmd.name)
-        .map((cmd) => this.prepareSpcOffer(cmd as CreateGrantCmd))
+      cmds.map(async (cmd) => {
+        if (cmd.msgName === CreateGrantCmd.name) {
+          await this.prepareSpcOffer(cmd as CreateGrantCmd);
+        } else if (cmd.msgName === ContinueGrantCmd.name) {
+          await this.prepareSpcVerification(cmd as ContinueGrantCmd);
+        }
+      })
     );
 
     for (const cmd of cmds) {
@@ -524,6 +533,16 @@ export class GrantAggregate {
     if (spc) this.requestIdToSpcMap.set(cmd.requestId, spc);
   }
 
+  private async prepareSpcVerification(cmd: ContinueGrantCmd): Promise<void> {
+    const grant = this.grantMap.get(cmd.payload.id);
+    if (!cmd.payload.spcAssertion || !grant?.spc) return;
+
+    const payer = getSpcPayer(grant);
+    const account =
+      payer && (await this._spcAccountService?.getSpcAccount(payer));
+    if (account) this.requestIdToSpcAccountMap.set(cmd.requestId, account);
+  }
+
   private offerSpc(cmd: CreateGrantCmd): ISpcInteraction | undefined {
     const startMethods = cmd.payload.interact?.start;
     if (!hasStartMethod(startMethods, 'SPC')) return;
@@ -536,7 +555,8 @@ export class GrantAggregate {
   }
 
   private async handleContinueGrantCommand(cmd: ContinueGrantCmd) {
-    const { id, continueId, continueToken, interactRef } = cmd.payload;
+    const { id, continueId, continueToken, interactRef, spcAssertion } =
+      cmd.payload;
     try {
       const grant = this.grantMap.get(id);
       if (!grant) {
@@ -563,13 +583,15 @@ export class GrantAggregate {
         throw new UnauthorizedRequestError();
       }
 
-      const accessToken = grant.continue(
-        continueToken,
-        continueId,
-        interactRef,
-        this._accessTokenExpirySeconds,
-        this._continueWaitSeconds
-      );
+      const accessToken = spcAssertion
+        ? await this.continueWithSpc(grant, cmd, spcAssertion)
+        : grant.continue(
+            continueToken,
+            continueId,
+            interactRef,
+            this._accessTokenExpirySeconds,
+            this._continueWaitSeconds
+          );
 
       this.grantMap.set(id, grant);
       this.continuedGrantIds.add(id);
@@ -601,6 +623,40 @@ export class GrantAggregate {
         cmd.requestId
       );
     }
+  }
+
+  private async continueWithSpc(
+    grant: GrantEntity,
+    { requestId, payload: { continueToken, continueId } }: ContinueGrantCmd,
+    assertion: ISpcAssertion
+  ): Promise<IAccessToken> {
+    const spc = grant.getSpcInteraction(continueToken, continueId);
+
+    const account = this.requestIdToSpcAccountMap.get(requestId);
+    if (!account) {
+      // Keep the challenge, so that the client can try again.
+      throw new InvalidInteractionError('SPC is not available for this grant');
+    }
+
+    // Claim the challenge in storage before verifying it, so that it is used
+    // only once, even when another handler continues the grant at the same
+    // time. A failed attempt also uses up the challenge. The grant stays
+    // pending, so the client can still use the redirect if it was offered.
+    grant.removeSpcInteraction();
+    const claimed = await this._repo.claimSpcInteraction(
+      grant.id,
+      spc.challenge
+    );
+    if (!claimed) {
+      throw new InvalidInteractionError(
+        'SPC challenge is unknown, expired or already used'
+      );
+    }
+
+    await verifySpcAssertion(assertion, spc, account.passkeys);
+
+    // From here on, the state of the grant prevents that SPC is used again.
+    return grant.continueWithSpc(this._accessTokenExpirySeconds);
   }
 
   private async handleRevokeGrantCommand(cmd: RevokeGrantCmd) {
@@ -1253,6 +1309,7 @@ export class GrantAggregate {
       this.requestIdToClientKeyMap.clear();
       this.requestIdToClientNameMap.clear();
       this.requestIdToSpcMap.clear();
+      this.requestIdToSpcAccountMap.clear();
     }
   }
 }

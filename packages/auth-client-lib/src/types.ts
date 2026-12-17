@@ -125,6 +125,16 @@ export interface SpcInteractionResult {
   total: { currency: string; value: string };
 }
 
+/** WebAuthn assertion from SPC. All fields are base64url-encoded. */
+export interface SpcAssertion {
+  id: string;
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+  };
+}
+
 export interface CreateGrantResult {
   id: string;
   continueId: string;

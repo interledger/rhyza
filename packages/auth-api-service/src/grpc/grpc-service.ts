@@ -373,12 +373,21 @@ export class AuthServiceServer {
         kid: signatureDataMsg.getKid()
       };
 
+      const spc = call.request.getSpcAssertion();
       const cmd = new ContinueGrantCmd(
         {
           id: call.request.getId(),
           continueId: call.request.getContinueId(),
           continueToken: call.request.getContinueToken(),
           interactRef: call.request.getInteractRef() || undefined,
+          spcAssertion: spc && {
+            id: spc.getId(),
+            response: {
+              clientDataJSON: spc.getClientDataJson(),
+              authenticatorData: spc.getAuthenticatorData(),
+              signature: spc.getSignature()
+            }
+          },
           signatureData
         },
         commandId

@@ -45,7 +45,11 @@ export class PalSpcAccountAdapter implements ISpcAccountService {
         assetCode: wallet.assetCode,
         passkeys: passkeys
           .filter((passkey) => !passkey.revoked)
-          .map(({ credentialId, rpId }) => ({ credentialId, rpId }))
+          .map(({ credentialId, rpId, publicKey }) => ({
+            credentialId,
+            rpId,
+            publicKey
+          }))
       };
     } catch (err) {
       this._logger.error(err, `Failed to get passkeys of ${walletAddressUrl}`);
