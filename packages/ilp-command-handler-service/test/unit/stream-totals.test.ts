@@ -81,7 +81,8 @@ function setup() {
     new KafkaPeeringClient(producer, new ConsoleLogger()),
     fake.resolveStreamCredentials,
     fake.streamServer,
-    fake.serverAddress
+    fake.serverAddress,
+    new ConsoleLogger()
   );
 
   return {

@@ -211,7 +211,8 @@ async function wireSystem(autoReject: boolean) {
     new KafkaPeeringClient(producer, logger),
     fake.resolveStreamCredentials,
     fake.streamServer,
-    fake.serverAddress
+    fake.serverAddress,
+    logger
   );
   const handler = new IlpCommandHandler(
     bus.consumer(),

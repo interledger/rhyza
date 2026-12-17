@@ -2,7 +2,7 @@
 
 import assert from 'node:assert';
 import { randomBytes } from 'node:crypto';
-import { describe, test, type TestContext } from 'node:test';
+import { describe, mock, test, type TestContext } from 'node:test';
 import {
   ConsoleLogger,
   IMessage,
@@ -171,12 +171,15 @@ async function startedHandler() {
   const repo = new InMemoryPeerRepository([PEER]);
   const peeringClient = new KafkaPeeringClient(producer, new ConsoleLogger());
   const fake = createFakeResolveStreamCredentials();
+  const logger = new ConsoleLogger();
+  const errors = mock.method(logger, 'error', () => {}).mock;
   const aggregate = new IlpPeerAggregate(
     repo,
     peeringClient,
     fake.resolveStreamCredentials,
     fake.streamServer,
-    fake.serverAddress
+    fake.serverAddress,
+    logger
   );
   const handler = new IlpCommandHandler(
     consumer,
@@ -185,7 +188,9 @@ async function startedHandler() {
     new ConsoleLogger()
   );
   await handler.start();
-  return { producer, consumer, repo };
+  // What the aggregate logged as errors.
+  const loggedErrors = () => errors.calls.map((call) => call.arguments);
+  return { producer, consumer, repo, loggedErrors };
 }
 
 const dispatchedPacketId = (producer: MockProducer): string => {
@@ -1271,7 +1276,8 @@ describe('IlpCommandHandler — remote payment sending', () => {
       peeringClient,
       fake.resolveStreamCredentials,
       fake.streamServer,
-      fake.serverAddress
+      fake.serverAddress,
+      new ConsoleLogger()
     );
     const handler = new IlpCommandHandler(
       consumer,
@@ -2491,24 +2497,82 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
         assert.equal(event.msgName, ILPPaymentFailedEvent.name);
         assert.equal(event.payload.sentAmount, '10');
       }
+      return { started, second };
     }
 
     for (const order of ['before', 'after'] as const) {
-      test(`reports what was sent, ${order} a late Fulfill is stored`, (context) =>
-        raceWithStart(context, order, (started, second, passDeadline) => {
-          const cmd = fulfillOf(started, second);
-          passDeadline();
-          return cmd;
-        }));
+      test(`reports what was sent, ${order} a late Fulfill is stored`, async (context) => {
+        const { started } = await raceWithStart(
+          context,
+          order,
+          (started, second, passDeadline) => {
+            const cmd = fulfillOf(started, second);
+            passDeadline();
+            return cmd;
+          }
+        );
+        // Kept on the packet as late instead.
+        assert.deepEqual(started.loggedErrors(), []);
+      });
 
-      test(`reports what was sent, ${order} an R00 is stored`, (context) =>
-        raceWithStart(context, order, (_started, second) =>
-          rejectOf(second, 'R00')
-        ));
+      test(`reports what was sent, ${order} an R00 is stored`, async (context) => {
+        const { started } = await raceWithStart(
+          context,
+          order,
+          (_started, second) => rejectOf(second, 'R00')
+        );
+        assert.deepEqual(started.loggedErrors(), []);
+      });
     }
 
-    test('does not let a Fulfill in time confirm the whole payment', (context) =>
-      raceWithStart(context, 'before', fulfillOf));
+    function assertUncountedFulfillLogged(
+      started: Started,
+      packet: DispatchPreparePacketCmd
+    ) {
+      const errors = started.loggedErrors();
+      assert.equal(errors.length, 1);
+      const [details, message] = errors[0];
+      assert.deepEqual(details, {
+        packetId: packet.payload.packetId,
+        paymentId: 'pay-1',
+        paymentIntentId: 'intent-1',
+        peerId: 'peer-1',
+        amount: '10'
+      });
+      assert.match(String(message), /needs reconciliation/);
+    }
+
+    test('does not let a Fulfill in time confirm the whole payment, and logs it', async (context) => {
+      const { started, second } = await raceWithStart(
+        context,
+        'before',
+        fulfillOf
+      );
+      assertUncountedFulfillLogged(started, second);
+    });
+
+    // The start runs between the Fulfill's reads of the packet and the send.
+    test('logs a Fulfill in time that finds the payment already failed', async () => {
+      const started = await startPayment();
+      await reject(
+        started,
+        latest(started),
+        'F08',
+        amountTooLargeData(35n, 10n)
+      );
+      const packet = latest(started);
+      const send = await started.repo.fetchPaymentSend('pay-1');
+      assert.ok(send);
+      await started.repo.savePaymentSend({
+        ...send,
+        state: 'FAILED',
+        failure: { failedAt: new Date().toISOString(), reason: 'EXPIRED' }
+      });
+
+      await fulfill(started, packet);
+
+      assertUncountedFulfillLogged(started, packet);
+    });
   });
 
   // Mongo used to keep a field left out as null.
@@ -2823,6 +2887,78 @@ describe('IlpCommandHandler — a result whose event was lost', () => {
     );
   });
 
+  // Storing the refused probe fails once the smaller one has left.
+  function failNextRejectedUpdate(repo: InMemoryPeerRepository) {
+    const update = repo.updatePacket.bind(repo);
+    repo.updatePacket = async (packet) => {
+      if (packet.state === 'REJECTED') {
+        repo.updatePacket = update;
+        throw new Error('database unavailable');
+      }
+      await update(packet);
+    };
+  }
+
+  test('an F08 that comes again sends the same smaller probe, not another', async () => {
+    const started = await startedQuote();
+    const f08 = rejectWithF08(started.packetId, amountTooLargeData(100n, 10n));
+    failNextRejectedUpdate(started.repo);
+    await assert.rejects(started.consumer.deliver([f08]), /database/);
+
+    await started.consumer.deliver([f08]);
+
+    const [first, second, ...others] = probeDispatches(started.producer);
+    assert.equal(others.length, 0);
+    // Each send of a probe gets a random condition, which nothing fulfills.
+    // The connector drops the second by its packet id.
+    assert.deepEqual(
+      {
+        ...second.payload,
+        executionCondition: first.payload.executionCondition
+      },
+      first.payload
+    );
+    const refused = await started.repo.fetchPacketById(started.packetId);
+    assert.ok(refused?.kind === 'QUOTE');
+    assert.equal(refused.state, 'REJECTED');
+    assert.equal(refused.nextProbe, undefined);
+  });
+
+  test('an F08 that comes again after the smaller probe was answered sends nothing', async () => {
+    const started = await startedQuote();
+    const f08 = rejectWithF08(started.packetId, amountTooLargeData(100n, 10n));
+    failNextRejectedUpdate(started.repo);
+    await assert.rejects(started.consumer.deliver([f08]), /database/);
+    const [smaller] = probeDispatches(started.producer);
+    await started.consumer.deliver([reject(smaller.payload.packetId, 'F02')]);
+    started.producer.sent.length = 0;
+
+    await started.consumer.deliver([f08]);
+
+    assert.deepEqual(started.producer.sent, []);
+    const refused = await started.repo.fetchPacketById(started.packetId);
+    assert.equal(refused?.state, 'REJECTED');
+  });
+
+  // It may never have left, so no answer would come to end the quote.
+  test('an F08 that comes again after the smaller probe expired fails the quote', async (context) => {
+    const started = await startedQuote();
+    const f08 = rejectWithF08(started.packetId, amountTooLargeData(100n, 10n));
+    failNextRejectedUpdate(started.repo);
+    await assert.rejects(started.consumer.deliver([f08]), /database/);
+    started.producer.sent.length = 0;
+    const later = Date.now() + 60_000;
+    context.mock.method(Date, 'now', () => later);
+
+    await started.consumer.deliver([f08]);
+
+    const failed = only<ILPQuoteFailedEvent>(
+      started.producer,
+      ILPQuoteFailedEvent.name
+    );
+    assert.equal(failed.payload.expired, true);
+  });
+
   test('an F08 that comes again after the smaller probe left reports nothing', async () => {
     const started = await startedQuote();
     const f08 = rejectWithF08(started.packetId, amountTooLargeData(100n, 10n));
@@ -2980,7 +3116,8 @@ describe('IlpCommandHandler — the minimum a payment packet asks for (RZB-2)', 
         peeringClient,
         fake.resolveStreamCredentials,
         fake.streamServer,
-        fake.serverAddress
+        fake.serverAddress,
+        new ConsoleLogger()
       ),
       new ConsoleLogger()
     );

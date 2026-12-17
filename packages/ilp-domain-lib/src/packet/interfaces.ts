@@ -31,6 +31,10 @@ interface QuotePacketCorrelation extends BasePacketCorrelation {
   // again reports it again: the secret that decrypts the answer is gone by
   // then. Absent on a probe sent again after an F08, which ended nothing.
   result?: QuoteResult;
+  // The smaller probe sent after this one's F08, kept before it is sent, so
+  // that a command that comes again sends the same one. Dropped when this
+  // packet goes terminal.
+  nextProbe?: { packetId: string; data: string };
 }
 
 export type QuoteResult =

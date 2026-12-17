@@ -1,4 +1,4 @@
-import { IMessage } from 'common-types-lib';
+import { ILogger, IMessage } from 'common-types-lib';
 import { StreamServer, type IncomingMoney } from '@interledger/stream-receiver';
 import {
   ActivatePeerCmd,
@@ -155,7 +155,8 @@ export class IlpPeerAggregate {
     private readonly resolveStreamCredentials: ResolveStreamCredentials,
     private readonly streamServer: StreamServer,
     /** This node's ILP address — used as `triggeredBy` on locally originated rejects. */
-    private readonly ilpAddress: string
+    private readonly ilpAddress: string,
+    private readonly logger: ILogger
   ) {}
 
   async createPeer(input: IPeer): Promise<IPeer> {
@@ -389,7 +390,7 @@ export class IlpPeerAggregate {
       ];
     }
 
-    await this.sendProbe({
+    const { packet, data } = await this.storeProbe({
       peerId: peer.peerId,
       paymentIntentId: payload.paymentIntentId,
       quoteId: payload.quoteId,
@@ -403,18 +404,20 @@ export class IlpPeerAggregate {
         retries: 0
       }
     });
+    await this.dispatchProbe(packet, data);
 
     return [];
   }
 
-  private async sendProbe(args: {
+  // Stores a new probe, and returns it with the data to send.
+  private async storeProbe(args: {
     peerId: string;
     paymentIntentId: string;
     quoteId: string;
     requestId: string;
     sharedSecret: string;
     probe: QuoteProbe;
-  }): Promise<void> {
+  }): Promise<{ packet: IPacketCorrelation; data: string }> {
     const { peerId, paymentIntentId, quoteId, requestId, probe } = args;
     const sharedSecret = parseSharedSecret(args.sharedSecret);
     if (!sharedSecret) {
@@ -442,31 +445,54 @@ export class IlpPeerAggregate {
       sharedSecret: args.sharedSecret,
       probe
     });
-    await this.peerRepo.storePacket(correlation.toObject());
+    const packet = correlation.toObject();
+    await this.peerRepo.storePacket(packet);
+    return { packet, data: encoded.data.toString('base64') };
+  }
 
+  private async dispatchProbe(
+    packet: IPacketCorrelation,
+    data: string
+  ): Promise<void> {
+    if (packet.kind !== 'QUOTE' || !packet.probe) {
+      throw new Error(`Packet ${packet.packetId} is not an outbound probe`);
+    }
     await this.peeringClient.dispatch({
       type: 'QUOTE',
-      peerId,
-      packetId,
-      paymentIntentId,
-      quoteId,
-      destinationIlpAddress: probe.destinationIlpAddress,
-      sourceAmount: probe.sourceAmount,
-      sourceAssetCode: probe.sourceAssetCode,
-      sourceAssetScale: probe.sourceAssetScale,
-      expiresAt: expiresAt.toISOString(),
-      data: encoded.data.toString('base64')
+      peerId: packet.peerId,
+      packetId: packet.packetId,
+      paymentIntentId: packet.paymentIntentId,
+      quoteId: packet.quoteId,
+      destinationIlpAddress: packet.probe.destinationIlpAddress,
+      sourceAmount: packet.probe.sourceAmount,
+      sourceAssetCode: packet.probe.sourceAssetCode,
+      sourceAssetScale: packet.probe.sourceAssetScale,
+      expiresAt: packet.expiresAt.toISOString(),
+      data
     });
   }
 
   // A probe refused with F08 is sent again at the amount the F08 names, so a
   // peer that limits packet size still gives us a rate (RZB-2). Returns
-  // false when there is nothing smaller to try, or no retries left.
+  // undefined when there is nothing smaller to try, or no retries left.
+  //
+  // The smaller probe is kept on the refused one before it leaves. A command
+  // that comes again sends that same probe, which the connector sends only
+  // once, unless it was answered. One that expired unanswered may never have
+  // left, so nothing else would end the quote.
   private async retryProbeWithinLimit(
     stored: IPacketCorrelation,
     sharedSecret: string | undefined,
     payload: ProcessRejectPacketCmd['payload']
-  ): Promise<boolean> {
+  ): Promise<'sent' | 'expired' | undefined> {
+    if (stored.kind === 'QUOTE' && stored.nextProbe) {
+      const { packetId, data } = stored.nextProbe;
+      const sent = await this.peerRepo.fetchPacketById(packetId);
+      if (sent?.state !== 'PENDING') return 'sent';
+      if (packetHasExpired(sent.expiresAt)) return 'expired';
+      await this.dispatchProbe(sent, data);
+      return 'sent';
+    }
     if (
       stored.kind !== 'QUOTE' ||
       !stored.probe ||
@@ -475,14 +501,14 @@ export class IlpPeerAggregate {
       !payload.data ||
       stored.probe.retries >= MAX_PROBE_RETRIES_AFTER_F08
     ) {
-      return false;
+      return undefined;
     }
     const limit = decodeAmountTooLargeData(Buffer.from(payload.data, 'base64'));
     const next =
       limit && amountWithinLimit(BigInt(stored.probe.sourceAmount), limit);
-    if (!next) return false;
+    if (!next) return undefined;
 
-    await this.sendProbe({
+    const { packet, data } = await this.storeProbe({
       peerId: stored.peerId,
       paymentIntentId: stored.paymentIntentId,
       quoteId: stored.quoteId,
@@ -494,7 +520,13 @@ export class IlpPeerAggregate {
         retries: stored.probe.retries + 1
       }
     });
-    return true;
+    await this.peerRepo.updatePacket(
+      PacketCorrelation.fromObject(stored)
+        .withNextProbe({ packetId: packet.packetId, data })
+        .toObject()
+    );
+    await this.dispatchProbe(packet, data);
+    return 'sent';
   }
 
   private async handleStartRemotePayment(
@@ -1294,6 +1326,14 @@ export class IlpPeerAggregate {
     }
     const route = await this.answerFor(stored, (packet) => packet.fulfill());
     if (route.kind === 'done') {
+      if (
+        stored.state === 'PENDING' &&
+        !packetHasExpired(stored.expiresAt) &&
+        stored.kind === 'PAYMENT' &&
+        fulfillmentMatches(payload.fulfillment, stored.executionCondition)
+      ) {
+        this.logUncountedFulfill(stored);
+      }
       return [
         ...route.events,
         ...(await this.processFulfillForFinishedPacket(stored, payload))
@@ -1378,6 +1418,7 @@ export class IlpPeerAggregate {
       // A start handled at the same time failed it at its deadline: one
       // packet's Fulfill doesn't confirm the whole payment.
       if (send?.state === PaymentSendState.FAILED) {
+        this.logUncountedFulfill(transitioned);
         return this.failureEvents(send);
       }
       if (send?.state === PaymentSendState.SENDING) {
@@ -1412,6 +1453,23 @@ export class IlpPeerAggregate {
 
     // Quote probes don't fulfill
     return [];
+  }
+
+  // The peer was paid a packet that the payment's failure leaves out of what
+  // it sent, because a start ended the payment while the Fulfill was handled.
+  private logUncountedFulfill(
+    packet: IPacketCorrelation & { kind: 'PAYMENT' }
+  ): void {
+    this.logger.error(
+      {
+        packetId: packet.packetId,
+        paymentId: packet.paymentId,
+        paymentIntentId: packet.paymentIntentId,
+        peerId: packet.peerId,
+        amount: packet.amount
+      },
+      `Packet ${packet.packetId} was fulfilled after payment ${packet.paymentId} failed, and is not in its sent amount; needs reconciliation`
+    );
   }
 
   // The connector produces a packet's command before it forgets the packet,
@@ -1564,12 +1622,16 @@ export class IlpPeerAggregate {
     // The smaller probe leaves before this one is stored as rejected. If it
     // fails to leave, the command comes again and finds this probe, and the
     // secret it needs, as they were.
-    if (
-      await this.retryProbeWithinLimit(stored, stored.sharedSecret, payload)
-    ) {
+    const retry = await this.retryProbeWithinLimit(
+      stored,
+      stored.sharedSecret,
+      payload
+    );
+    if (retry === 'sent') {
       await this.peerRepo.updatePacket(rejected.toObject());
       return [];
     }
+    if (retry === 'expired') return this.endQuote(rejected, { expired: true });
 
     const streamReply =
       payload.data && stored.sharedSecret
