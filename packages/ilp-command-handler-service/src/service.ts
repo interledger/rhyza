@@ -116,7 +116,8 @@ export class IlpCommandHandlerService {
       peeringClient,
       resolveStreamCredentials,
       streamServer,
-      ILP_ADDRESS
+      ILP_ADDRESS,
+      this._logger
     );
 
     this._commandHandler = new IlpCommandHandler(
