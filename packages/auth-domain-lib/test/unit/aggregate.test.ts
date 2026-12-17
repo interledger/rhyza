@@ -684,6 +684,70 @@ describe('GrantAggregate.handleBatch', () => {
           assert.ok(!('payeeName' in spc));
         });
 
+        const offered: [string, Partial<CreateGrantCmdPayload>, object][] = [
+          [
+            'the grant has no receiver',
+            withLimits({ debitAmount, receiver: '' }),
+            { displayName: 'Alice', total: { currency: 'USD', value: '5.00' } }
+          ],
+          [
+            'the grant has no limits',
+            { access: [{ ...access, limits: undefined }] },
+            {
+              displayName: 'Alice · no amount limit',
+              total: { currency: 'EUR', value: '0' }
+            }
+          ]
+        ];
+
+        for (const [reason, overrides, expected] of offered) {
+          it(`offers SPC without a payee name when ${reason}`, async () => {
+            const { stored } = await createSpcGrant(overrides);
+
+            const spc = stored?.spc;
+            assert.ok(spc);
+            assert.ok(!('payeeName' in spc));
+            assert.equal(spc.payeeOrigin, 'https://shop.example');
+            assert.deepEqual(
+              { displayName: spc.instrument.displayName, total: spc.total },
+              expected
+            );
+          });
+        }
+
+        it('offers SPC when the grant also reads and lists its payments', async () => {
+          const { stored } = await createSpcGrant(
+            withActions(
+              AccessAction.CREATE,
+              AccessAction.READ,
+              AccessAction.LIST
+            )
+          );
+
+          assert.ok(stored?.spc);
+        });
+
+        it('offers SPC when the grant also has non-interactive access items', async () => {
+          const { stored } = await createSpcGrant({
+            access: [
+              {
+                type: AccessType.QUOTE,
+                actions: [AccessAction.CREATE, AccessAction.READ]
+              },
+              access,
+              {
+                type: AccessType.INCOMING_PAYMENT,
+                actions: [AccessAction.READ_ALL]
+              }
+            ]
+          });
+
+          const spc = stored?.spc;
+          assert.ok(spc);
+          assert.equal(spc.payeeName, 'Bob');
+          assert.deepEqual(spc.total, { currency: 'USD', value: '5.00' });
+        });
+
         const terms: [string, object, object, string][] = [
           [
             'a recurring debit amount',
@@ -726,14 +790,11 @@ describe('GrantAggregate.handleBatch', () => {
           typeof account?
         ][] = [
           [
-            'the grant has another access item',
+            'the grant has another outgoing payment item',
             {
               access: [
                 access,
-                {
-                  type: AccessType.INCOMING_PAYMENT,
-                  actions: [AccessAction.READ_ALL]
-                }
+                { ...access, identifier: 'https://wallet.example/carol' }
               ]
             }
           ],
@@ -753,8 +814,8 @@ describe('GrantAggregate.handleBatch', () => {
             }
           ],
           [
-            'the grant also lists payments',
-            withActions(AccessAction.CREATE, AccessAction.LIST)
+            'the grant also lists payments of other clients',
+            withActions(AccessAction.CREATE, AccessAction.LIST_ALL)
           ],
           [
             'the grant also reads payments of other clients',
@@ -763,10 +824,6 @@ describe('GrantAggregate.handleBatch', () => {
           [
             'the grant does not create a payment',
             withActions(AccessAction.READ)
-          ],
-          [
-            'the grant has no receiver',
-            withLimits({ debitAmount, receiver: undefined })
           ],
           [
             'the interval cannot be described',
@@ -782,7 +839,7 @@ describe('GrantAggregate.handleBatch', () => {
           [
             'the payer has no active passkeys',
             {},
-            { displayName: 'Alice', assetCode: 'USD', passkeys: [] }
+            { displayName: 'Alice', assetCode: 'EUR', passkeys: [] }
           ]
         ];
 

@@ -80,6 +80,7 @@ import {
 import {
   createSpcInteraction,
   DEFAULT_SPC_INSTRUMENT_ICON,
+  getSpcAccess,
   getSpcPayer,
   hasStartMethod
 } from './spc';
@@ -513,13 +514,14 @@ export class GrantAggregate {
       accesses: access as IAccessItem[] | undefined,
       subjectIds: subjectIds as ISubjectId[] | undefined
     };
-    const payer = getSpcPayer(grant);
-    const receiver = grant.accesses?.[0]?.limits?.receiver;
-    if (!payer || !receiver) return;
+    const spcAccess = getSpcAccess(grant);
+    const payer = spcAccess?.identifier;
+    if (!payer) return;
 
+    const receiver = spcAccess.limits?.receiver;
     const [account, payeeName] = await Promise.all([
       this._spcAccountService.getSpcAccount(payer),
-      this._spcAccountService.getPayeeName(receiver)
+      receiver ? this._spcAccountService.getPayeeName(receiver) : undefined
     ]);
     const spc = createSpcInteraction(
       grant,

@@ -2,8 +2,10 @@ import { randomBytes } from 'crypto';
 import {
   AccessAction,
   AccessType,
+  IAccessItem,
   IAccessLimit,
   IGrant,
+  InteractiveAccessType,
   ISpcAccount,
   ISpcInteraction,
   ISpcOrigins
@@ -37,26 +39,38 @@ export function isHttpsOrigin(value: string | undefined): boolean {
 
 type SpcGrantInput = Pick<IGrant, 'accesses' | 'subjectIds'>;
 
-// The dialog only asks to confirm a payment. LIST is left out because it gives
-// access to all payments of the wallet address. READ needs the payment's id.
-const SPC_ACTIONS: AccessAction[] = [AccessAction.CREATE, AccessAction.READ];
+const SPC_ACTIONS: AccessAction[] = [
+  AccessAction.CREATE,
+  AccessAction.READ,
+  AccessAction.LIST
+];
 
 /**
- * Returns the wallet address that pays if the SPC dialog can show everything
- * the grant asks for, otherwise undefined. The dialog only shows one payee and
- * one amount, so the grant must be for outgoing payments to a given receiver,
- * and nothing else. Recurring terms and missing amount limits are shown in the
- * instrument's display name (see describeSpcTerms).
+ * Returns the access item that SPC confirms, if the dialog can show everything
+ * the grant asks the RO to approve, otherwise undefined. Only interactive items
+ * need the RO's approval, and the dialog only shows one amount, so the grant
+ * must have a single interactive item, for outgoing payments. Non-interactive
+ * items (quotes, incoming payments) can be granted alongside it.
  */
+export function getSpcAccess(grant: SpcGrantInput): IAccessItem | undefined {
+  if (grant.subjectIds?.length) return;
+
+  const interactive = (grant.accesses ?? []).filter(({ type }) =>
+    InteractiveAccessType.includes(type)
+  );
+  if (interactive.length !== 1) return;
+
+  const [access] = interactive;
+  if (access.type !== AccessType.OUTGOING_PAYMENT) return;
+  if (!access.actions.includes(AccessAction.CREATE)) return;
+  if (!access.actions.every((action) => SPC_ACTIONS.includes(action))) return;
+
+  return access;
+}
+
+/** Returns the wallet address that pays, if SPC can be offered for the grant. */
 export function getSpcPayer(grant: SpcGrantInput): string | undefined {
-  if (grant.subjectIds?.length || grant.accesses?.length !== 1) return;
-
-  const [{ type, actions, identifier, limits }] = grant.accesses;
-  if (type !== AccessType.OUTGOING_PAYMENT || !limits?.receiver) return;
-  if (!actions.includes(AccessAction.CREATE)) return;
-  if (!actions.every((action) => SPC_ACTIONS.includes(action))) return;
-
-  return identifier;
+  return getSpcAccess(grant)?.identifier;
 }
 
 const DURATION_UNITS: Record<string, string> = {
@@ -99,10 +113,10 @@ export function describeSpcInterval(interval: string): string | undefined {
  * already shows, and undefined if the terms cannot be described.
  */
 function describeSpcTerms(
-  limits: IAccessLimit,
+  limits: IAccessLimit | undefined,
   total: string
 ): string | undefined {
-  if (!limits.debitAmount && !limits.receiveAmount) return 'no amount limit';
+  if (!limits?.debitAmount && !limits?.receiveAmount) return 'no amount limit';
 
   const interval = limits.interval && describeSpcInterval(limits.interval);
   if (limits.interval && !interval) return;
@@ -134,18 +148,20 @@ export function createSpcInteraction(
   instrumentIcon: string,
   origins: ISpcOrigins | undefined
 ): ISpcInteraction | undefined {
-  const limits = getSpcPayer(grant) ? grant.accesses?.[0].limits : undefined;
+  const access = getSpcAccess(grant);
   // SPC takes a single RP ID, so only offer the passkeys that share one.
   const rpId = account?.passkeys[0]?.rpId;
-  if (!limits || !account?.displayName || !rpId) return;
+  if (!access || !account?.displayName || !rpId) return;
   if (!origins || !isHttpsOrigin(origins.origin)) return;
   if (origins.frameOrigin !== undefined && !isHttpsOrigin(origins.frameOrigin))
     return;
 
-  const amount = limits.debitAmount ?? limits.receiveAmount;
-  const currency = amount ? limits.assetCode : account.assetCode;
+  const { limits } = access;
+  const amount = limits?.debitAmount ?? limits?.receiveAmount;
+  const currency = limits && amount ? limits.assetCode : account.assetCode;
   if (!/^[A-Z]{3}$/.test(currency)) return;
-  const value = amount ? formatSpcAmount(amount, limits.assetScale) : '0';
+  const value =
+    limits && amount ? formatSpcAmount(amount, limits.assetScale) : '0';
 
   const terms = describeSpcTerms(limits, `${value} ${currency}`);
   if (terms === undefined) return;
