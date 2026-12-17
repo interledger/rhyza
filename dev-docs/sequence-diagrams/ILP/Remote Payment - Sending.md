@@ -36,7 +36,7 @@ sequenceDiagram
     ILPBC ->> ILPBC: Store each packet correlation & its expiry (30s, never past the deadline)
     ILPBC ->> Peer: Send prepare packets, up to 4 in flight
     Peer -->> ILPBC: Receive fulfill/reject packets
-    Note over ILPBC: F08: smaller packets. Temporary error, timeout or late fulfill: back off (1s, doubling, up to 30s), then send that amount again. A send timer wakes a send whose backoff ended, whose deadline passed, or whose packet is lost.
+    Note over ILPBC: F08: smaller packets. Temporary error (T-code), timeout (R00) or late fulfill: back off (1s, doubling, up to 30s), then send that amount again. Any other error ends the payment. A packet the peer may have taken (its POST timed out) is held until its answer or expiry, never sent twice. A send timer wakes a send whose backoff ended, whose deadline passed, or whose packet is lost, longest due first.
     end
     ILPBC ->> ILPBC: Publish payment confirmed event, or failed event with the sentAmount reached
 

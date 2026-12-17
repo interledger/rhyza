@@ -32,6 +32,7 @@ import {
   SendFailure,
   SentPacket,
   endSend,
+  endingSend,
   inFlightOf,
   isFullySent,
   isInFlight,
@@ -46,7 +47,8 @@ import {
   recordPacketSent,
   recordReply,
   recordRefusedForRoom,
-  refusedForRoom
+  recordUnanswered,
+  refusedForRoomInFlight
 } from '../send';
 import { PacketNotFound } from '../packet/errors';
 import {
@@ -135,6 +137,15 @@ function isIncomingMoney(
 
 function isFinalRejectCode(rejectCode: string | undefined): boolean {
   return rejectCode?.startsWith('F') === true;
+}
+
+// What a payment's packet may be sent again after (RZB-2): a temporary error,
+// or a timeout.
+function isRetryableRejectCode(rejectCode: string | undefined): boolean {
+  return (
+    rejectCode?.startsWith('T') === true ||
+    rejectCode === REJECT_CODE_TRANSFER_TIMED_OUT
+  );
 }
 
 function fulfillmentMatches(
@@ -700,14 +711,13 @@ export class IlpPeerAggregate {
     // payment ends with what it sent (RZB-2), once what is in flight is
     // answered.
     if (!send.ending && receiverIsFull(send)) {
-      return this.continueSend({
-        ...send,
-        ending: {
+      return this.continueSend(
+        endingSend(send, {
           failedAt: new Date().toISOString(),
           reason: ILPPaymentFailureReason.REJECTED,
           rejectMessage: 'the receiver has no room left'
-        }
-      });
+        })
+      );
     }
 
     // A final error ended it: what is in flight is waited for, so that the
@@ -754,14 +764,13 @@ export class IlpPeerAggregate {
         ? parseSharedSecret(sending.sharedSecret)
         : undefined;
       if (!sharedSecret) {
-        return this.continueSend({
-          ...sending,
-          ending: {
+        return this.continueSend(
+          endingSend(sending, {
             failedAt: now.toISOString(),
             reason: ILPPaymentFailureReason.REJECTED,
             rejectMessage: 'missing STREAM shared secret'
-          }
-        });
+          })
+        );
       }
 
       const packetId = crypto.randomUUID();
@@ -833,14 +842,14 @@ export class IlpPeerAggregate {
     });
   }
 
-  // Sends the payment's packets in flight again, as they were, while
-  // nothing has answered them: for a command that came again because a
-  // dispatch failed (RZB-2). The connector sends a packet id it already
-  // holds only once, so a dispatch that got through isn't sent twice while
-  // its answer is awaited. A packet that expired meanwhile, or was answered
-  // as expired by a command that failed before it saved the send, isn't sent
-  // again: it counts as a timeout. It may never have left, so nothing else
-  // would answer it.
+  // For a command that came again, perhaps because a dispatch failed or
+  // what followed it wasn't saved (RZB-2). A packet in flight that expired,
+  // or was answered as expired by a command that failed before it saved the
+  // send, counts as a timeout: it may never have left, so nothing else would
+  // answer it. A packet still within its expiry isn't dispatched again: the
+  // connector forgets a packet once its answer is queued, so the peer could
+  // get it twice. One whose dispatch failed goes again once it is lost, as
+  // after a wake-up.
   private async resumeSend(send: IPaymentSend): Promise<IMessage[]> {
     const inFlight = inFlightOf(send);
     // A send saved before packets in flight were kept: nothing to send again.
@@ -858,18 +867,10 @@ export class IlpPeerAggregate {
           await this.peerRepo.updatePacket(
             PacketCorrelation.fromObject(packet).expire().toObject()
           );
-          resumed = {
-            ...resumed,
-            unansweredPacketIds: [
-              ...(resumed.unansweredPacketIds ?? []),
-              current.packetId
-            ]
-          };
+          resumed = recordUnanswered(resumed, current.packetId);
         }
         resumed = recordPacketRetried(resumed, current.packetId);
-        continue;
       }
-      await this.dispatchPaymentPacket(send, current);
     }
     return resumed === send ? [] : this.continueSend(resumed);
   }
@@ -904,6 +905,7 @@ export class IlpPeerAggregate {
         await this.peerRepo.updatePacket(
           PacketCorrelation.fromObject(packet).expire().toObject()
         );
+        woken = recordUnanswered(woken, current.packetId);
       }
       woken = recordPacketRetried(woken, current.packetId, now);
     }
@@ -919,9 +921,9 @@ export class IlpPeerAggregate {
   // - `done`: the answer was counted before, or the packet never left (a
   //   packet stored before a failure, then replaced), or the payment has
   //   ended. It never moves the payment on. A command that came again
-  //   sends the packets in flight again, if still unanswered, or reports
-  //   again that the payment failed, rather than throwing on a packet
-  //   already answered and blocking the commands behind it.
+  //   counts the packets in flight that expired as timeouts (resumeSend), or
+  //   reports again that the payment failed, rather than throwing on a
+  //   packet already answered and blocking the commands behind it.
   // - `legacy`: no send, a packet sent before sends were kept, or not a
   //   payment packet: as before.
   private async answerFor(
@@ -1836,6 +1838,7 @@ export class IlpPeerAggregate {
       route.kind === 'count'
         ? route.send
         : await this.activeSend(stored.paymentId);
+    const refusedAmount = BigInt(stored.amount ?? '0');
 
     // A packet the receiver refused with F99 because it arrived as more than
     // the room it reports: something else took from the room, or the packet
@@ -1861,12 +1864,12 @@ export class IlpPeerAggregate {
       send &&
       refusal &&
       !refusal.connectionClosed &&
-      refusedForRoom(refusal)
+      refusedForRoomInFlight(send, stored.packetId, refusedAmount, refusal)
     ) {
       const refused = recordRefusedForRoom(
         send,
         stored.packetId,
-        BigInt(stored.amount ?? '0'),
+        refusedAmount,
         refusal
       );
       if (
@@ -1879,7 +1882,6 @@ export class IlpPeerAggregate {
 
     // A packet refused with F08 is sent again, smaller, and every later
     // packet of the payment stays at or below what the F08 named (RZB-2).
-    const refusedAmount = BigInt(stored.amount ?? '0');
     const limit =
       send &&
       payload.rejectCode === REJECT_CODE_AMOUNT_TOO_LARGE &&
@@ -1909,10 +1911,13 @@ export class IlpPeerAggregate {
       rejectMessage: payload.rejectMessage
     };
     // A temporary error (T04 among them) or a timeout (R00) backs off and
-    // goes again; a final error ends the payment (RZB-2).
-    return isFinalRejectCode(payload.rejectCode)
-      ? this.paymentPacketEnded(stored, route, failure)
-      : this.paymentPacketRetried(stored, route, failure);
+    // goes again (RZB-2). Anything else ends the payment: a final error, and
+    // the other relative errors, R01 (too little source amount), R02 (too
+    // little time) and R99, which a retry at the same rate and expiry would
+    // only meet again until the deadline.
+    return isRetryableRejectCode(payload.rejectCode)
+      ? this.paymentPacketRetried(stored, route, failure)
+      : this.paymentPacketEnded(stored, route, failure);
   }
 
   private async processQuoteReject(

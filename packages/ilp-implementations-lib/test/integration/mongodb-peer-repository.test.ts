@@ -200,6 +200,44 @@ describe('MongoDbPeerRepository', () => {
     assert.equal((await repo.fetchWakeablePaymentSends(now, 1)).length, 1);
   });
 
+  // With more due than the timer takes at once, the longest due go first, so
+  // that none waits behind the rest.
+  test('lists the longest due first', async () => {
+    const now = new Date('2026-12-16T12:00:00.000Z');
+    const at = (seconds: number) => new Date(now.getTime() + seconds * 1_000);
+    for (const [id, seconds] of [
+      ['due-1s', -1],
+      ['due-3s', -3],
+      ['due-2s', -2]
+    ] as const) {
+      await repo.savePaymentSend(
+        paymentSend(id, { retryAt: at(seconds), expiresAt: at(600) })
+      );
+    }
+
+    const woken = await repo.fetchWakeablePaymentSends(now, 2);
+    assert.deepEqual(
+      woken.map((send) => send.paymentId),
+      ['due-3s', 'due-2s']
+    );
+  });
+
+  test('lists a send saved before sends kept when they are due', async () => {
+    const now = new Date('2026-12-16T12:00:00.000Z');
+    await db.collection('paymentSends').insertOne({
+      ...paymentSend('legacy', {
+        retryAt: new Date(now.getTime() - 1_000),
+        expiresAt: new Date(now.getTime() + 600_000)
+      })
+    });
+
+    const woken = await repo.fetchWakeablePaymentSends(now, 100);
+    assert.deepEqual(
+      woken.map((send) => send.paymentId),
+      ['legacy']
+    );
+  });
+
   // Stored as null, a field left out would come back as a value: in an event
   // sent again, or as a minimum that can't be read as an amount.
   test('what a failed send leaves out stays left out', async () => {

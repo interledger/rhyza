@@ -90,6 +90,10 @@ export interface IPaymentSend {
   // Counts saves, so that two commands for the same payment, handled at
   // once, can't overwrite each other's changes. Absent before the first.
   revision?: number;
+  // When the send timer is next due to wake it (wakeAtOf). Kept by the
+  // repository on each save, so that the timer finds and orders sends by
+  // it. Absent once the send has ended, and on sends saved before it.
+  wakeAt?: Date;
   // Why a FAILED send ended, kept so that a command that comes again reports
   // it again. Sends that failed before this field existed have none.
   failure?: SendFailure;
@@ -144,6 +148,21 @@ export function isLost(
   return (
     now.getTime() >= packetExpiry(send, sent).getTime() + LOST_PACKET_GRACE_MS
   );
+}
+
+// When the send timer should next wake a send still sending (RZB-2): its
+// backoff ends, a packet in flight is lost, or, with nothing in flight, its
+// deadline. With packets in flight the deadline needs no wake-up: none
+// outlives it, so each is answered or lost by then. Undefined once it ended.
+export function wakeAtOf(send: IPaymentSend): Date | undefined {
+  if (send.state !== PaymentSendState.SENDING) return undefined;
+  const inFlight = inFlightOf(send) ?? [];
+  const due = inFlight.map(
+    (sent) => packetExpiry(send, sent).getTime() + LOST_PACKET_GRACE_MS
+  );
+  if (send.retryAt && !send.ending) due.push(new Date(send.retryAt).getTime());
+  if (inFlight.length === 0) due.push(new Date(send.expiresAt).getTime());
+  return due.length > 0 ? new Date(Math.min(...due)) : undefined;
 }
 
 // Backing off after a temporary error or a timeout: 1 s, doubling with each
@@ -289,6 +308,41 @@ export function refusedForRoom(reply: {
   );
 }
 
+// refusedForRoom for one of the payment's packets. The room the receiver
+// reports doesn't take off this stream's other packets in flight, which it
+// may have taken without counting them yet: their share, at the refused
+// packet's rate, is taken off it first. Otherwise a packet refused because
+// the sender's own packets filled the room reads as a final F99.
+export function refusedForRoomInFlight(
+  send: IPaymentSend,
+  packetId: string,
+  packetAmount: bigint,
+  reply: {
+    prepareAmount?: string;
+    receiveMax?: string;
+    totalReceived?: string;
+  }
+): boolean {
+  if (
+    reply.prepareAmount === undefined ||
+    reply.receiveMax === undefined ||
+    reply.totalReceived === undefined
+  ) {
+    return false;
+  }
+  const arrived = BigInt(reply.prepareAmount);
+  const others = (inFlightOf(send) ?? [])
+    .filter((p) => p.packetId !== packetId)
+    .reduce((sum, p) => sum + BigInt(p.amount), 0n);
+  // Rounded up, so that a packet refused for room is never read as final.
+  const othersArrive =
+    packetAmount > 0n
+      ? (others * arrived + packetAmount - 1n) / packetAmount
+      : 0n;
+  const room = BigInt(reply.receiveMax) - BigInt(reply.totalReceived);
+  return arrived > room - othersArrive;
+}
+
 // The receiver refused the packet for lack of room (RZB-2, RZB-3): it is
 // answered, and the next packet is sized to the room the refusal reported.
 // As with an F08, a packet sized before a smaller room was known was bound
@@ -376,6 +430,8 @@ export function recordPacketRetried(
   now: Date = new Date()
 ): IPaymentSend {
   const answered = withoutPacket(send, packetId);
+  // Ending: nothing more leaves, so there is nothing to back off for.
+  if (send.ending) return answered;
   // Already backing off: the same round.
   if (send.retryAt && new Date(send.retryAt).getTime() > now.getTime()) {
     return answered;
@@ -416,14 +472,31 @@ export function recordPacketEnded(
   packetId: string,
   failure: SendFailure
 ): IPaymentSend {
-  // Nothing more leaves, so there is no backoff to wake it for: the
-  // packets' answers, or the lost-packet check, end it.
-  const ended = {
-    ...withoutPacket(send, packetId),
-    ending: send.ending ?? failure
+  return endingSend(withoutPacket(send, packetId), failure);
+}
+
+// A packet counted as a timeout by the clock, while nothing had answered it.
+// A Fulfill in time may still be on its way for it (unansweredPacketIds).
+export function recordUnanswered(
+  send: IPaymentSend,
+  packetId: string
+): IPaymentSend {
+  return {
+    ...send,
+    unansweredPacketIds: [...(send.unansweredPacketIds ?? []), packetId]
   };
-  delete ended.retryAt;
-  return ended;
+}
+
+// The payment is ending: nothing more leaves, and it fails with the first
+// failure kept once its packets in flight are answered. There is no backoff
+// to wake it for: the packets' answers, or the lost-packet check, end it.
+export function endingSend(
+  send: IPaymentSend,
+  failure: SendFailure
+): IPaymentSend {
+  const ending = { ...send, ending: send.ending ?? failure };
+  delete ending.retryAt;
+  return ending;
 }
 
 export function endSend(

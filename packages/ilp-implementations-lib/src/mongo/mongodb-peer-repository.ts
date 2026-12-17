@@ -6,7 +6,8 @@ import {
   IPeer,
   IPeerStore,
   PaymentSendConflict,
-  LOST_PACKET_GRACE_MS
+  LOST_PACKET_GRACE_MS,
+  wakeAtOf
 } from 'ilp-domain-lib';
 
 const DB_NAME = 'ilp';
@@ -99,8 +100,9 @@ export class MongoDbPeerRepository implements IPeerStore {
         { paymentId: 1 },
         { unique: true }
       );
-      // The send timer looks for sends still sending (RZB-2).
-      await this._sendCollection.createIndex({ state: 1 });
+      // The send timer looks for sends still sending, by when they are due
+      // (RZB-2).
+      await this._sendCollection.createIndex({ state: 1, wakeAt: 1 });
       // A send is kept as long as its packets, counted from its deadline,
       // which none of its packets outlives.
       await this._sendCollection.createIndex(
@@ -284,7 +286,11 @@ export class MongoDbPeerRepository implements IPeerStore {
           revision:
             send.revision === undefined ? { $exists: false } : send.revision
         },
-        { ...send, revision: (send.revision ?? 0) + 1 },
+        {
+          ...send,
+          revision: (send.revision ?? 0) + 1,
+          wakeAt: wakeAtOf(send)
+        },
         { ...WRITE_OPTIONS, upsert: send.revision === undefined }
       );
       matched = result.matchedCount + result.upsertedCount;
@@ -312,21 +318,30 @@ export class MongoDbPeerRepository implements IPeerStore {
           {
             state: 'SENDING',
             $or: [
-              { retryAt: { $lte: now } },
-              { expiresAt: { $lte: now } },
-              // A packet in flight is lost. Packets' expiries are ISO
-              // strings, which sort as the times they name.
+              { wakeAt: { $lte: now } },
+              // Saved before sends kept when they are due.
               {
-                'inFlight.expiresAt': {
-                  $lte: new Date(
-                    now.getTime() - LOST_PACKET_GRACE_MS
-                  ).toISOString()
-                }
+                wakeAt: { $exists: false },
+                $or: [
+                  { retryAt: { $lte: now } },
+                  { expiresAt: { $lte: now } },
+                  // A packet in flight is lost. Packets' expiries are ISO
+                  // strings, which sort as the times they name.
+                  {
+                    'inFlight.expiresAt': {
+                      $lte: new Date(
+                        now.getTime() - LOST_PACKET_GRACE_MS
+                      ).toISOString()
+                    }
+                  }
+                ]
               }
             ]
           },
           { projection: { _id: 0 } }
         )
+        // The longest due first, so that none waits behind the rest.
+        .sort({ wakeAt: 1 })
         .limit(limit)
         .toArray();
     } catch (e) {

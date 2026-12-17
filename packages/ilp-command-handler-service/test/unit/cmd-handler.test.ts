@@ -52,7 +52,11 @@ import {
   encryptStreamData,
   decryptStreamData,
   hmacSha256,
-  ENCRYPTION_KEY_STRING
+  ENCRYPTION_KEY_STRING,
+  LOST_PACKET_GRACE_MS,
+  packetExpiry,
+  RETRY_BACKOFF_BASE_MS,
+  WakePaymentSendCmd
 } from 'ilp-domain-lib';
 import {
   InMemoryPeerRepository,
@@ -2043,6 +2047,34 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
   }
 
   // Sends the rest of the payment, packet by packet, and says how it ended.
+  // The send timer's wake-up once the packets in flight are lost: a packet
+  // whose dispatch failed isn't sent again until then (RZB-2).
+  async function wakeOnceLost(started: Started) {
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    const lostAt = Math.max(
+      ...(send?.inFlight ?? []).map((p) => packetExpiry(send!, p).getTime())
+    );
+    const wake = () =>
+      started.consumer.deliver([
+        new WakePaymentSendCmd(
+          { peerId: 'peer-1', paymentIntentId: 'intent-1', paymentId: 'pay-1' },
+          'req-wake'
+        )
+      ]);
+    // Lost, it counts as a timeout and backs off; then it goes again.
+    mock.timers.enable({
+      apis: ['Date'],
+      now: lostAt + LOST_PACKET_GRACE_MS + 1
+    });
+    try {
+      await wake();
+      mock.timers.tick(RETRY_BACKOFF_BASE_MS + 1);
+      await wake();
+    } finally {
+      mock.timers.reset();
+    }
+  }
+
   async function sendTheRest(started: Started) {
     while (!outcome(started)) await fulfill(started, latest(started));
     return outcome(started)!;
@@ -2320,15 +2352,10 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
       )
     ]);
 
-    // Only the packet in flight goes again, as it was; nothing is counted
-    // twice.
-    const again = packets(started);
-    assert.equal(again.length, before + 1);
-    assert.equal(
-      again.at(-1)!.payload.packetId,
-      again.at(-2)!.payload.packetId
-    );
-    assert.equal(again.at(-1)!.payload.data, again.at(-2)!.payload.data);
+    // Nothing goes again: the connector may have forgotten the packet in
+    // flight, so sent again it could reach the peer twice. Nothing is
+    // counted twice.
+    assert.equal(packets(started).length, before);
     const kept = await started.repo.fetchPaymentSend('pay-1');
     assert.equal(kept?.sentAmount, '10');
   });
@@ -2346,7 +2373,7 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
         amount: '35',
         assetCode: 'USD',
         assetScale: 9,
-        expiresAt: new Date(Date.now() + 30_000).toISOString(),
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
         sharedSecret: receiver.credentials.sharedSecret.toString('base64url')
       },
       'req-pay-1'
@@ -2355,7 +2382,13 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     await assert.rejects(started.consumer.deliver([start]));
     assert.equal(packets(started).length, 0);
 
+    // The start that came again finds the packet saved, but doesn't send it:
+    // it can't tell whether the dispatch got through. It goes once lost.
     await started.consumer.deliver([start]);
+    const saved = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(packets(started).length, 0);
+    assert.equal(saved?.inFlight?.length, 1);
+    await wakeOnceLost(started);
     const kept = await started.repo.fetchPaymentSend('pay-1');
     assert.equal(packets(started).length, 1);
     assert.deepEqual(
@@ -2368,13 +2401,20 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
   });
 
   test('a Fulfill delivered again after the next dispatch failed carries the payment on', async () => {
-    const started = await startPayment();
+    const started = await startPayment({
+      expiresAt: new Date(Date.now() + 600_000)
+    });
     await reject(started, latest(started), 'F08', amountTooLargeData(35n, 10n));
     failNextDispatch(started);
     const first = fulfillOf(started, latest(started));
     await assert.rejects(started.consumer.deliver([first]));
+    const sentBefore = packets(started).length;
 
+    // The next packet was saved; it goes once lost, not with the Fulfill
+    // that came again.
     await started.consumer.deliver([first]);
+    assert.equal(packets(started).length, sentBefore);
+    await wakeOnceLost(started);
     assert.equal(latest(started).payload.amount, '10');
     const confirmed = (await sendTheRest(started)) as ILPPaymentConfirmedEvent;
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
@@ -2409,13 +2449,17 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     );
   });
 
-  test('an F08 delivered again after the smaller packet failed to go sends it', async () => {
-    const started = await startPayment();
+  test('an F08 delivered again after the smaller packet failed to go sends it once lost', async () => {
+    const started = await startPayment({
+      expiresAt: new Date(Date.now() + 600_000)
+    });
     failNextDispatch(started);
     const f08 = rejectOf(latest(started), 'F08', amountTooLargeData(35n, 10n));
     await assert.rejects(started.consumer.deliver([f08]));
 
     await started.consumer.deliver([f08]);
+    assert.equal(packets(started).length, 1);
+    await wakeOnceLost(started);
     assert.equal(packets(started).length, 2);
     assert.equal(latest(started).payload.amount, '10');
     assert.equal(outcome(started), undefined);

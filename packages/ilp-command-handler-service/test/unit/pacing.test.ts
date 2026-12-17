@@ -540,6 +540,9 @@ describe('IlpCommandHandler — a lost packet (RZB-2)', () => {
     assert.notEqual(again[0].payload.packetId, lost.payload.packetId);
     assert.equal(again[0].payload.amount, '100');
     assert.equal(outcome(started), undefined);
+    // A Fulfill in time may still come for it: it is logged if so.
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.deepEqual(send?.unansweredPacketIds, [lost.payload.packetId]);
 
     await fulfill(started, again[0]);
     const confirmed = outcome(started) as ILPPaymentConfirmedEvent;
@@ -835,6 +838,65 @@ describe('IlpCommandHandler — the receiver refuses a round for lack of room (R
   });
 });
 
+describe("IlpCommandHandler — the sender's own packets fill the receiver's room (RZB-2, RZB-3)", () => {
+  test('a packet refused because of them is a refusal for room, not a final error', async (context) => {
+    const started = await startPayment(context);
+    const answered = await limitTo10(started);
+    const inFlight = unanswered(started, answered);
+    assert.equal(inFlight.length, 4);
+
+    // 25 left to receive. The receiver has taken the first two, not yet
+    // counted, and refuses the third: its reply leaves them out.
+    answered.add(inFlight[2].payload.packetId);
+    await refuseForRoom(started, inFlight[2], {
+      arrived: '10',
+      receiveMax: '25',
+      totalReceived: '0'
+    });
+
+    // Read as final, it would end the payment once the others are answered.
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(send?.ending, undefined, 'the refusal does not end it');
+    for (const packet of [inFlight[0], inFlight[1], inFlight[3]]) {
+      answered.add(packet.payload.packetId);
+      await fulfill(started, packet);
+    }
+    assert.equal(outcome(started), undefined);
+    assert.ok(unanswered(started, answered).length > 0, 'the rest goes');
+  });
+});
+
+describe('IlpCommandHandler — a relative error other than a timeout (RZB-2)', () => {
+  test('an R01 ends the payment rather than being sent again until the deadline', async (context) => {
+    const started = await startPayment(context, {
+      sendOptions: { maxPacketsInFlight: 1 }
+    });
+    const answered = await limitTo10(started);
+    const [refused] = unanswered(started, answered);
+    await reject(started, refused, 'R01');
+
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.rejectCode, 'R01');
+    assert.equal(dispatched(started).length, 2, 'nothing goes again');
+  });
+});
+
+describe('IlpCommandHandler — an answer that comes again', () => {
+  test('does not dispatch the packets in flight again', async (context) => {
+    const started = await startPayment(context);
+    const answered = await limitTo10(started);
+    const [first] = unanswered(started, answered);
+    await fulfill(started, first);
+    const before = dispatched(started).length;
+
+    // The connector may have forgotten the others: sent again, they could
+    // reach the peer twice.
+    await fulfill(started, first);
+    assert.equal(dispatched(started).length, before);
+  });
+});
+
 describe('IlpCommandHandler — a final error while backing off', () => {
   test('stops the backoff, so the timer does not wake it every second', async (context) => {
     const started = await startPayment(context);
@@ -916,6 +978,24 @@ describe('PaymentSendTimer', () => {
     assert.equal(producer.sent.length, 0, 'expired, not yet lost');
     await timer.check(new Date(Date.now() + 30_000 + LOST_PACKET_GRACE_MS));
     assert.equal(producer.sent.length, 1);
+  });
+
+  test('leaves a send it woke alone for a while, unless it is due again at another time', async (context) => {
+    const started = await startPayment(context);
+    const producer = new MockProducer();
+    const timer = new PaymentSendTimer(
+      started.repo,
+      producer,
+      new ConsoleLogger(),
+      { intervalMs: 1_000, limit: 100, cooldownMs: 5_000 }
+    );
+    const lost = Date.now() + 30_000 + LOST_PACKET_GRACE_MS;
+    await timer.check(new Date(lost));
+    // Its wake-up waits behind other commands: the send is still due.
+    await timer.check(new Date(lost + 1_000));
+    assert.equal(producer.sent.length, 1, 'woken once');
+    await timer.check(new Date(lost + 5_000));
+    assert.equal(producer.sent.length, 2, 'woken again after the cooldown');
   });
 
   test('wakes a send past its deadline', async (context) => {

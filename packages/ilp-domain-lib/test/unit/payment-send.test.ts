@@ -17,7 +17,11 @@ import {
   recordRefusedForRoom,
   recordReply,
   refusedForRoom,
-  retryBackoffMs
+  refusedForRoomInFlight,
+  retryBackoffMs,
+  LOST_PACKET_GRACE_MS,
+  packetExpiry,
+  wakeAtOf
 } from '../../src/send';
 
 function send(overrides: Partial<IPaymentSend> = {}): IPaymentSend {
@@ -259,6 +263,20 @@ describe('a final error', () => {
     assert.equal(ended.retryAt, undefined);
   });
 
+  it('is not followed by a backoff when another packet then times out', () => {
+    const now = new Date();
+    const sending = fill(send({ maxPacketAmount: '100' }), 2);
+    const ended = recordPacketEnded(sending, 'packet-1', {
+      failedAt: now.toISOString(),
+      reason: 'REJECTED',
+      rejectCode: 'F02'
+    });
+    const retried = recordPacketRetried(ended, 'packet-2', now);
+    assert.equal(retried.retryAt, undefined);
+    assert.equal(retried.failuresInARow, undefined);
+    assert.deepEqual(inFlightOf(retried), []);
+  });
+
   it('ends the send, keeping the first error, and sends nothing new', () => {
     const sending = fill(send({ maxPacketAmount: '100' }), 3);
     const ended = recordPacketEnded(sending, 'packet-1', {
@@ -456,5 +474,81 @@ describe("a payment send and the receiver's room", () => {
       10n
     );
     assert.equal(fulfilled.resentForRoom, 0);
+  });
+});
+
+describe("the receiver's room and the sender's own packets in flight", () => {
+  // The room a receiver reports doesn't take off packets it has taken but not
+  // yet counted. 90 left to receive, four packets of 25 in flight: the
+  // fourth is refused for room with 15 really left.
+  const sending = fill(send({ amount: '100', maxPacketAmount: '25' }), 4);
+  const reply = {
+    prepareAmount: '25',
+    receiveMax: '90',
+    totalReceived: '0'
+  };
+
+  it('reads a refusal the other packets caused as a refusal for room', () => {
+    assert.equal(refusedForRoom(reply), false);
+    assert.equal(refusedForRoomInFlight(sending, 'packet-4', 25n, reply), true);
+  });
+
+  it('reads a packet the room had space for, with the others, as final', () => {
+    assert.equal(
+      refusedForRoomInFlight(sending, 'packet-4', 25n, {
+        ...reply,
+        receiveMax: '100'
+      }),
+      false
+    );
+  });
+
+  it("counts the others at the refused packet's rate", () => {
+    // Each 25 arrives as 50: three others arrive as 150.
+    const halfRate = { prepareAmount: '50', totalReceived: '0' };
+    assert.equal(
+      refusedForRoomInFlight(sending, 'packet-4', 25n, {
+        ...halfRate,
+        receiveMax: '199'
+      }),
+      true
+    );
+    assert.equal(
+      refusedForRoomInFlight(sending, 'packet-4', 25n, {
+        ...halfRate,
+        receiveMax: '200'
+      }),
+      false
+    );
+  });
+});
+
+describe('when the send timer wakes a send', () => {
+  it('at its deadline when nothing is in flight', () => {
+    const idle = send();
+    assert.equal(wakeAtOf(idle)?.getTime(), idle.expiresAt.getTime());
+  });
+
+  it('when a packet in flight is lost, before the deadline', () => {
+    const sending = fill(send({ maxPacketAmount: '100' }), 1);
+    const sent = inFlightOf(sending)![0];
+    assert.equal(
+      wakeAtOf(sending)?.getTime(),
+      packetExpiry(sending, sent).getTime() + LOST_PACKET_GRACE_MS
+    );
+  });
+
+  it('when its backoff ends, unless it is ending', () => {
+    const now = new Date();
+    const sending = fill(send({ maxPacketAmount: '100' }), 2);
+    const retried = recordPacketRetried(sending, 'packet-1', now);
+    assert.equal(
+      wakeAtOf(retried)?.getTime(),
+      new Date(retried.retryAt!).getTime()
+    );
+  });
+
+  it('never once it has ended', () => {
+    assert.equal(wakeAtOf(send({ state: 'COMPLETED' })), undefined);
   });
 });
