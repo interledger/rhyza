@@ -700,7 +700,31 @@ export class Ledger {
       );
       return true;
     }
-    if (this._pendingTransfers.has(transferId)) {
+    const pending = this._pendingTransfers.get(transferId);
+    if (pending?.settlingAs) {
+      // It is being settled, so its payment already knows it was reserved.
+      this._logger.info(
+        `Ledger ${this._id} - ignoring ${cmd.msgName} for transfer ${transferId}, half ${pending.settlingAs}`
+      );
+      return true;
+    }
+    if (pending) {
+      const amount = this._toLedgerAmount(
+        cmd.payload.amount,
+        cmd.payload.amountScale
+      );
+      if (
+        pending.peerId !== cmd.payload.peerId ||
+        BigInt(pending.amount) !== amount
+      ) {
+        // Saying it is reserved would let a payment go out with nothing held.
+        const errorMessage = `Transfer ${transferId} is already reserved for another peer or amount`;
+        this._logger.error(
+          `Ledger ${this._id} - ${errorMessage}: held ${pending.amount} of peer ${pending.peerId}, asked ${amount} of peer ${cmd.payload.peerId} for payment ${cmd.payload.paymentId} of intent ${cmd.payload.paymentIntentId}`
+        );
+        this._failHighLevelTransaction(cmd, 'PENDING', errorMessage);
+        return true;
+      }
       this._logger.debug(
         `Ledger ${this._id} - transfer ${transferId} already reserved`
       );

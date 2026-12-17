@@ -336,6 +336,52 @@ test('PAL Ledger - a half-stored release is not finished without its kept amount
   assert.deepEqual(balances(half), before);
 });
 
+test('PAL Ledger - a half-stored transfer is not reserved again, or said to be', async () => {
+  const { half } = await halfStored('OUTGOING', commit('OUTGOING'));
+  const before = balances(half);
+  // Its commit was sent, so its payment already knew it was reserved.
+  assert.deepEqual(await run(half, [reserve('OUTGOING')]), []);
+  assert.deepEqual(balances(half), before);
+});
+
+for (const direction of ['INCOMING', 'OUTGOING'] as const) {
+  for (const make of [reserve, checkAndReserve]) {
+    for (const [what, different] of [
+      ['amount', { amount: '1001' }],
+      ['peer', { peerId: 'bob' }]
+    ] as const) {
+      const first = make(direction);
+      test(`PAL Ledger - another ${what} under the id of a held transfer is refused: ${direction} ${first.msgName}`, async () => {
+        const ledger = await newLedger();
+        await run(ledger, [first]);
+        const before = balances(ledger);
+        const other = make(direction);
+        Object.assign(other.payload, different, { paymentId: 'other' });
+
+        const [failure, ...rest] = await run(ledger, [other]);
+
+        assert.match(failure.msgName, /ReserveFailedEvent$/);
+        assert.equal(
+          (failure.payload as { paymentId: string }).paymentId,
+          'other'
+        );
+        assert.equal('notFound' in failure.payload, false);
+        assert.deepEqual(rest, []);
+        assert.deepEqual(balances(ledger), before);
+      });
+    }
+  }
+
+  test(`PAL Ledger - the same amount at another scale is a repeat: ${direction}`, async () => {
+    const ledger = await newLedger();
+    await run(ledger, [reserve(direction)]);
+    const again = reserve(direction);
+    Object.assign(again.payload, { amount: '10000', amountScale: 3 });
+    const [event] = await run(ledger, [again]);
+    assert.match(event.msgName, /TransferReservedEvent$/);
+  });
+}
+
 // The version before RHY-293 doesn't know settlingAs. If it found the transfer
 // among the pending ones, it would give the payer its amount back twice.
 test('PAL Ledger - a half-stored transfer is not pending in a snapshot', async () => {
