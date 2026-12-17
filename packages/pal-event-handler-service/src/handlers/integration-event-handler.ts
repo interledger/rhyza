@@ -89,7 +89,9 @@ export class IntegrationEventHandler {
   ): Promise<void> {
     const cmd = new CheckBalanceAndReserveTransferCmd(evt.payload.assetCode, {
       requestId: evt.payload.requestId,
-      transferId: evt.payload.transferId ?? crypto.randomUUID(),
+      // An approval that comes again must name the same transfer, or its amount
+      // is held twice (RHY-293). A payment is approved once, so its id will do.
+      transferId: evt.payload.transferId ?? evt.payload.paymentId,
       peerId: evt.payload.peerId,
       amount: evt.payload.debitAmount,
       amountScale: evt.payload.assetScale,

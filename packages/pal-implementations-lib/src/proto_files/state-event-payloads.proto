@@ -22,11 +22,17 @@ message PbLedgerPendingTransfer{
   uint32 amount_scale = 4;
 }
 
+message PbLedgerSettledTransfer{
+  string transfer_id = 1;
+  string outcome = 2;
+}
+
 message PbLedgerSnapshotPayload{
     repeated PbLedgerAccountState accounts = 1;
     repeated PbLedgerPendingTransfer pending_transfers = 2;
     uint64 transaction_count = 3;
     uint32 asset_scale = 4;
+    repeated PbLedgerSettledTransfer settled_transfers = 5;
 }
 
 message PbLedgerAccountsCreatedStatePayload{

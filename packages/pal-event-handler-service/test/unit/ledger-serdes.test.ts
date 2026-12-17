@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import { MessageDataFormats, NullLogger } from 'common-types-lib';
 import { MessageSerializationFactory } from 'implementations-lib';
 import {
+  CommitTransferCmd,
   CreateLedgerAccountForAssetCmd,
   CreateLedgerAccountsForPeerCmd,
   LEDGER_INTERNAL_ASSET_SCALE,
@@ -10,7 +11,8 @@ import {
   LedgerAccountsCreatedStateEvent,
   LedgerSnapshotEvent,
   LedgerStateEvent,
-  RejectTransferCmd
+  RejectTransferCmd,
+  ReserveTransferCmd
 } from 'pal-domain-lib';
 import {
   LedgerAccountsCreatedStateEventSerde,
@@ -65,6 +67,35 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
       read.payload.accounts.map((a) => ({ peerId: undefined, ...a })),
       snapshot.payload.accounts
     );
+  });
+
+  test(`${format}: a snapshot keeps the settled transfers in order (RHY-293)`, async () => {
+    const ledger = await ledgerWithPeer();
+    const transfer = (transferId: string) => ({
+      requestId: 'req-1',
+      transferId,
+      transferDirection: 'INCOMING' as const,
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1'
+    });
+    for (const id of ['b', 'a']) {
+      await ledger.processCommand(
+        new ReserveTransferCmd('USD', {
+          ...transfer(id),
+          peerId: 'alice',
+          amount: '100',
+          amountScale: 2
+        })
+      );
+    }
+    await ledger.processCommand(new CommitTransferCmd('USD', transfer('b')));
+    await ledger.processCommand(new RejectTransferCmd('USD', transfer('a')));
+
+    const read = roundTrip(ledger.executeSnapshot());
+    assert.deepEqual(read.payload.settledTransfers, [
+      { transferId: 'b', outcome: 'COMMITTED' },
+      { transferId: 'a', outcome: 'RELEASED' }
+    ]);
   });
 
   test(`${format}: an accounts-created event keeps each account's peerId`, async () => {

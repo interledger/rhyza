@@ -870,7 +870,7 @@ test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer keeps what wa
   );
   assert.equal(lastDomainEvent.payload.transferId, transferId);
 
-  assertAccountsBalances([
+  const expected = [
     {
       accId: peerOneAccounts.aseClearingAccId,
       debitedBalance: AMOUNT + KEPT,
@@ -886,15 +886,13 @@ test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer keeps what wa
       debitedBalance: AMOUNT,
       creditedBalance: AMOUNT
     }
-  ]);
+  ];
+  assertAccountsBalances(expected);
   assert.ok(aggregate.verify());
 
-  // The reservation is gone: neither commit nor reject finds it again.
+  // The reservation is gone: a repeat moves nothing (RHY-293).
   await aggregate.processCommands(rejectKeeping(transferId, KEPT));
-  assert.notEqual(
-    (mockProducer.messages.at(-1) as DomainEvent).msgName,
-    LedgerOutgoingTransferRejectedEvent.name
-  );
+  assertAccountsBalances(expected);
 });
 
 test('PAL Ledger Domain HighLevel API - Outgoing - Reject Transfer keeping all of it moves it all to the peer', async () => {
@@ -2598,15 +2596,18 @@ test('PAL Ledger Domain HighLevel API - Incoming - Releasing one of two transfer
   assertAccountsBalances(expected);
 
   const sentBefore = mockProducer.messages.length;
-  await aggregate.processCommands(release('b'));
+  await aggregate.processCommands([release('b'), release('a')]);
 
   assertAccountsBalances(expected);
   assert.deepEqual(
     mockProducer.messages.slice(sentBefore).map((msg) => msg.msgName),
-    [LedgerIncomingTransferRejectFailedEvent.name]
+    [
+      LedgerIncomingTransferRejectedEvent.name,
+      LedgerIncomingTransferRejectFailedEvent.name
+    ]
   );
-  // It says the transfer is no longer pending, so Payments can tell a
-  // replay from a reservation that is still held.
+  // 'a' was committed, so it can't be released. The failure says nothing is
+  // held, so Payments can tell it from a reservation that still is.
   assert.equal(
     (mockProducer.messages.at(-1) as DomainEvent).payload.notFound,
     'PENDING'

@@ -15,9 +15,11 @@ import {
   InboundPaymentFulfillFailedEvent,
   InboundPaymentReserveFailedEvent,
   InboundPaymentStepFailedPayload,
-  InboundPaymentValidatedEvent
+  InboundPaymentValidatedEvent,
+  RemotePaymentSendApprovedEvent
 } from 'payments-public-types-lib';
 import {
+  CheckBalanceAndReserveTransferCmd,
   CommitTransferCmd,
   RejectTransferCmd,
   ReserveTransferCmd
@@ -111,6 +113,34 @@ describe('IntegrationEventHandler', () => {
     assert.equal(cmd.payload.transferId, 'xfer-1');
     assert.equal(cmd.payload.transferDirection, 'INCOMING');
     assert.equal(cmd.payload.paymentId, 'rp-1');
+  });
+
+  it('reserves an outgoing transfer under the same id when its approval comes again (RHY-293)', async () => {
+    const approved = () =>
+      new RemotePaymentSendApprovedEvent(
+        {
+          paymentIntentId: 'intent-1',
+          paymentId: 'pay-1',
+          state: 'PROCESSING',
+          senderWalletAddress: 'https://rhyza.test/alice',
+          senderWalletAddressId: 'wallet-1',
+          destinationIlpAddress: 'test.das.node.token',
+          peerId: 'peer-1',
+          requestId: 'req-1',
+          debitAmount: '100',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        'req-1'
+      );
+    await consumer.deliver([approved()]);
+    await consumer.deliver([approved()]);
+
+    const cmds = producer.sent as CheckBalanceAndReserveTransferCmd[];
+    assert.deepEqual(
+      cmds.map((cmd) => [cmd.msgName, cmd.payload.transferId]),
+      Array(2).fill([CheckBalanceAndReserveTransferCmd.name, 'pay-1'])
+    );
   });
 
   it('commits an incoming transfer once fulfilled', async () => {

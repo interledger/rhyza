@@ -141,6 +141,11 @@ export type LedgerSnapshotPayload = {
     amount: string;
     amountScale: number;
   }[];
+  // Oldest first. Snapshots from before RHY-293 don't have it.
+  settledTransfers?: {
+    transferId: string;
+    outcome: 'COMMITTED' | 'RELEASED';
+  }[];
   transactionCount: string;
   assetScale: number;
 };

@@ -256,17 +256,18 @@ export class PaymentsEventHandler {
           message.payload as LedgerHighLevelFailureResponseEventPayload;
         const what = `${message.msgName} for inbound payment ${payload.paymentId} of payment intent ${payload.paymentIntentId}, transfer ${payload.transferId}: ${payload.errorMessage}`;
         if (payload.notFound === 'PENDING') {
-          // Nothing is held. The accept, fail and mark-fulfilled handlers
-          // send their event again on replay, so PAL commits or voids again
-          // and the ledger refuses: that is expected.
+          // Nothing is held: the transfer was never reserved, was settled the
+          // other way, or was settled too long ago for the ledger to remember.
+          // A void can find that on replay.
           const settled = `${what} (already settled, or never reserved)`;
           if (
             message.msgName === LedgerIncomingTransferRejectFailedEvent.name
           ) {
             this._logger.info(settled);
           } else {
-            // But if the first commit's event was lost, the receiver was never
-            // credited, and only this line shows it (RHY-293).
+            // The ledger confirms a commit that comes again (RHY-293), so the
+            // receiver may never have been credited, and only this line shows
+            // it.
             this._logger.warn(settled);
           }
           break;
