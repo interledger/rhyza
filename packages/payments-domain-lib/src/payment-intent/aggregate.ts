@@ -1799,6 +1799,14 @@ export class PaymentIntentAggregate {
         );
       }
 
+      const sourceAmount = BigInt(cmd.payload.sourceAmount);
+      paymentIntent.assertCanReceive({
+        id: inboundPaymentId,
+        packetId,
+        peerId,
+        sourceAmount
+      });
+
       // Peer asset is resolved from PAL by peerId (prefetched into peersById),
       // not carried on the inbound ILP event.
       const peerByIdError = this.peerByIdFetchErrors.get(peerId);
@@ -1830,7 +1838,7 @@ export class PaymentIntentAggregate {
         peerId,
         peerAssetCode,
         peerAssetScale,
-        sourceAmount: BigInt(cmd.payload.sourceAmount),
+        sourceAmount,
         fxRate,
         expiresAt: cmd.payload.expiresAt
           ? new Date(cmd.payload.expiresAt)

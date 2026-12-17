@@ -23,10 +23,18 @@ sequenceDiagram
     PBC ->> PBC: Fetch payment intent
     PBC ->> PBC: Validate & persist payment (VALIDATED)<br>with a new ledger transfer id
 
-    opt Packet would pass the incomingAmount
+    opt Validation fails
     PBC ->> PBC: Publish InboundPaymentValidationFailedEvent
     ILPBC -->> PBC: Read InboundPaymentValidationFailedEvent
+    alt Packet would pass the incomingAmount
     ILPBC ->> Peer: Reject with F99, the stream's total and what it may still send
+    else Payment intent unknown, completed or expired
+    ILPBC ->> Peer: Reject with F99, closing the STREAM connection
+    else Packet already received
+    Note over Peer, ILPBC: No reject, it would settle the first delivery
+    else Anything else, such as no FX rate
+    ILPBC ->> Peer: Reject with T00, the sender may retry
+    end
     Note over Peer, PBC: Nothing is added, and the flow ends here
     end
 
@@ -106,6 +114,5 @@ sequenceDiagram
 - PAL commands are keyed by asset code and payment events by payment intent, so PAL always handles the reserve before a void for the same payment. A reserve that lands after the payment failed is voided; the late accept is ignored.
 - Payments stores a state before it sends the event. A command for a step that already happened changes nothing, and sends that state's event again in case it was lost. PAL refuses to commit or void a transfer twice, and ILP answers a packet once. ILP reports a fulfill command delivered twice as sent again, so the money of a fulfilled packet is never released. When sending the fulfill throws, ILP reports nothing and the command comes again, because the fulfill may have been sent.
 - `ACCEPTED` counts as received in the stream's totals, because the fulfill that goes out next reports them.
-- A payment that fails validation for another reason than `incomingAmount` gets no reject yet (RHY-215).
 - If the commit fails after the fulfill went out, Payments logs an error for reconciliation and the payment stays `FULFILLED`. Nothing reconciles it automatically yet.
 - Notifications reacting to inbound payment events is not implemented yet.

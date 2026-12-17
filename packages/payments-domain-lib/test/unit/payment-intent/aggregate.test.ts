@@ -1566,6 +1566,73 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           .payload;
         assert.equal(payload.errorName, 'PeerNotFoundError');
       });
+
+      // The error name picks the reject code, and a PAL failure's tells the
+      // sender to retry.
+      for (const [refusal, overrides, sourceAmount, errorName] of [
+        [
+          'an expired intent',
+          { expiresAt: new Date(Date.now() - 1000) },
+          '100',
+          'PaymentIntentExpired'
+        ],
+        [
+          'a completed intent',
+          { state: 'COMPLETED' },
+          '100',
+          'PaymentIntentInvalidState'
+        ],
+        [
+          'a remote intent',
+          { destination: 'REMOTE' },
+          '100',
+          'PaymentIntentInvalidState'
+        ],
+        ['a zero amount', {}, '0', 'InvalidPaymentAmountError']
+      ] as const) {
+        for (const [failure, failPal] of [
+          [
+            'PAL cannot be reached',
+            () => {
+              mockPalService.getPeerById = async () => {
+                throw new Error('PAL unavailable');
+              };
+            }
+          ],
+          [
+            'there is no FX rate',
+            () => {
+              mockPalService.getRates = async () => null;
+            }
+          ]
+        ] as const) {
+          it(`fails with ${errorName} for ${refusal}, also when ${failure}`, async () => {
+            const intent = makeLocalIntent({
+              assetCode: 'XRP',
+              assetScale: 6,
+              ...overrides
+            });
+            await repo.storeMany([intent]);
+            const cmd = makeValidateInboundPaymentCmd({
+              paymentIntentId: intent.id,
+              sourceAmount
+            });
+            failPal();
+
+            const { events } = await aggregate.handleBatch([cmd]);
+
+            assert.equal(
+              events[0].msgName,
+              InboundPaymentValidationFailedEvent.name
+            );
+            assert.equal(
+              (events[0] as InboundPaymentValidationFailedEvent).payload
+                .errorName,
+              errorName
+            );
+          });
+        }
+      }
     });
 
     describe('inbound payment lifecycle', () => {

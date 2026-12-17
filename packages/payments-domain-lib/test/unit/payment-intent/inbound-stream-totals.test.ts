@@ -282,6 +282,56 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
       assert.equal(payload.overIncomingAmount, undefined);
     });
 
+    // ILP rejects a refused packet, so a replay must be told apart from one:
+    // a Reject for it would settle the packet's first delivery.
+    async function assertReplayIsDuplicate(
+      first: ValidateInboundPaymentCmd
+    ): Promise<void> {
+      const [event] = await run(
+        new ValidateInboundPaymentCmd(
+          { ...first.payload, id: `${first.payload.id}-replayed` },
+          crypto.randomUUID()
+        )
+      );
+      assert.equal(event.msgName, InboundPaymentValidationFailedEvent.name);
+      assert.equal(
+        (event as InboundPaymentValidationFailedEvent).payload.errorName,
+        'DuplicatePaymentIdError'
+      );
+    }
+
+    it('a replay of the packet that completed the payment intent is a duplicate', async () => {
+      const intentId = await storeIntent();
+      await receive(intentId, 'a', '1000', STREAM_A);
+      const [stored] = await repo.fetchByIdsWithPayments([intentId]);
+      assert.equal(stored.state, 'COMPLETED');
+
+      await assertReplayIsDuplicate(validate(intentId, 'a', '1000', STREAM_A));
+    });
+
+    it('a replay after the payment intent expired is a duplicate', async () => {
+      const intentId = await storeIntent();
+      const first = validate(intentId, 'a', '400', STREAM_A);
+      await run(first);
+      const [stored] = await repo.fetchByIdsWithPayments([intentId]);
+      await repo.storeMany([
+        { ...stored, expiresAt: new Date(Date.now() - 1000) }
+      ]);
+
+      await assertReplayIsDuplicate(first);
+    });
+
+    it('a replay while PAL cannot be reached is a duplicate', async () => {
+      const intentId = await storeIntent();
+      const first = validate(intentId, 'a', '400', STREAM_A);
+      await run(first);
+      pal.getPeerById = async () => {
+        throw new Error('PAL unavailable');
+      };
+
+      await assertReplayIsDuplicate(first);
+    });
+
     it('a replayed packet that still fits is not counted twice', async () => {
       const intentId = await storeIntent();
       const first = validate(intentId, 'a', '400', STREAM_A);

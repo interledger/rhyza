@@ -294,34 +294,6 @@ describe('IlpEventHandler', () => {
     assert.equal(cmd.requestId, 'req-1');
   });
 
-  test('sends no reject when validation fails for another reason than incomingAmount', async () => {
-    const producer = new MockProducer();
-    const consumer = new MockConsumer();
-    const handler = new IlpEventHandler(
-      consumer,
-      producer,
-      new ConsoleLogger()
-    );
-    await handler.start();
-
-    await consumer.deliver([
-      new InboundPaymentValidationFailedEvent(
-        {
-          paymentIntentId: 'intent-1',
-          inboundPaymentId: 'rp-1',
-          packetId: 'packet-in-1',
-          peerId: 'peer-1',
-          errorName: 'PaymentIntentExpired',
-          errorType: 'FailedPrecondition',
-          message: 'Payment intent is expired'
-        },
-        'req-fail-1'
-      )
-    ]);
-
-    assert.equal(producer.sent.length, 0);
-  });
-
   describe('STREAM totals from Payments', () => {
     const streamTotals = { totalReceived: '500', receiveMax: '1000' };
 
@@ -413,6 +385,69 @@ describe('IlpEventHandler', () => {
     });
   });
 
+  describe('a packet Payments refused at validation', () => {
+    async function rejectsFor(
+      errorName: string
+    ): Promise<RejectInboundPaymentCmd[]> {
+      const producer = new MockProducer();
+      const consumer = new MockConsumer();
+      await new IlpEventHandler(
+        consumer,
+        producer,
+        new ConsoleLogger()
+      ).start();
+      await consumer.deliver([
+        new InboundPaymentValidationFailedEvent(
+          {
+            paymentIntentId: 'intent-1',
+            inboundPaymentId: 'rp-1',
+            packetId: 'packet-in-1',
+            peerId: 'peer-1',
+            errorName,
+            errorType: 'FailedPrecondition',
+            message: 'refused'
+          },
+          'req-1'
+        )
+      ]);
+      return producer.sent as RejectInboundPaymentCmd[];
+    }
+
+    for (const errorName of [
+      'PaymentIntentNotFoundError',
+      'PaymentIntentInvalidState',
+      'PaymentIntentExpired',
+      'InvalidPaymentAmountError'
+    ]) {
+      test(`${errorName} is rejected for good, with F99`, async () => {
+        const sent = await rejectsFor(errorName);
+
+        assert.equal(sent.length, 1);
+        const [cmd] = sent;
+        assert.equal(cmd.msgName, RejectInboundPaymentCmd.name);
+        assert.equal(cmd.msgKey, 'packet-in-1');
+        assert.equal(cmd.requestId, 'req-1');
+        assert.equal(cmd.payload.peerId, 'peer-1');
+        assert.equal(cmd.payload.packetId, 'packet-in-1');
+        assert.equal(cmd.payload.rejectCode, 'F99');
+      });
+    }
+
+    for (const errorName of ['RatesError', 'PeerNotFoundError', 'Error']) {
+      test(`${errorName} is rejected without a final code, so the sender can retry`, async () => {
+        const sent = await rejectsFor(errorName);
+
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].msgName, RejectInboundPaymentCmd.name);
+        assert.equal(sent[0].payload.rejectCode, undefined);
+      });
+    }
+
+    test('a replayed packet gets no reject, which would settle its first delivery', async () => {
+      assert.deepEqual(await rejectsFor('DuplicatePaymentIdError'), []);
+    });
+  });
+
   const stepFailedPayload = (): InboundPaymentStepFailedPayload => ({
     paymentIntentId: 'intent-1',
     inboundPaymentId: 'rp-1',
@@ -449,6 +484,45 @@ describe('IlpEventHandler', () => {
       assert.equal(cmd.payload.inboundPaymentId, 'rp-1');
       assert.equal(cmd.payload.rejectMessage, 'Insufficient liquidity');
       assert.equal(cmd.requestId, 'req-fail-1');
+    });
+  }
+
+  // The peer only gets a code, so the log is where the reason can be found.
+  for (const [event, reason] of [
+    [
+      new InboundPaymentValidationFailedEvent(
+        {
+          paymentIntentId: 'intent-1',
+          inboundPaymentId: 'rp-1',
+          packetId: 'packet-in-1',
+          peerId: 'peer-1',
+          errorName: 'RatesError',
+          errorType: 'FailedPrecondition',
+          message: 'Could not get FX rate'
+        },
+        'req-1'
+      ),
+      'Could not get FX rate'
+    ],
+    [
+      new InboundPaymentReserveFailedEvent(stepFailedPayload()),
+      'Insufficient liquidity'
+    ]
+  ] as const) {
+    test(`logs why a packet is rejected on ${event.msgName}`, async () => {
+      const consumer = new MockConsumer();
+      const logger = new ConsoleLogger();
+      const logged: unknown[] = [];
+      logger.debug = (message: unknown) => {
+        logged.push(message);
+      };
+      await new IlpEventHandler(consumer, new MockProducer(), logger).start();
+
+      await consumer.deliver([event]);
+
+      assert.equal(logged.length, 1);
+      assert.match(String(logged[0]), /packet-in-1/);
+      assert.ok(String(logged[0]).includes(reason), String(logged[0]));
     });
   }
 

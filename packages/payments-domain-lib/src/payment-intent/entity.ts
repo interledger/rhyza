@@ -1821,6 +1821,66 @@ export class PaymentIntent implements IPaymentIntent {
     return payment.toObject();
   }
 
+  /**
+   * Throws when the packet can't be taken, whatever its peer's asset or rate.
+   * Check it before looking those up: a failed lookup tells the sender to
+   * retry, which can't help here.
+   *
+   * A packet that already has an inbound payment comes first. Any other
+   * refusal is rejected to the peer, and a Reject for a redelivered packet
+   * would settle its first delivery.
+   */
+  assertCanReceive(args: {
+    id: string;
+    packetId: string;
+    peerId: string;
+    sourceAmount: bigint;
+  }): void {
+    const { id, packetId, peerId } = args;
+
+    if (this._inboundPayments.find((rp) => rp.id === id)) {
+      throw new DuplicatePaymentIdError(
+        `Duplicate inbound payment id ${id} exists for ${this.id} payment intent`
+      );
+    }
+
+    // A redelivered packet comes with a new payment id, and must not be
+    // refused for the room its own first delivery took.
+    if (
+      this._inboundPayments.find(
+        (rp) => rp.peerId === peerId && rp.packetId === packetId
+      )
+    ) {
+      throw new DuplicatePaymentIdError(
+        `Packet ${packetId} from peer ${peerId} already has an inbound payment for ${this.id} payment intent`
+      );
+    }
+
+    if (this._destination !== 'LOCAL') {
+      throw new PaymentIntentInvalidState(
+        'Payment intent destination must be local to receive a payment'
+      );
+    }
+
+    if (this.state !== 'CREATED') {
+      throw new PaymentIntentInvalidState(
+        `Payment intent is in an invalid state for receiving payment: ${this.state}`
+      );
+    }
+
+    if (this.isExpired) {
+      throw new PaymentIntentExpired(
+        `Payment intent is expired at: ${this.expiresAt.toISOString()}`
+      );
+    }
+
+    if (args.sourceAmount <= 0n) {
+      throw new InvalidPaymentAmountError(
+        `Inbound payment ${id} must have a positive sourceAmount`
+      );
+    }
+  }
+
   addInboundPayment(args: {
     id: string;
     packetId: string;
@@ -1843,47 +1903,7 @@ export class PaymentIntent implements IPaymentIntent {
       ledgerTransferId
     } = args;
 
-    if (this._destination !== 'LOCAL') {
-      throw new PaymentIntentInvalidState(
-        'Payment intent destination must be local to receive a payment'
-      );
-    }
-
-    if (this.state !== 'CREATED') {
-      throw new PaymentIntentInvalidState(
-        `Payment intent is in an invalid state for receiving payment: ${this.state}`
-      );
-    }
-
-    if (this.isExpired) {
-      throw new PaymentIntentExpired(
-        `Payment intent is expired at: ${this.expiresAt.toISOString()}`
-      );
-    }
-
-    if (this._inboundPayments.find((rp) => rp.id === id)) {
-      throw new DuplicatePaymentIdError(
-        `Duplicate inbound payment id ${id} exists for ${this.id} payment intent`
-      );
-    }
-
-    // A redelivered packet comes with a new payment id, and must not be
-    // refused for the room its own first delivery took.
-    if (
-      this._inboundPayments.find(
-        (rp) => rp.peerId === peerId && rp.packetId === packetId
-      )
-    ) {
-      throw new DuplicatePaymentIdError(
-        `Packet ${packetId} from peer ${peerId} already has an inbound payment for ${this.id} payment intent`
-      );
-    }
-
-    if (args.sourceAmount <= 0n) {
-      throw new InvalidPaymentAmountError(
-        `Inbound payment ${id} must have a positive sourceAmount`
-      );
-    }
+    this.assertCanReceive(args);
 
     const receiveAmount = this.convertPeerAmount({
       sourceAmount: args.sourceAmount,
