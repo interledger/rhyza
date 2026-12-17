@@ -53,13 +53,13 @@ export class MockWalletRepo implements IPalWalletAddressRepository {
   }
 
   insertPasskey(passkey: IPalWalletAddressPasskeyDto): Promise<void> {
-    const all = Array.from(this._passkeys.values()).flat();
-    if (all.some((s) => s.credentialId === passkey.credentialId)) {
+    // Mirrors the unique (walletAddressId, credentialId) Mongo index.
+    const existing = this._passkeys.get(passkey.walletAddressId) ?? [];
+    if (existing.some((s) => s.credentialId === passkey.credentialId)) {
       throw new DuplicateWalletAddressPasskeyError(
         `Passkey ${passkey.credentialId} is already registered`
       );
     }
-    const existing = this._passkeys.get(passkey.walletAddressId) ?? [];
     this._passkeys.set(passkey.walletAddressId, [...existing, passkey]);
     return Promise.resolve();
   }

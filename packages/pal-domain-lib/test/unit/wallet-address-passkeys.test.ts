@@ -78,7 +78,7 @@ test('PAL WalletAddress Passkeys - reject duplicate credentialId', async () => {
   );
 });
 
-test('PAL WalletAddress Passkeys - same credentialId on another wallet is rejected', async () => {
+test('PAL WalletAddress Passkeys - same credentialId can be added to another wallet', async () => {
   await walletRepo.store({
     id: 'wallet-2',
     publicName: 'Sarah 2',
@@ -89,10 +89,12 @@ test('PAL WalletAddress Passkeys - same credentialId on another wallet is reject
   });
 
   await walletAggregate.addWalletAddressPasskey(walletId, VALID_PASSKEY);
-  await assert.rejects(
-    () => walletAggregate.addWalletAddressPasskey('wallet-2', VALID_PASSKEY),
-    DuplicateWalletAddressPasskeyError
-  );
+  await walletAggregate.addWalletAddressPasskey('wallet-2', VALID_PASSKEY);
+
+  assert.deepEqual((await walletRepo.fetchWithPasskeys('wallet-2'))?.passkeys, [
+    { walletAddressId: 'wallet-2', ...VALID_PASSKEY, revoked: false }
+  ]);
+  assert.equal((await storedPasskeys()).length, 1);
 });
 
 test('PAL WalletAddress Passkeys - list passkeys includes revoked ones', async () => {

@@ -919,7 +919,7 @@ test('pal client - add duplicate wallet address passkey should fail', async () =
   );
 });
 
-test('pal client - add passkey registered on another wallet should fail', async () => {
+test('pal client - add passkey registered on another wallet should succeed', async () => {
   const otherWallet = await client.createWalletAddress(
     ALIAS_DOMAIN,
     `${ALIAS_PATHNAME}-passkey`,
@@ -927,9 +927,12 @@ test('pal client - add passkey registered on another wallet should fail', async 
     STORED_ASSET_CODE
   );
 
-  await assert.rejects(
-    () => client.addWalletAddressPasskey(otherWallet.id, PASSKEY),
-    PalClientDuplicateWalletAddressPasskeyError
+  await client.addWalletAddressPasskey(otherWallet.id, PASSKEY);
+
+  const passkeys = await client.getWalletAddressPasskeys(otherWallet.id);
+  assert.deepEqual(
+    passkeys.map(({ credentialId }) => credentialId),
+    [PASSKEY.credentialId]
   );
 });
 
