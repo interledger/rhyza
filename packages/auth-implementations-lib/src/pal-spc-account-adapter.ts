@@ -54,8 +54,6 @@ export class PalSpcAccountAdapter implements ISpcAccountService {
     }
   }
 
-  // TODO: an incoming payment on another server does not say which wallet
-  // address it belongs to, so SPC is only offered for receivers on this one.
   async getPayeeName(receiver: string): Promise<string | undefined> {
     const prefix = `${this._openPaymentsUrl}/incoming-payments/`;
     if (!receiver.startsWith(prefix)) return undefined;

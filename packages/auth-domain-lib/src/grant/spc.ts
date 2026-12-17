@@ -86,7 +86,6 @@ export function createSpcInteraction(
   // SPC takes a single RP ID, so only offer the passkeys that share one.
   const rpId = account?.passkeys[0]?.rpId;
   if (!limits?.debitAmount || !account?.displayName || !rpId) return;
-  if (!payeeName) return;
   if (!origins || !isHttpsOrigin(origins.origin)) return;
   if (origins.frameOrigin !== undefined && !isHttpsOrigin(origins.frameOrigin))
     return;
@@ -99,7 +98,7 @@ export function createSpcInteraction(
       .filter((passkey) => passkey.rpId === rpId)
       .map((passkey) => passkey.credentialId),
     instrument: { displayName: account.displayName, icon: instrumentIcon },
-    payeeName,
+    ...(payeeName && { payeeName }),
     payeeOrigin: origins.origin,
     ...(origins.frameOrigin && { frameOrigin: origins.frameOrigin }),
     total: {

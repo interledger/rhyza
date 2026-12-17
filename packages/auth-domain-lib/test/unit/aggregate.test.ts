@@ -667,6 +667,22 @@ describe('GrantAggregate.handleBatch', () => {
         const withLimits = (limits: object) => ({
           access: [{ ...access, limits: { ...noAmount, ...limits } as never }]
         });
+
+        it('offers SPC without a payee name when the name of the receiver is not known', async () => {
+          const { event, stored } = await createSpcGrant(
+            withLimits({
+              debitAmount,
+              receiver: 'https://other.example/incoming-payments/1'
+            })
+          );
+
+          assert.equal(event.msgName, GrantCreatedEvent.name);
+          const spc = stored?.spc;
+          assert.ok(spc);
+          assert.equal(spc.payeeOrigin, 'https://shop.example');
+          assert.ok(!('payeeName' in spc));
+        });
+
         const refused: [
           string,
           Partial<CreateGrantCmdPayload>,
@@ -714,13 +730,6 @@ describe('GrantAggregate.handleBatch', () => {
           [
             'the grant has no receiver',
             withLimits({ debitAmount, receiver: undefined })
-          ],
-          [
-            'the name of the receiver is not known',
-            withLimits({
-              debitAmount,
-              receiver: 'https://other.example/incoming-payments/1'
-            })
           ],
           ['the grant has no amount limit', withLimits({})],
           [
