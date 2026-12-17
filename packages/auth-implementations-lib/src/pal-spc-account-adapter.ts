@@ -24,12 +24,14 @@ export class PalSpcAccountAdapter implements ISpcAccountService {
     walletAddressUrl: string
   ): Promise<ISpcAccount | undefined> {
     try {
-      // Wallet addresses on this server are stored without a domain.
-      const { host, hostname } = new URL(walletAddressUrl);
-      const isOwnHost = host === new URL(this._openPaymentsUrl).host;
+      // Outgoing payments are created for the wallet address without a domain,
+      // so only offer SPC for wallet addresses on this server: otherwise the
+      // passkeys could belong to another wallet than the one that pays.
+      const { host } = new URL(walletAddressUrl);
+      if (host !== new URL(this._openPaymentsUrl).host) return undefined;
 
       const wallet = await this._palClient.resolveWalletAddressByAlias(
-        isOwnHost ? null : hostname,
+        null,
         pathNameFromWalletAddress(walletAddressUrl)
       );
       if (!wallet?.isActive) return undefined;

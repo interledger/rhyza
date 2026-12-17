@@ -33,7 +33,7 @@ const PAYMENTS_GRPC_URL = process.env['PAYMENTS_GRPC_URL'] || 'localhost:50052';
 const OPEN_PAYMENTS_RESOURCE_SERVICE_URL =
   process.env['OPEN_PAYMENTS_RESOURCE_SERVICE_URL'] || 'http://localhost:3002';
 // Commands are handled in batches, so a slow lookup would hold up other grants.
-const SPC_LOOKUP_TIMEOUT_MS = 2_000;
+const SPC_LOOKUP_CALL_TIMEOUT_MS = 1_000;
 const SPC_INSTRUMENT_ICON = process.env['SPC_INSTRUMENT_ICON'] || undefined;
 const CONSUMER_BATCH_SIZE =
   (process.env['CONSUMER_BATCH_SIZE'] &&
@@ -86,13 +86,13 @@ export class AuthCommandHandlerService {
     this.palClient = new PalClient(
       PAL_GRPC_URL,
       undefined,
-      SPC_LOOKUP_TIMEOUT_MS
+      SPC_LOOKUP_CALL_TIMEOUT_MS
     );
     this.paymentsClient = new PaymentsClient(
       PAYMENTS_GRPC_URL,
       undefined,
       undefined,
-      SPC_LOOKUP_TIMEOUT_MS
+      SPC_LOOKUP_CALL_TIMEOUT_MS
     );
 
     const aggregate = new GrantAggregate(
