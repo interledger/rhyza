@@ -21,6 +21,9 @@ export {
   decrypt as decryptStreamData
 };
 
+// The one stream the sender pays into: client-opened, so odd.
+export const SENDER_STREAM_ID = 1;
+
 export interface StreamReply {
   // Amount that arrived at the receiver, in the receiver's asset.
   prepareAmount: string;
@@ -29,6 +32,11 @@ export interface StreamReply {
   connectionClosed: boolean;
   assetCode?: string;
   assetScale?: number;
+  // The sender's stream as the receiver reports it in `StreamMaxMoney`, in
+  // the receiver's asset: the most it takes in total, and what it has
+  // received. Absent when the reply carries no such frame.
+  receiveMax?: string;
+  totalReceived?: string;
 }
 
 // Decrypt a STREAM reply, or undefined when it is not ours / not a STREAM packet.
@@ -48,13 +56,28 @@ export function decodeStreamReply(
     (frame) => frame.type === FrameType.ConnectionAssetDetails
   ) as { sourceAssetCode: string; sourceAssetScale: number } | undefined;
 
+  const maxMoney = packet.frames.find(
+    (frame) =>
+      frame.type === FrameType.StreamMaxMoney &&
+      frame.streamId.toString() === String(SENDER_STREAM_ID)
+  ) as
+    | {
+        receiveMax: { toString(): string };
+        totalReceived: { toString(): string };
+      }
+    | undefined;
+
   return {
     prepareAmount: packet.prepareAmount.toString(),
     connectionClosed: packet.frames.some(
       (frame) => frame.type === FrameType.ConnectionClose
     ),
     assetCode: assetDetails?.sourceAssetCode,
-    assetScale: assetDetails?.sourceAssetScale
+    assetScale: assetDetails?.sourceAssetScale,
+    ...(maxMoney && {
+      receiveMax: maxMoney.receiveMax.toString(),
+      totalReceived: maxMoney.totalReceived.toString()
+    })
   };
 }
 

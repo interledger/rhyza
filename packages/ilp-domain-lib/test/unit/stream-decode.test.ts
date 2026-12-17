@@ -4,6 +4,19 @@ import assert from 'node:assert';
 import { randomBytes } from 'node:crypto';
 import { describe, test } from 'node:test';
 import { StreamServer, type IncomingMoney } from '@interledger/stream-receiver';
+import {
+  Frame,
+  IlpPacketType,
+  Packet,
+  StreamMaxMoneyFrame
+} from 'ilp-protocol-stream/dist/src/packet.js';
+import {
+  ENCRYPTION_KEY_STRING,
+  SENDER_STREAM_ID,
+  decodeStreamReply,
+  encryptStreamData,
+  hmacSha256
+} from '../../src/stream/decode.js';
 import { encodeOutgoingStreamPrepare } from '../../src/stream/encode.js';
 
 function remoteReceiver() {
@@ -83,5 +96,33 @@ describe('STREAM encode vs StreamServer.createReply', () => {
 
     assert.equal(isIncomingMoney(reply), false);
     assert.equal((reply as { code: string }).code, 'F06');
+  });
+});
+
+// RZB-2: the sender reads the receiver's room for its own stream.
+describe('decodeStreamReply and StreamMaxMoney', () => {
+  function replyWith(frames: Frame[]) {
+    const sharedSecret = randomBytes(32);
+    const key = hmacSha256(sharedSecret, ENCRYPTION_KEY_STRING);
+    const data = encryptStreamData(
+      key,
+      new Packet(1, IlpPacketType.Reject, '35', frames)._serialize()
+    );
+    return decodeStreamReply(sharedSecret, data);
+  }
+
+  test("reports the sender's stream's Receive Max and Total Received", () => {
+    const reply = replyWith([
+      new StreamMaxMoneyFrame(3, '999', '0'),
+      new StreamMaxMoneyFrame(SENDER_STREAM_ID, '50', '30')
+    ]);
+    assert.equal(reply?.receiveMax, '50');
+    assert.equal(reply?.totalReceived, '30');
+  });
+
+  test('reports no room when only another stream has one', () => {
+    const reply = replyWith([new StreamMaxMoneyFrame(3, '50', '30')]);
+    assert.equal(reply?.receiveMax, undefined);
+    assert.equal(reply?.totalReceived, undefined);
   });
 });

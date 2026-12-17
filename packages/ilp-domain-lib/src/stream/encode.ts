@@ -13,6 +13,7 @@ import {
 import {
   ENCRYPTION_KEY_STRING,
   FULFILLMENT_GENERATION_STRING,
+  SENDER_STREAM_ID,
   decryptStreamData,
   encryptStreamData,
   hmacSha256,
@@ -20,7 +21,7 @@ import {
 } from './decode.js';
 
 /** Client-initiated stream id (odd). Single stream for the minimal sender. */
-const DEFAULT_STREAM_ID = 1;
+const DEFAULT_STREAM_ID = SENDER_STREAM_ID;
 /** All ILP prepare amount attributed to that one stream. */
 const DEFAULT_STREAM_SHARES = 1;
 const DEFAULT_SEQUENCE = 1;
