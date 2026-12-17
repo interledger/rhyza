@@ -763,5 +763,11 @@ describe('MongoDbPaymentIntentRepo keyset pagination', () => {
         );
       }
     });
+
+    test('refused inbound packets are deleted after 7 days', async () => {
+      const indexes = await db.collection('refusedInboundPackets').indexes();
+      const ttl = indexes.find((index) => index.key.createdAt === 1);
+      assert.equal(ttl?.expireAfterSeconds, 7 * 24 * 60 * 60);
+    });
   });
 });

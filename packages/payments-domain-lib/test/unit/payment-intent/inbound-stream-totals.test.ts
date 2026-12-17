@@ -332,6 +332,72 @@ describe('PaymentIntentAggregate — inbound STREAM totals and the incomingAmoun
       await assertReplayIsDuplicate(first);
     });
 
+    describe('a packet refused for a reason that may pass', () => {
+      const reachable = () => ({
+        peerId: 'peer-1',
+        assetCode: 'USD',
+        assetScale: 2
+      });
+
+      it('is not taken when its event comes again, and leaves the room to the retry', async () => {
+        const intentId = await storeIntent();
+        const first = validate(intentId, 'a', '1000', STREAM_A);
+        pal.getPeerById = async () => {
+          throw new Error('PAL unavailable');
+        };
+        const [refused] = await run(first);
+        assert.equal(refused.msgName, InboundPaymentValidationFailedEvent.name);
+        pal.getPeerById = async () => reachable();
+
+        await assertReplayIsDuplicate(first);
+        await assertReplayIsDuplicate(first);
+
+        const [stored] = await repo.fetchByIdsWithPayments([intentId]);
+        assert.equal(stored.inboundPayments.length, 0);
+        // The sender's retry is a new packet.
+        const [retry] = await run(validate(intentId, 'b', '1000', STREAM_A));
+        assert.equal(retry.msgName, InboundPaymentValidatedEvent.name);
+      });
+
+      it('is a duplicate also within one batch', async () => {
+        const intentId = await storeIntent();
+        const first = validate(intentId, 'a', '1500', STREAM_A);
+        const [, replayed] = await run(
+          first,
+          new ValidateInboundPaymentCmd(
+            { ...first.payload, id: 'a-replayed' },
+            crypto.randomUUID()
+          )
+        );
+        assert.equal(
+          (replayed as InboundPaymentValidationFailedEvent).payload.errorName,
+          'DuplicatePaymentIdError'
+        );
+        assert.equal(repo.refusedInboundPackets.length, 1);
+      });
+
+      // The refusal is stored before its event is sent, which can fail.
+      it('repeats its event when the same command comes again', async () => {
+        const intentId = await storeIntent();
+        const cmd = validate(intentId, 'a', '1500', STREAM_A);
+        const [first] = await run(cmd);
+        const [again] = await run(cmd);
+
+        assert.ok(refusal(again));
+        assert.deepEqual(
+          (again as InboundPaymentValidationFailedEvent).payload,
+          (first as InboundPaymentValidationFailedEvent).payload
+        );
+        assert.equal(repo.refusedInboundPackets.length, 1);
+      });
+
+      it('is not stored when the refusal is final', async () => {
+        const intentId = await storeIntent({ state: 'COMPLETED' });
+        await run(validate(intentId, 'a', '100', STREAM_A));
+        assert.equal(repo.refusedInboundPackets.length, 0);
+      });
+    });
+
     it('a replayed packet that still fits is not counted twice', async () => {
       const intentId = await storeIntent();
       const first = validate(intentId, 'a', '400', STREAM_A);

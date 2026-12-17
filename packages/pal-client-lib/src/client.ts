@@ -85,6 +85,13 @@ const DEFAULT_GRPC_KEEPALIVE_TIMEOUT_MS =
     parseInt(process.env['DEFAULT_GRPC_KEEPALIVE_TIMEOUT_MS'])) ||
   5_000;
 
+// Callers hold up a batch of commands on these lookups, so a PAL that is slow to
+// answer must fail them rather than keep them waiting.
+const DEFAULT_GRPC_LOOKUP_TIMEOUT_MS =
+  (process.env['DEFAULT_GRPC_LOOKUP_TIMEOUT_MS'] &&
+    parseInt(process.env['DEFAULT_GRPC_LOOKUP_TIMEOUT_MS'])) ||
+  5_000;
+
 // fixed until we have more comms types, then we need an enum on public-types-lib
 const ILP_COMMS_TYPE = 'ILP';
 
@@ -93,7 +100,11 @@ export class PalClient {
   private readonly _grpcConnectTimeOutMs: number;
   private readonly _grpcClient: PalGrpcClient;
 
-  constructor(serverUrl: string, grpcConnectTimeOutMs: number = 5_000) {
+  constructor(
+    serverUrl: string,
+    grpcConnectTimeOutMs: number = 5_000,
+    private readonly _grpcLookupTimeOutMs: number = DEFAULT_GRPC_LOOKUP_TIMEOUT_MS
+  ) {
     this._serverUrl = serverUrl;
     this._grpcConnectTimeOutMs = grpcConnectTimeOutMs;
 
@@ -119,6 +130,10 @@ export class PalClient {
         return resolve();
       });
     });
+  }
+
+  private _lookupOptions(): grpc.CallOptions {
+    return { deadline: Date.now() + this._grpcLookupTimeOutMs };
   }
 
   async disconnect(): Promise<void> {
@@ -742,6 +757,8 @@ export class PalClient {
     return new Promise((resolve, reject) => {
       this._grpcClient.getPeer(
         request,
+        new grpc.Metadata(),
+        this._lookupOptions(),
         (error: ServiceError | null, response: PbGetPeerResponse) => {
           if (error) {
             if (error.code == grpc.status.NOT_FOUND) {
@@ -799,6 +816,8 @@ export class PalClient {
     return new Promise((resolve, reject) => {
       this._grpcClient.getPeerForIlpDestination(
         request,
+        new grpc.Metadata(),
+        this._lookupOptions(),
         (error: ServiceError | null, response: PbGetPeerResponse) => {
           if (error) {
             if (error.code == grpc.status.NOT_FOUND) {
@@ -941,6 +960,8 @@ export class PalClient {
     return new Promise((resolve, reject) => {
       this._grpcClient.getFxRate(
         pbReq,
+        new grpc.Metadata(),
+        this._lookupOptions(),
         (error: ServiceError | null, response: PbGetFxRateResponse) => {
           if (error) {
             if (error.code == grpc.status.NOT_FOUND) {

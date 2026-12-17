@@ -483,7 +483,25 @@ describe('IlpEventHandler', () => {
       assert.equal(cmd.msgKey, 'packet-in-1');
       assert.equal(cmd.payload.inboundPaymentId, 'rp-1');
       assert.equal(cmd.payload.rejectMessage, 'Insufficient liquidity');
+      assert.equal(cmd.payload.rejectCode, undefined);
       assert.equal(cmd.requestId, 'req-fail-1');
+    });
+
+    test(`rejects for good, with F99, on an ${Event.name} of an ended payment intent`, async () => {
+      const producer = new MockProducer();
+      const consumer = new MockConsumer();
+      await new IlpEventHandler(
+        consumer,
+        producer,
+        new ConsoleLogger()
+      ).start();
+
+      await consumer.deliver([
+        new Event({ ...stepFailedPayload(), paymentIntentEnded: true })
+      ]);
+
+      const [cmd] = producer.sent as RejectInboundPaymentCmd[];
+      assert.equal(cmd.payload.rejectCode, 'F99');
     });
   }
 

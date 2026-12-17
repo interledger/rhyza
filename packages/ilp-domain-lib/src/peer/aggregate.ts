@@ -75,11 +75,12 @@ import { IPeer, IPeerRepository } from './interfaces';
 // ILP reject codes for inbound prepare / quote / receive-fail paths.
 // F05 (wrong condition) is the only code stream-receiver uses for an
 // unfulfillable probe, so it is the sole marker of an inbound quote request.
-// F99 is the quote response we send back after Payments returns an amount, and
-// the refusal of a packet that would pass the payment intent's incomingAmount;
+// F99 is the quote response we send back after Payments returns an amount, the
+// refusal of a packet that would pass the payment intent's incomingAmount, and
+// any refusal by Payments that a retry can't change, such as an ended intent;
 // inbound it means the peer closed the connection, which is a refusal and
 // must not be mistaken for a probe. T00 is the generic temporary reject
-// (inactive peer, quote calc failure, post-accept receive fail). F06 / F03
+// (inactive peer, quote calc failure, a receive failure that may pass). F06 / F03
 // are final: bad STREAM credentials / invalid amount. R00 is wire timeout.
 // F00 refuses a prepare whose packet id we already hold for another peer
 // or for one of our own outbound packets.

@@ -8,6 +8,7 @@ import { ConsoleLogger } from 'common-types-lib';
 import {
   IInboundPayment,
   IPaymentIntent,
+  IRefusedInboundPacket,
   PaymentIntent
 } from 'payments-domain-lib';
 import { MongoDbPaymentIntentRepo } from '../../src';
@@ -103,6 +104,37 @@ describe('MongoDbPaymentIntentRepo inbound payments', () => {
     assert.equal(stored.state, 'FAILED');
     assert.equal(stored.failReason, 'not sent');
     assert.equal(stored.ledgerTransferId, ledgerTransferId);
+  });
+
+  test('keeps the first refusal of a packet, and finds it by its packet', async () => {
+    const refused: IRefusedInboundPacket = {
+      paymentIntentId: randomUUID(),
+      packetId: randomUUID(),
+      peerId: 'peer-1',
+      inboundPaymentId: randomUUID(),
+      refusal: {
+        errorName: 'RatesError',
+        errorType: 'Internal',
+        message: 'no rate',
+        overIncomingAmount: undefined
+      },
+      createdAt: new Date()
+    };
+    await repo.storeRefusedInboundPackets([refused]);
+    await repo.storeRefusedInboundPackets([
+      { ...refused, inboundPaymentId: randomUUID() }
+    ]);
+
+    const { overIncomingAmount, ...refusal } = refused.refusal;
+    assert.equal(overIncomingAmount, undefined);
+    assert.deepEqual(await repo.fetchRefusedInboundPackets([refused]), [
+      { ...refused, refusal }
+    ]);
+    assert.deepEqual(
+      await repo.fetchRefusedInboundPackets([{ ...refused, peerId: 'peer-2' }]),
+      []
+    );
+    assert.deepEqual(await repo.fetchRefusedInboundPackets([]), []);
   });
 
   // The driver hands back a stored bigint as a number unless told otherwise.

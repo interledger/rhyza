@@ -201,6 +201,9 @@ export class IlpEventHandler {
           paymentIntentId: payload.paymentIntentId,
           inboundPaymentId: payload.inboundPaymentId,
           requestId: payload.requestId,
+          rejectCode: payload.paymentIntentEnded
+            ? REJECT_CODE_FINAL
+            : undefined,
           rejectMessage: payload.reason
         });
       }

@@ -8,6 +8,7 @@ import {
   IPaymentIntent,
   IPaymentIntentRepository,
   IInboundPayment,
+  IRefusedInboundPacket,
   IQuote,
   PaymentIntentState,
   SentPaymentState,
@@ -20,7 +21,13 @@ const DB_NAME = 'payments';
 const PAYMENT_INTENTS_COLLECTION_NAME = 'paymentIntents';
 const SENT_PAYMENTS_COLLECTION_NAME = 'sentPayments';
 const INBOUND_PAYMENTS_COLLECTION_NAME = 'inboundPayments';
+const REFUSED_INBOUND_PACKETS_COLLECTION_NAME = 'refusedInboundPackets';
 const TIMEOUT_MS = 5_000;
+
+// A refusal only matters while its packet's event can still come again. This is
+// as long as ILP keeps its own record of a packet. Without a limit, the
+// collection would grow with every refused packet.
+const REFUSED_INBOUND_PACKET_RETENTION_SECONDS = 7 * 24 * 60 * 60;
 
 // The driver hands back a stored bigint as a number, or as a Long past 2^53,
 // whatever the collection's type says. The domain calculates with bigints, and
@@ -106,6 +113,7 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
   >;
   private _sentPaymentCollection!: Collection<IStoredSentPayment>;
   private _inboundPaymentCollection!: Collection<IInboundPayment>;
+  private _refusedInboundPacketCollection!: Collection<IRefusedInboundPacket>;
 
   constructor(connectionString: string, logger: ILogger) {
     this._connectionString = connectionString;
@@ -213,6 +221,11 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         });
       }
 
+      this._refusedInboundPacketCollection =
+        db.collection<IRefusedInboundPacket>(
+          REFUSED_INBOUND_PACKETS_COLLECTION_NAME
+        );
+
       // Safe to create on every start because create index is idempotetant
       // but should ideally be in a migration
       await this._paymentIntentCollection.createIndex({
@@ -223,6 +236,14 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         state: 1,
         expiresAt: 1
       });
+      await this._refusedInboundPacketCollection.createIndex(
+        { paymentIntentId: 1, packetId: 1, peerId: 1 },
+        { unique: true }
+      );
+      await this._refusedInboundPacketCollection.createIndex(
+        { createdAt: 1 },
+        { expireAfterSeconds: REFUSED_INBOUND_PACKET_RETENTION_SECONDS }
+      );
     } catch (e: unknown) {
       if (e instanceof Error) {
         this._logger.error(e);
@@ -674,6 +695,64 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       this._logger.error(e);
       throw new Error(
         `Unable to store inbound payments - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async fetchRefusedInboundPackets(
+    packets: Pick<
+      IRefusedInboundPacket,
+      'paymentIntentId' | 'packetId' | 'peerId'
+    >[]
+  ): Promise<IRefusedInboundPacket[]> {
+    this._checkInitialisedOrThrow();
+
+    if (packets.length === 0) return [];
+
+    try {
+      return await this._refusedInboundPacketCollection
+        .find(
+          {
+            $or: packets.map(({ paymentIntentId, packetId, peerId }) => ({
+              paymentIntentId,
+              packetId,
+              peerId
+            }))
+          },
+          { projection: { _id: 0 } }
+        )
+        .toArray();
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to fetch refused inbound packets - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async storeRefusedInboundPackets(
+    packets: IRefusedInboundPacket[]
+  ): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    if (packets.length === 0) return;
+
+    try {
+      await this._refusedInboundPacketCollection.bulkWrite(
+        packets.map(({ paymentIntentId, packetId, peerId, ...rest }) => ({
+          updateOne: {
+            filter: { paymentIntentId, packetId, peerId },
+            update: { $setOnInsert: rest },
+            upsert: true
+          }
+        })),
+        // Optional fields must read back as absent, not null.
+        { ignoreUndefined: true }
+      );
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to store refused inbound packets - error: ${(e as Error).message}`
       );
     }
   }
