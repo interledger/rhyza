@@ -37,6 +37,17 @@ For admin and other non-high perf requests, available via gRPC or the client
 | CommitTransferCmd                 | Commit a reserved transfer (reverse suspention and transfer from payer clearing to payee clearing) | LedgerTransactionRecordedStateEvent x2 | TransferCommittedEvent      |
 | RejectTransferCmd                 | Reject a reserved transfer (reverse suspention)                                                    | LedgerTransactionRecordedStateEvent    | TransferRejectedEvent       |
 
+#### Repeated commands
+
+Kafka can deliver a command again, so a transfer ID is used once. A repeat changes no balance:
+
+- **Reserve, while the amount is held:** the reserved event is sent again.
+- **Reserve, after a commit or a reject:** nothing is sent.
+- **Commit after a commit, or reject after a reject:** the success event is sent again.
+- **Commit after a reject, or the other way round:** it fails, as nothing is held.
+
+A ledger remembers its last 20,000 committed or rejected transfers (`MAX_SETTLED_TRANSFERS`), also in its snapshots. A repeat from before those is handled as a new command.
+
 # Domain event VS Integration event logic
 
 Today these Domain events are used as Integration events as well. We don't have the need to separate them at the moment. However, in the future, we may want to introduce a separate integration event stream for external BCs to consume, while keeping the domain events for internal purposes.

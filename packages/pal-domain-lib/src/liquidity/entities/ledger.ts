@@ -99,8 +99,11 @@ export class Ledger {
   private readonly _uncommittedDomainEvents: LedgerDomainEvent[];
 
   private readonly _pendingTransfers: Map<string, IPendingTransfer>;
-  // oldest first
   private readonly _settledTransfers: Map<string, ISettledTransfer['outcome']>;
+  // The ids of _settledTransfers as a ring, whose oldest is at _oldestSettled.
+  // Finding the oldest in the Map gets slow once many were deleted from it.
+  private readonly _settledIds: string[];
+  private _oldestSettled: number;
 
   private constructor(id: string, assetScale: number, logger: ILogger) {
     this._logger = logger.child(this.constructor.name);
@@ -111,6 +114,8 @@ export class Ledger {
     this._uncommittedDomainEvents = [];
     this._pendingTransfers = new Map();
     this._settledTransfers = new Map();
+    this._settledIds = [];
+    this._oldestSettled = 0;
     this._transactionCount = 0n;
 
     this._id = id;
@@ -327,7 +332,7 @@ export class Ledger {
 
     // a snapshot from before RHY-293 has none
     snapshot.payload.settledTransfers?.forEach((item) => {
-      this._settledTransfers.set(item.transferId, item.outcome);
+      this._rememberSettled(item.transferId, item.outcome);
     });
 
     this._lastSnapshotVersion = this._version = BigInt(
@@ -430,17 +435,18 @@ export class Ledger {
       event.payload.transaction.voidsReservation &&
       event.payload.transaction.transferId
     ) {
-      const { transferId, originatingCommandName } = event.payload.transaction;
+      const { transferId, originatingCommandName, moreEntriesFollow } =
+        event.payload.transaction;
       this._pendingTransfers.delete(transferId);
-      if (originatingCommandName === RejectTransferCmd.name) {
-        this._rememberSettled(transferId, 'RELEASED');
-      } else if (
-        originatingCommandName === CommitTransferCmd.name &&
-        // A commit first releases the reservation, then moves the amount. It
-        // is only done once the amount has moved.
-        drAccount.type !== LedgerAccountTypes.SUSPENSE_ACCOUNT
-      ) {
-        this._rememberSettled(transferId, 'COMMITTED');
+      // A transfer stored only in part is not settled: its commands must be
+      // able to run again.
+      if (!moreEntriesFollow) {
+        this._rememberSettled(
+          transferId,
+          originatingCommandName === RejectTransferCmd.name
+            ? 'RELEASED'
+            : 'COMMITTED'
+        );
       }
     }
 
@@ -451,11 +457,28 @@ export class Ledger {
     transferId: string,
     outcome: ISettledTransfer['outcome']
   ): void {
-    this._settledTransfers.set(transferId, outcome);
-    if (this._settledTransfers.size > MAX_SETTLED_TRANSFERS) {
-      const [oldest] = this._settledTransfers.keys();
-      this._settledTransfers.delete(oldest);
+    if (!this._settledTransfers.has(transferId)) {
+      // Once full, the newest id takes the place of the oldest.
+      if (this._settledIds.length < MAX_SETTLED_TRANSFERS) {
+        this._settledIds.push(transferId);
+      } else {
+        this._settledTransfers.delete(this._settledIds[this._oldestSettled]);
+        this._settledIds[this._oldestSettled] = transferId;
+        this._oldestSettled = (this._oldestSettled + 1) % MAX_SETTLED_TRANSFERS;
+      }
     }
+    this._settledTransfers.set(transferId, outcome);
+  }
+
+  // oldest first
+  private _getSettledTransfers(): ISettledTransfer[] {
+    return [
+      ...this._settledIds.slice(this._oldestSettled),
+      ...this._settledIds.slice(0, this._oldestSettled)
+    ].flatMap((transferId) => {
+      const outcome = this._settledTransfers.get(transferId);
+      return outcome ? [{ transferId, outcome }] : [];
+    });
   }
 
   // endregion Apply events and snapshot
@@ -884,7 +907,8 @@ export class Ledger {
           isReservation: false,
           voidsReservation: true,
           transferId: cmd.payload.transferId,
-          peerId: pendingTransfer.peerId
+          peerId: pendingTransfer.peerId,
+          moreEntriesFollow: true
         }
       })
     );
@@ -1009,7 +1033,8 @@ export class Ledger {
           isReservation: false,
           voidsReservation: true,
           transferId: cmd.payload.transferId,
-          peerId: pendingTransfer.peerId
+          peerId: pendingTransfer.peerId,
+          ...(keptAmount > 0n && { moreEntriesFollow: true })
         }
       })
     );
@@ -1390,10 +1415,7 @@ export class Ledger {
         accounts: this._accounts.map(LedgerAccountDtoSerializer.toDTO),
         transactionCount: this._transactionCount.toString(),
         pendingTransfers: Array.from(this._pendingTransfers.values()),
-        settledTransfers: Array.from(
-          this._settledTransfers,
-          ([transferId, outcome]) => ({ transferId, outcome })
-        )
+        settledTransfers: this._getSettledTransfers()
       }
     );
 

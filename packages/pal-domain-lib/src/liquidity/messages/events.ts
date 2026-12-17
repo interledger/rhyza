@@ -104,6 +104,8 @@ export type LedgerTransactionRecordedStatePayload = {
     voidsReservation: boolean;
     peerId: string;
     transferId?: string; //transferId for non-liquidity transaction
+    // The transfer isn't settled until its next entry is stored too (RHY-293).
+    moreEntriesFollow?: boolean;
   };
 };
 export class LedgerTransactionRecordedStateEvent extends LedgerStateEvent {

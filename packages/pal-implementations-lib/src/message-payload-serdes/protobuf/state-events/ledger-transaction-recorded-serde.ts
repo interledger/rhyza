@@ -33,6 +33,9 @@ export class LedgerTransactionRecordedStateEventSerde extends ProtoBufBaseStateE
     if (typedPayload.transaction.transferId)
       pbPayload.setTransferId(typedPayload.transaction.transferId);
 
+    if (typedPayload.transaction.moreEntriesFollow)
+      pbPayload.setMoreEntriesFollow(true);
+
     return pbPayload.serializeBinary();
   }
 
@@ -68,6 +71,9 @@ export class LedgerTransactionRecordedStateEventSerde extends ProtoBufBaseStateE
     }
     if (pbPayload.hasTransferId()) {
       payload.transaction.transferId = pbPayload.getTransferId();
+    }
+    if (pbPayload.hasMoreEntriesFollow()) {
+      payload.transaction.moreEntriesFollow = pbPayload.getMoreEntriesFollow();
     }
     return payload;
   }

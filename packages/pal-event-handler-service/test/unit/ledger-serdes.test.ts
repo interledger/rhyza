@@ -11,18 +11,21 @@ import {
   LedgerAccountsCreatedStateEvent,
   LedgerSnapshotEvent,
   LedgerStateEvent,
+  LedgerTransactionRecordedStateEvent,
   RejectTransferCmd,
   ReserveTransferCmd
 } from 'pal-domain-lib';
 import {
   LedgerAccountsCreatedStateEventSerde,
   LedgerSnapshotSerde,
+  LedgerTransactionRecordedStateEventSerde,
   RejectTransferCmdSerde
 } from 'pal-implementations-lib';
 
 const factory = MessageSerializationFactory.instance()
   .register(new LedgerSnapshotSerde())
   .register(new LedgerAccountsCreatedStateEventSerde())
+  .register(new LedgerTransactionRecordedStateEventSerde())
   .register(new RejectTransferCmdSerde());
 
 async function ledgerWithPeer(): Promise<Ledger> {
@@ -96,6 +99,34 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
       { transferId: 'b', outcome: 'COMMITTED' },
       { transferId: 'a', outcome: 'RELEASED' }
     ]);
+  });
+
+  test(`${format}: the first entry of a commit says that more follow (RHY-293)`, async () => {
+    const ledger = await ledgerWithPeer();
+    const transfer = {
+      requestId: 'req-1',
+      transferId: 'a',
+      transferDirection: 'INCOMING' as const,
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1'
+    };
+    await ledger.processCommand(
+      new ReserveTransferCmd('USD', {
+        ...transfer,
+        peerId: 'alice',
+        amount: '100',
+        amountScale: 2
+      })
+    );
+    await ledger.processCommand(new CommitTransferCmd('USD', transfer));
+
+    const entries = ledger.uncommittedStateEvents.filter((e) =>
+      LedgerStateEvent.isLedgerTransactionRecordedStateEvent(e)
+    ) as LedgerTransactionRecordedStateEvent[];
+    assert.deepEqual(
+      entries.map((e) => !!roundTrip(e).payload.transaction.moreEntriesFollow),
+      [false, true, false]
+    );
   });
 
   test(`${format}: an accounts-created event keeps each account's peerId`, async () => {

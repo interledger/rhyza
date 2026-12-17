@@ -241,21 +241,31 @@ test('PAL Ledger - a check-and-reserve that comes again while it is held reserve
   assert.deepEqual(accountsOf(ledger), before);
 });
 
-test('PAL Ledger - a commit stored only in part is done again in full', async () => {
-  const ledger = await newLedger();
-  ledger.clearUncommittedEvents();
-  const before = ledger.executeSnapshot();
-  await run(ledger, [reserve('INCOMING'), commit('INCOMING')]);
-  // The reservation and its release were stored. The move to the payee wasn't.
-  const reloaded = Ledger.GetUnloadedLedger('USD', logger);
-  await reloaded.load(before, ledger.uncommittedStateEvents.slice(0, 2));
+for (const [what, settle] of [
+  ['commit', commit('OUTGOING')],
+  [
+    'release that keeps a part',
+    release('OUTGOING', 'a', { keptAmount: '400', keptAmountScale: 2 })
+  ]
+] as const) {
+  test(`PAL Ledger - a ${what}, stored only in part, is done again in full`, async () => {
+    const ledger = await newLedger();
+    ledger.clearUncommittedEvents();
+    const before = ledger.executeSnapshot();
+    await run(ledger, [reserve('OUTGOING'), settle]);
+    // The reservation and its release were stored. The move to the peer wasn't.
+    assert.equal(ledger.uncommittedStateEvents.length, 3);
+    const reloaded = Ledger.GetUnloadedLedger('USD', logger);
+    await reloaded.load(before, ledger.uncommittedStateEvents.slice(0, 2));
 
-  await run(reloaded, [reserve('INCOMING'), commit('INCOMING')]);
+    await run(reloaded, [reserve('OUTGOING'), settle]);
 
-  const credited = reloaded.getAccounts(['aseClearing'])[0].creditedAmount;
-  assert.equal(credited, ledger.getAccounts(['aseClearing'])[0].creditedAmount);
-  assert.ok(credited > 0n);
-});
+    const balances = (l: Ledger) =>
+      accountsOf(l).map((a) => a.creditedAmount - a.debitedAmount);
+    assert.deepEqual(balances(reloaded), balances(ledger));
+    assert.ok(reloaded.getAccounts(['peerClearing'])[0].creditedAmount > 0n);
+  });
+}
 
 test('PAL Ledger - a snapshot from before settled transfers were kept still loads', async () => {
   const ledger = await newLedger();
@@ -284,7 +294,10 @@ test('PAL Ledger - only the last settled transfers are kept', async () => {
   for (const l of [ledger, await reloadFromSnapshot(ledger)]) {
     const kept = l.executeSnapshot().payload.settledTransfers ?? [];
     assert.equal(kept.length, MAX_SETTLED_TRANSFERS);
-    assert.equal(kept[0].transferId, 't1');
-    assert.equal(kept.at(-1)?.transferId, `t${MAX_SETTLED_TRANSFERS}`);
+    // oldest first
+    assert.deepEqual(
+      kept.map((t) => t.transferId),
+      kept.map((_, i) => `t${i + 1}`)
+    );
   }
 });

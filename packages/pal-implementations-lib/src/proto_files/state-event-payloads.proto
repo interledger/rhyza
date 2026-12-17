@@ -57,4 +57,5 @@ message PbLedgerTransactionRecordedStatePayload{
     string originating_command_name = 10;
     optional string external_id = 11;
     optional string transfer_id = 12;
+    optional bool more_entries_follow = 13;
 }
