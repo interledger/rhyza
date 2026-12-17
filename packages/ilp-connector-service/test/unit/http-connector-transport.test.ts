@@ -954,16 +954,34 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     deadlineInMs: number;
     reply?: 'FULFILL' | 'REJECT';
     configured?: boolean;
+    // The peer's settings arrive this long after the reply is sent.
+    configuredAfterMs?: number;
     reachable?: boolean;
+    // The peer takes the request and never answers.
+    hangs?: boolean;
+    answerAfterMs?: number;
   }) {
     const statuses = options.statuses ?? [200];
     let calls = 0;
     const server = http.createServer((req, res) => {
       req.resume();
       req.on('end', () => {
+        // Where a redirect leads: a page that answers anything with a 200.
+        if (req.url === '/elsewhere') {
+          res.writeHead(200).end();
+          return;
+        }
         const status = statuses[Math.min(calls, statuses.length - 1)];
         calls += 1;
-        res.writeHead(status).end();
+        if (options.hangs) return;
+        setTimeout(() => {
+          res
+            .writeHead(
+              status,
+              status >= 300 && status < 400 ? { location: '/elsewhere' } : {}
+            )
+            .end();
+        }, options.answerAfterMs ?? 0);
       });
     });
     await new Promise<void>((resolve) => {
@@ -973,6 +991,7 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     const close = () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections();
       });
     if (options.reachable === false) await close();
 
@@ -986,13 +1005,31 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
       warnings.push(String(message));
     };
 
+    const configured = directoryWithOutgoing(
+      PEER,
+      `${base}/ilp`,
+      `${base}/ilp/callback`
+    );
+    let directory = configured;
+    if (options.configured === false) directory = new PeerDirectory();
+    if (options.configuredAfterMs !== undefined) {
+      directory = new PeerDirectory();
+      setTimeout(() => {
+        directory.upsertFromEvent(
+          new ILPPeerCreatedEvent({
+            peerId: PEER,
+            http: { outgoing: configured.getOutgoing(PEER)! },
+            isActive: true
+          })
+        );
+      }, options.configuredAfterMs);
+    }
+
     const transport = new HttpConnectorTransport({
-      directory:
-        options.configured === false
-          ? new PeerDirectory()
-          : directoryWithOutgoing(PEER, `${base}/ilp`, `${base}/ilp/callback`),
+      directory,
       port: 0,
       logger,
+      acceptTimeoutMs: 100,
       callbackRetryDelayMs: 10
     });
     const packet = prepare({ peerId: PEER });
@@ -1019,10 +1056,67 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     assert.match(result.errors[0], reason);
   }
 
-  test('a fulfill for a peer with no outgoing config is logged as an error', async () => {
-    const result = await run({ configured: false, deadlineInMs: 30_000 });
+  test('a fulfill for a peer with no outgoing config is logged as an error at the deadline', async () => {
+    const result = await run({ configured: false, deadlineInMs: 200 });
     assertGaveUp(result, /no outgoing config/);
     assert.equal(result.calls, 0);
+  });
+
+  test('a fulfill waits for the settings of a peer not known yet, as after a restart', async () => {
+    const result = await run({ configuredAfterMs: 50, deadlineInMs: 5_000 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+  });
+
+  for (const status of [401, 408, 429]) {
+    test(`a fulfill the peer answers with a ${status} is retried`, async () => {
+      const result = await run({
+        statuses: [status, 200],
+        deadlineInMs: 5_000
+      });
+      assert.equal(result.calls, 2);
+      assert.deepEqual(result.errors, []);
+    });
+  }
+
+  for (const status of [301, 308]) {
+    test(`a fulfill the peer answers with a ${status} is not followed, and logged as an error`, async () => {
+      const result = await run({ statuses: [status], deadlineInMs: 30_000 });
+      assertGaveUp(result, new RegExp(`HTTP ${status}`));
+      assert.equal(result.calls, 1);
+    });
+  }
+
+  test(
+    'a fulfill the peer never answers is logged as an error at the deadline',
+    { timeout: 5_000 },
+    async () => {
+      const result = await run({ hangs: true, deadlineInMs: 200 });
+      assertGaveUp(result, /deadline passed/);
+    }
+  );
+
+  test(
+    'a late fulfill the peer never answers is given up on after the accept timeout',
+    { timeout: 5_000 },
+    async () => {
+      const result = await run({ hangs: true, deadlineInMs: -1_000 });
+      assertGaveUp(result, /deadline passed/);
+      assert.equal(result.calls, 1);
+    }
+  );
+
+  test('the error does not claim that money moved, as a fulfill can be for a zero-amount probe', async () => {
+    const result = await run({ statuses: [404], deadlineInMs: 30_000 });
+    assert.match(result.errors[0], /If the packet carried money/);
+  });
+
+  test('a fulfill sent in time but answered late is not said to have arrived late', async () => {
+    const result = await run({ answerAfterMs: 80, deadlineInMs: 40 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /answered after the callback deadline/);
   });
 
   test('a fulfill the peer answers with a 4xx is logged as an error, and not retried', async () => {

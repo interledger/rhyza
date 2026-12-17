@@ -26,6 +26,12 @@ const DEFAULT_PATH = '/ilp';
 const DEFAULT_CALLBACK_PATH = '/ilp/callback';
 const DEFAULT_ACCEPT_TIMEOUT_MS = 5_000;
 const DEFAULT_CALLBACK_RETRY_DELAY_MS = 500;
+// The longest one callback request waits for its answer. The deadline comes
+// from the peer, so it can be far away.
+const MAX_CALLBACK_TIMEOUT_MS = 30_000;
+// 4xx answers to a callback that can pass on a retry. A Rhyza that is
+// starting answers 401 until it has read its peers.
+const RETRYABLE_CALLBACK_STATUSES = new Set([401, 408, 429]);
 const REQUEST_ID_HEADER = 'request-id';
 const CALLBACK_URL_HEADER = 'callback-url';
 // An inbound Request-Id becomes our packet id, so it must be the UUID that
@@ -215,32 +221,12 @@ export class HttpConnectorTransport implements IConnectorTransport {
     await this._sendInboundReply(peerId, reject, callbackDeadline);
   }
 
+  // Tries until the peer takes the reply, refuses it for good, or the callback
+  // deadline passes. A reply that is already late is still tried once.
   private async _sendInboundReply(
     peerId: string,
     response: WireResponse,
     callbackDeadline: string
-  ): Promise<void> {
-    const outgoing = this._directory.getOutgoing(peerId);
-    if (!outgoing) {
-      this._logUndelivered(response, peerId, 'the peer has no outgoing config');
-      return;
-    }
-
-    await this._sendCallback(
-      peerId,
-      response,
-      outgoing.callbackEndpoint,
-      callbackDeadline,
-      outgoing.authToken
-    );
-  }
-
-  private async _sendCallback(
-    peerId: string,
-    response: WireResponse,
-    callbackUrl: string,
-    callbackDeadline: string,
-    authToken: string
   ): Promise<void> {
     const { packetId } = response;
     const deadline = Date.parse(callbackDeadline);
@@ -248,25 +234,34 @@ export class HttpConnectorTransport implements IConnectorTransport {
       !Number.isFinite(deadline) || Date.now() >= deadline;
     while (true) {
       try {
-        const res = await fetch(callbackUrl, {
+        // Looked up on each try: after a restart, a command can come before
+        // the directory has read the peer's event.
+        const outgoing = this._directory.getOutgoing(peerId);
+        if (!outgoing) throw new Error('the peer has no outgoing config');
+
+        const res = await fetch(outgoing.callbackEndpoint, {
           method: 'POST',
           headers: {
             'content-type': ILP_CONTENT_TYPE,
-            authorization: `Bearer ${authToken}`,
+            authorization: `Bearer ${outgoing.authToken}`,
             [REQUEST_ID_HEADER]: packetId
           },
-          body: new Uint8Array(serializeWireResponse(response))
+          body: new Uint8Array(serializeWireResponse(response)),
+          // Followed, a 301 or 302 becomes a GET without the reply, and its
+          // 200 would count as delivered.
+          redirect: 'manual',
+          signal: AbortSignal.timeout(this._callbackTimeoutMs(deadline))
         });
 
         if (res.ok) {
           if (response.kind === 'FULFILL' && isPastDeadline()) {
             this._logger.warn(
-              `Fulfill for packet ${packetId} reached peer ${peerId} after the callback deadline ${callbackDeadline}; the peer may already have treated the packet as failed`
+              `Peer ${peerId} took the fulfill for packet ${packetId}, but answered after the callback deadline ${callbackDeadline}; if it also arrived late, the peer may have treated the packet as failed`
             );
           }
           return;
         }
-        if (res.status >= 400 && res.status < 500) {
+        if (res.status < 500 && !RETRYABLE_CALLBACK_STATUSES.has(res.status)) {
           this._logUndelivered(
             response,
             peerId,
@@ -285,7 +280,7 @@ export class HttpConnectorTransport implements IConnectorTransport {
           return;
         }
         this._logger.warn(
-          `Callback delivery for packet ${packetId} failed, retrying: ${(err as Error).message}`
+          `Callback delivery for packet ${packetId} to peer ${peerId} failed, retrying: ${(err as Error).message}`
         );
         await new Promise((resolve) =>
           setTimeout(resolve, this._callbackRetryDelayMs)
@@ -294,9 +289,20 @@ export class HttpConnectorTransport implements IConnectorTransport {
     }
   }
 
-  // Only reports it. ILP has already told Payments that the Fulfill was sent,
-  // so the receiver is credited, and that stands: no answer here proves that
-  // the peer didn't take the Fulfill. An undelivered Reject moves no money.
+  // The time left to the deadline, but always long enough for the peer to
+  // answer, so that a late reply still gets its one try.
+  private _callbackTimeoutMs(deadline: number): number {
+    const left = Number.isFinite(deadline) ? deadline - Date.now() : 0;
+    return Math.min(
+      Math.max(left, this._acceptTimeoutMs),
+      MAX_CALLBACK_TIMEOUT_MS
+    );
+  }
+
+  // Only reports it. ILP has already told Payments that a Fulfill for money was
+  // sent, so the receiver is credited, and that stands: no answer here proves
+  // that the peer didn't take the Fulfill. A Fulfill for a zero-amount probe
+  // and a Reject move no money.
   private _logUndelivered(
     response: WireResponse,
     peerId: string,
@@ -304,7 +310,7 @@ export class HttpConnectorTransport implements IConnectorTransport {
   ): void {
     if (response.kind === 'FULFILL') {
       this._logger.error(
-        `Giving up delivering the fulfill for packet ${response.packetId} to peer ${peerId}: ${reason}. The receiver is credited, but the peer may not owe the money`
+        `Giving up delivering the fulfill for packet ${response.packetId} to peer ${peerId}: ${reason}. If the packet carried money, the receiver is credited, but the peer may not owe it`
       );
       return;
     }
