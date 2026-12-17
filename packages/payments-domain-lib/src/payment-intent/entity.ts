@@ -45,6 +45,12 @@ export const PAYMENT_EXPIRED_REASON = 'Payment expired before it was fulfilled';
 // An inbound payment needs at least this long before its packet expires to be
 // validated or accepted, so the fulfill can still reach the sender in time.
 export const INBOUND_FULFILL_MARGIN_MS = 1_000;
+/**
+ * How long an ending intent waits for packets it accepted to be credited or to
+ * fail. Normally that takes a moment, but a packet whose ledger commit failed
+ * never gets there.
+ */
+export const UNCREDITED_WAIT_MS = 30_000;
 
 type QuoteRequest = {
   debitAmount?: bigint;
@@ -937,6 +943,8 @@ export class PaymentIntent implements IPaymentIntent {
   private _destinationIlpAddress: string | undefined;
   private _remoteUrl: string | undefined;
   private _metadata: Record<string, unknown> | undefined;
+  private _completionDueAt: Date | undefined;
+  private _completionRequestId: string | undefined;
 
   private constructor(
     id: string,
@@ -955,7 +963,9 @@ export class PaymentIntent implements IPaymentIntent {
     inboundPayments: InboundPayment[] = [],
     destinationIlpAddress?: string,
     remoteUrl?: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    completionDueAt?: Date,
+    completionRequestId?: string
   ) {
     this._id = id;
     this._receiverWalletAddressId = receiverWalletAddressId;
@@ -976,6 +986,8 @@ export class PaymentIntent implements IPaymentIntent {
     this._destinationIlpAddress = destinationIlpAddress;
     this._remoteUrl = remoteUrl;
     this._metadata = metadata;
+    this._completionDueAt = completionDueAt;
+    this._completionRequestId = completionRequestId;
   }
 
   static create(
@@ -1068,7 +1080,9 @@ export class PaymentIntent implements IPaymentIntent {
       obj.inboundPayments.map((rp) => InboundPayment.fromObject(rp)),
       obj.destinationIlpAddress,
       obj.remoteUrl,
-      obj.metadata
+      obj.metadata,
+      obj.completionDueAt,
+      obj.completionRequestId
     );
   }
 
@@ -1088,6 +1102,8 @@ export class PaymentIntent implements IPaymentIntent {
       quotes: this._quotes.map((q) => q.toObject()),
       sentPayments: this._sentPayments.map((p) => p.toObject()),
       inboundPayments: this._inboundPayments.map((rp) => rp.toObject()),
+      completionDueAt: this._completionDueAt,
+      completionRequestId: this._completionRequestId,
       destinationIlpAddress: this._destinationIlpAddress,
       remoteUrl: this._remoteUrl,
       metadata: this._metadata
@@ -1121,6 +1137,8 @@ export class PaymentIntent implements IPaymentIntent {
         `Payment intent is in an invalid state for quoting: ${this.state}`
       );
     }
+
+    this._assertNotCompleting();
 
     if (this.isExpired) {
       throw new PaymentIntentExpired(
@@ -1212,6 +1230,8 @@ export class PaymentIntent implements IPaymentIntent {
         `Payment intent is in an invalid state for quoting: ${this.state}`
       );
     }
+
+    this._assertNotCompleting();
 
     if (this.isExpired) {
       throw new PaymentIntentExpired(
@@ -1360,6 +1380,8 @@ export class PaymentIntent implements IPaymentIntent {
         `Payment intent is in an invalid state for payment: ${this.state}`
       );
     }
+
+    this._assertNotCompleting();
 
     if (this.isExpired) {
       throw new PaymentIntentExpired(
@@ -1702,11 +1724,18 @@ export class PaymentIntent implements IPaymentIntent {
   }
 
   /**
-   * CREATED → EXPIRED. A completed or already expired intent is left alone.
+   * CREATED → EXPIRED. Left alone when it has ended or is completing, and while
+   * packets it accepted are not credited yet, for at most `UNCREDITED_WAIT_MS`:
+   * the total reported when it expires is final. It takes no new packets
+   * meanwhile, because its expiry has passed.
    * @returns `true` if the intent was successfully expired; otherwise, `false`.
    */
-  expire(): boolean {
-    if (this._state !== 'CREATED') {
+  expire(now: Date = new Date()): boolean {
+    if (this._state !== 'CREATED' || this.isCompleting) {
+      return false;
+    }
+    const waitUntil = this._expiresAt.getTime() + UNCREDITED_WAIT_MS;
+    if (this.uncreditedPaymentIds.length > 0 && now.getTime() < waitUntil) {
       return false;
     }
     this._state = 'EXPIRED';
@@ -1756,11 +1785,23 @@ export class PaymentIntent implements IPaymentIntent {
     return payment.toObject();
   }
 
-  complete(): void {
+  /**
+   * CREATED → COMPLETED, for the client that asked with `requestId`. With
+   * packets not credited yet the intent is left completing instead, and
+   * completes when the last of them is credited or fails.
+   */
+  complete(args: { requestId?: string; now?: Date } = {}): void {
+    const { requestId, now = new Date() } = args;
+
     if (this.state !== 'CREATED') {
       throw new PaymentIntentInvalidState(
         `Payment intent is in an invalid state for completion: ${this.state}`
       );
+    }
+
+    if (this.isCompleting) {
+      this._completionRequestId ??= requestId;
+      return;
     }
 
     if (this.isExpired) {
@@ -1775,7 +1816,37 @@ export class PaymentIntent implements IPaymentIntent {
       );
     }
 
-    this._state = 'COMPLETED';
+    this._completionRequestId = requestId;
+    this._completeOnceCredited(now);
+  }
+
+  /**
+   * Completes a completing intent once no packet is left to credit, or once it
+   * has waited long enough for them. Any other intent is left alone.
+   */
+  finishCompletion(now: Date = new Date()): void {
+    if (!this.isCompleting || this._completionDueAt === undefined) {
+      return;
+    }
+    if (
+      this.uncreditedPaymentIds.length === 0 ||
+      now.getTime() >= this._completionDueAt.getTime()
+    ) {
+      this._state = 'COMPLETED';
+    }
+  }
+
+  private _completeOnceCredited(now: Date): void {
+    this._completionDueAt = new Date(now.getTime() + UNCREDITED_WAIT_MS);
+    this.finishCompletion(now);
+  }
+
+  private _assertNotCompleting(): void {
+    if (this.isCompleting) {
+      throw new PaymentIntentInvalidState(
+        `Payment intent ${this.id} is completing`
+      );
+    }
   }
 
   completeRemotePayment(args: { id: string }): IRemoteSentPayment {
@@ -1801,6 +1872,8 @@ export class PaymentIntent implements IPaymentIntent {
       );
     }
 
+    this._assertNotCompleting();
+
     if (this.isExpired) {
       throw new PaymentIntentExpired(
         `Payment intent is expired at: ${this.expiresAt.toISOString()}`
@@ -1816,7 +1889,7 @@ export class PaymentIntent implements IPaymentIntent {
     this._receivedAmount += receiveAmount;
 
     if (this.isIncomingAmountMet) {
-      this._state = 'COMPLETED';
+      this._completeOnceCredited(new Date());
     }
     return payment.toObject();
   }
@@ -1854,6 +1927,8 @@ export class PaymentIntent implements IPaymentIntent {
         `Payment intent is in an invalid state for receiving payment: ${this.state}`
       );
     }
+
+    this._assertNotCompleting();
 
     if (this.isExpired) {
       throw new PaymentIntentExpired(
@@ -1988,6 +2063,8 @@ export class PaymentIntent implements IPaymentIntent {
     let refusal: string | undefined;
     if (this._state !== 'CREATED') {
       refusal = `Payment intent ${this.id} is ${this._state}`;
+    } else if (this.isCompleting) {
+      refusal = `Payment intent ${this.id} is completing`;
     } else if (this._expiresAt.getTime() < now.getTime()) {
       // The expiry check has not marked it yet, but will report its total.
       refusal = `Payment intent ${this.id} is expired at: ${this._expiresAt.toISOString()}`;
@@ -2010,6 +2087,9 @@ export class PaymentIntent implements IPaymentIntent {
   } {
     const inboundPayment = this._findInboundPayment(args.id);
     const failed = inboundPayment.fail(args.reason);
+    if (failed) {
+      this.finishCompletion();
+    }
     return { failed, inboundPayment: inboundPayment.toObject() };
   }
 
@@ -2023,8 +2103,9 @@ export class PaymentIntent implements IPaymentIntent {
   }
 
   /**
-   * FULFILLED → FINALIZED, and credits the intent. Credits an EXPIRED intent
-   * too: the money arrived, and the intent completes if it is now fully paid.
+   * FULFILLED → FINALIZED, and credits the intent, which completes if it is now
+   * fully paid or was waiting for this credit. An intent that has ended is
+   * credited too, because the money arrived, but its state stays as reported.
    */
   finalizeInboundPayment(args: { id: string }): {
     finalized: boolean;
@@ -2034,8 +2115,10 @@ export class PaymentIntent implements IPaymentIntent {
     const finalized = inboundPayment.finalize();
     if (finalized) {
       this._receivedAmount += inboundPayment.receiveAmount;
-      if (this._state !== 'COMPLETED' && this.isIncomingAmountMet) {
-        this._state = 'COMPLETED';
+      if (this.isCompleting) {
+        this.finishCompletion();
+      } else if (this._state === 'CREATED' && this.isIncomingAmountMet) {
+        this._completeOnceCredited(new Date());
       }
     }
     return { finalized, inboundPayment: inboundPayment.toObject() };
@@ -2117,6 +2200,26 @@ export class PaymentIntent implements IPaymentIntent {
 
   get isExpired(): boolean {
     return this._expiresAt.getTime() < Date.now();
+  }
+
+  /** To complete, but waiting for packets to be credited. Takes no new money. */
+  get isCompleting(): boolean {
+    return this._state === 'CREATED' && this._completionDueAt !== undefined;
+  }
+
+  get completionDueAt(): Date | undefined {
+    return this._completionDueAt;
+  }
+
+  get completionRequestId(): string | undefined {
+    return this._completionRequestId;
+  }
+
+  /** Ids of the inbound payments received but not credited yet. */
+  get uncreditedPaymentIds(): string[] {
+    return this._inboundPayments
+      .filter((inbound) => inbound.isAwaitingCredit)
+      .map((inbound) => inbound.id);
   }
 
   private get isIncomingAmountMet(): boolean {

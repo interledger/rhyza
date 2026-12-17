@@ -674,6 +674,39 @@ describe('MongoDbPaymentIntentRepo keyset pagination', () => {
       ]);
     });
 
+    test('storeCompletionWaits is read back, and fetchOverdueCompletionIds returns due CREATED intents, oldest first', async () => {
+      const later = new Date(T0 + 1_000_000);
+      const [due2, due1, notDue, completed, notCompleting] = [
+        makeIntentExpiringAt(later),
+        makeIntentExpiringAt(later),
+        makeIntentExpiringAt(later),
+        makeIntentExpiringAt(later, 'COMPLETED'),
+        makeIntentExpiringAt(later)
+      ];
+      await repo.storeMany([due2, due1, notDue, completed, notCompleting]);
+      await repo.storeCompletionWaits([
+        { id: due2.id, completionDueAt: NOW },
+        {
+          id: due1.id,
+          completionDueAt: new Date(NOW.getTime() - 1),
+          completionRequestId: 'request-1'
+        },
+        { id: notDue.id, completionDueAt: new Date(NOW.getTime() + 1) },
+        { id: completed.id, completionDueAt: new Date(T0) }
+      ]);
+
+      assert.deepEqual(await repo.fetchOverdueCompletionIds(NOW, 10), [
+        due1.id,
+        due2.id
+      ]);
+      assert.deepEqual(await repo.fetchOverdueCompletionIds(NOW, 1), [due1.id]);
+
+      const [stored] = await repo.fetchByIdsWithPayments([due1.id]);
+      assert.equal(stored.state, 'CREATED');
+      assert.equal(stored.completionDueAt?.getTime(), NOW.getTime() - 1);
+      assert.equal(stored.completionRequestId, 'request-1');
+    });
+
     test('fetchExpiredSentPaymentIds returns due SENDING payments, oldest first', async () => {
       const due2 = await storeRemotePayment({
         state: 'SENDING',
@@ -746,6 +779,9 @@ describe('MongoDbPaymentIntentRepo keyset pagination', () => {
 
     test('init adds the expiry indexes to collections that already exist', async () => {
       await db.collection('paymentIntents').dropIndex('state_1_expiresAt_1');
+      await db
+        .collection('paymentIntents')
+        .dropIndex('state_1_completionDueAt_1');
       await db.collection('sentPayments').dropIndex('state_1_expiresAt_1');
 
       const second = new MongoDbPaymentIntentRepo(
@@ -762,6 +798,12 @@ describe('MongoDbPaymentIntentRepo keyset pagination', () => {
           `${name} is missing the expiry index`
         );
       }
+      const intentIndexes = await db.collection('paymentIntents').indexes();
+      assert.ok(
+        intentIndexes.some(
+          (index) => index.name === 'state_1_completionDueAt_1'
+        )
+      );
     });
   });
 });

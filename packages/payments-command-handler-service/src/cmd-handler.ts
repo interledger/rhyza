@@ -27,6 +27,7 @@ import {
   FailInboundPaymentCmd,
   FinalizeInboundPaymentCmd,
   ExpirePaymentIntentCmd,
+  FinishPaymentIntentCompletionCmd,
   ExpireRemotePaymentCmd
 } from 'payments-domain-lib';
 
@@ -124,6 +125,9 @@ export class PaymentsCommandHandler {
           commandMessages.push(msg);
           break;
         case ExpirePaymentIntentCmd.name:
+          commandMessages.push(msg);
+          break;
+        case FinishPaymentIntentCompletionCmd.name:
           commandMessages.push(msg);
           break;
         case ExpireRemotePaymentCmd.name:

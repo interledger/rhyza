@@ -41,6 +41,7 @@ import {
   MarkInboundPaymentFulfilledCmd,
   FinalizeInboundPaymentCmd,
   ExpirePaymentIntentCmd,
+  FinishPaymentIntentCompletionCmd,
   ExpireRemotePaymentCmd
 } from '../commands';
 import {
@@ -123,6 +124,7 @@ export class PaymentIntentAggregate {
   private failedRemotePayments = new Map<string, string[]>(); // paymentIntentId, paymentIds
   private expiredRemotePayments = new Map<string, string[]>(); // paymentIntentId, paymentIds
   private expiredPaymentIntentIds: string[] = [];
+  private completingPaymentIntentIds = new Set<string>();
   private cancelledPayments = new Map<string, string[]>(); // paymentIntentId, paymentIds
   private newInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
   private acceptedInboundPayments = new Map<string, string[]>(); // paymentIntentId, inboundPaymentIds
@@ -369,6 +371,10 @@ export class PaymentIntentAggregate {
         event = this.handleExpirePaymentIntentCommand(
           cmd as ExpirePaymentIntentCmd
         );
+      } else if (cmd.msgName === FinishPaymentIntentCompletionCmd.name) {
+        event = this.handleFinishPaymentIntentCompletionCommand(
+          cmd as FinishPaymentIntentCompletionCmd
+        );
       } else if (cmd.msgName === ExpireRemotePaymentCmd.name) {
         event = this.handleExpireRemotePaymentCommand(
           cmd as ExpireRemotePaymentCmd
@@ -505,7 +511,11 @@ export class PaymentIntentAggregate {
     }
   }
 
-  private handleCompletePaymentIntentCommand(cmd: CompletePaymentIntentCmd) {
+  // Sends nothing while packets are still to be credited: the event that answers
+  // the client follows once they are.
+  private handleCompletePaymentIntentCommand(
+    cmd: CompletePaymentIntentCmd
+  ): IMessage[] {
     this._logger.debug(
       `handleCompletePaymentIntentCommand — paymentIntentId: ${cmd.payload.id}`
     );
@@ -520,21 +530,83 @@ export class PaymentIntentAggregate {
       }
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
-      paymentIntent.complete();
+      paymentIntent.complete({ requestId: cmd.requestId });
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this.completedPaymentIntentIds.push(paymentIntent.id);
 
-      return new PaymentIntentCompletedEvent(
-        this._toCompletedPayload(paymentIntent.toObject()),
-        cmd.requestId
-      );
+      return this._recordCompletion(paymentIntent, cmd.requestId);
     } catch (err) {
-      return new PaymentIntentCompleteFailedEvent(
-        {
-          id: cmd.payload.id,
-          ...getErrorDetails(err)
-        },
-        cmd.requestId
+      return [
+        new PaymentIntentCompleteFailedEvent(
+          {
+            id: cmd.payload.id,
+            ...getErrorDetails(err)
+          },
+          cmd.requestId
+        )
+      ];
+    }
+  }
+
+  // Idempotent: no-op unless the intent has waited long enough to complete.
+  private handleFinishPaymentIntentCompletionCommand(
+    cmd: FinishPaymentIntentCompletionCmd
+  ): IMessage[] {
+    const { paymentIntentId } = cmd.payload;
+    this._logger.debug(
+      `handleFinishPaymentIntentCompletionCommand — paymentIntentId: ${paymentIntentId}`
+    );
+
+    const paymentIntentObj = this.paymentIntentMap.get(paymentIntentId);
+    if (!paymentIntentObj) {
+      this._logger.warn(
+        `Cannot complete payment intent ${paymentIntentId}: not found`
+      );
+      return [];
+    }
+
+    const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
+    if (!paymentIntent.isCompleting) {
+      return [];
+    }
+    paymentIntent.finishCompletion();
+    this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+    return this._recordCompletion(paymentIntent, cmd.requestId);
+  }
+
+  /**
+   * Call after a command that can complete an intent that had not ended. Marks
+   * what to store, and returns the completed event if the intent completed.
+   */
+  private _recordCompletion(
+    paymentIntent: PaymentIntent,
+    requestId?: string
+  ): IMessage[] {
+    if (paymentIntent.isCompleting) {
+      this._logger.debug(
+        `Payment intent ${paymentIntent.id} completes once credited: ${paymentIntent.uncreditedPaymentIds.join(', ')}`
+      );
+      this.completingPaymentIntentIds.add(paymentIntent.id);
+      return [];
+    }
+    if (paymentIntent.state !== 'COMPLETED') {
+      return [];
+    }
+    this._logUncredited(paymentIntent);
+    this.completedPaymentIntentIds.push(paymentIntent.id);
+    return [
+      new PaymentIntentCompletedEvent(
+        this._toCompletedPayload(paymentIntent.toObject()),
+        paymentIntent.completionRequestId ?? requestId
+      )
+    ];
+  }
+
+  // The FSP is told one total, so money it leaves out has to be reconciled.
+  private _logUncredited(paymentIntent: PaymentIntent): void {
+    const ids = paymentIntent.uncreditedPaymentIds;
+    if (ids.length > 0) {
+      this._logger.error(
+        `Payment intent ${paymentIntent.id} ended as ${paymentIntent.state} without the uncredited inbound payment(s) ${ids.join(', ')}`
       );
     }
   }
@@ -1214,14 +1286,7 @@ export class PaymentIntentAggregate {
             cmd.requestId
           )
         ];
-        if (paymentIntent.state === 'COMPLETED') {
-          events.push(
-            new PaymentIntentCompletedEvent(
-              this._toCompletedPayload(paymentIntent.toObject()),
-              cmd.requestId
-            )
-          );
-        }
+        events.push(...this._recordCompletion(paymentIntent, cmd.requestId));
         return events;
       }
 
@@ -2011,6 +2076,7 @@ export class PaymentIntentAggregate {
 
     try {
       const paymentIntent = this._getPaymentIntent(paymentIntentId);
+      const wasCompleting = paymentIntent.isCompleting;
       const { failed, inboundPayment } = paymentIntent.failInboundPayment({
         id: inboundPaymentId,
         reason
@@ -2032,7 +2098,10 @@ export class PaymentIntentAggregate {
       return [
         failedStep === 'RESERVE'
           ? new InboundPaymentReserveFailedEvent(payload, cmd.requestId)
-          : new InboundPaymentFulfillFailedEvent(payload, cmd.requestId)
+          : new InboundPaymentFulfillFailedEvent(payload, cmd.requestId),
+        ...(failed && wasCompleting
+          ? this._recordCompletion(paymentIntent, cmd.requestId)
+          : [])
       ];
     } catch (err) {
       return [this._toInboundPaymentFailedEvent(cmd, err)];
@@ -2098,6 +2167,7 @@ export class PaymentIntentAggregate {
 
     try {
       const paymentIntent = this._getPaymentIntent(paymentIntentId);
+      const hadEnded = paymentIntent.state !== 'CREATED';
       const { finalized, inboundPayment } =
         paymentIntent.finalizeInboundPayment({ id: inboundPaymentId });
       if (!finalized) {
@@ -2130,15 +2200,13 @@ export class PaymentIntentAggregate {
           cmd.requestId
         )
       ];
-      // Also when its client completed it before this packet was credited: the
-      // total reported then was too low.
-      if (paymentIntent.state === 'COMPLETED') {
-        events.push(
-          new PaymentIntentCompletedEvent(
-            this._toCompletedPayload(paymentIntent.toObject()),
-            cmd.requestId
-          )
+      if (hadEnded) {
+        // The FSP already has its one final notice, without this money.
+        this._logger.error(
+          `Inbound payment ${inboundPaymentId} was credited after payment intent ${paymentIntent.id} ended as ${paymentIntent.state}: its final amount left out ${inboundPayment.receiveAmount}`
         );
+      } else {
+        events.push(...this._recordCompletion(paymentIntent, cmd.requestId));
       }
       return events;
     } catch (err) {
@@ -2236,7 +2304,8 @@ export class PaymentIntentAggregate {
     }
   }
 
-  // Idempotent: no-op unless the intent is CREATED.
+  // Idempotent: no-op unless the intent is CREATED. Also while packets are still
+  // to be credited: the intent stays CREATED, so the next expiry check asks again.
   private handleExpirePaymentIntentCommand(
     cmd: ExpirePaymentIntentCmd
   ): IMessage[] {
@@ -2256,12 +2325,13 @@ export class PaymentIntentAggregate {
     const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
     if (!paymentIntent.expire()) {
       this._logger.debug(
-        `Payment intent ${paymentIntentId} not expired: state ${paymentIntent.state}`
+        `Payment intent ${paymentIntentId} not expired: state ${paymentIntent.state}, ${paymentIntent.uncreditedPaymentIds.length} uncredited inbound payment(s)`
       );
       return [];
     }
     this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
     this.expiredPaymentIntentIds.push(paymentIntent.id);
+    this._logUncredited(paymentIntent);
 
     return [
       new PaymentIntentExpiredEvent(
@@ -3203,6 +3273,31 @@ export class PaymentIntentAggregate {
       promises.push(this._repo.storeExpiredPaymentIntents(expiredEntities));
     }
 
+    if (this.completingPaymentIntentIds.size > 0) {
+      const waits: {
+        id: string;
+        completionDueAt: Date;
+        completionRequestId?: string;
+      }[] = [];
+      for (const id of this.completingPaymentIntentIds) {
+        const paymentIntent = this.paymentIntentMap.get(id);
+        if (!paymentIntent?.completionDueAt) {
+          this._logger.error(
+            `Payment intent ${id} missing from paymentIntentMap during flush (completing payment intents)`
+          );
+          continue;
+        }
+
+        waits.push({
+          id: paymentIntent.id,
+          completionDueAt: paymentIntent.completionDueAt,
+          completionRequestId: paymentIntent.completionRequestId
+        });
+      }
+
+      promises.push(this._repo.storeCompletionWaits(waits));
+    }
+
     if (this.expiredRemotePayments.size > 0) {
       const updates: {
         sentPayments: {
@@ -3297,6 +3392,7 @@ export class PaymentIntentAggregate {
       this.cancelledPayments.clear();
       this.expiredRemotePayments.clear();
       this.expiredPaymentIntentIds = [];
+      this.completingPaymentIntentIds.clear();
       this.updatedQuotePaymentIntentIds.clear();
       this.newPaymentIntentIds = [];
       this.completedPaymentIntentIds = [];

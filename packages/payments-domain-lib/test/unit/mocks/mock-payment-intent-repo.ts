@@ -38,6 +38,23 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
     }
   }
 
+  async storeCompletionWaits(
+    paymentIntents: {
+      id: string;
+      completionDueAt: Date;
+      completionRequestId?: string;
+    }[]
+  ): Promise<void> {
+    for (const update of paymentIntents) {
+      const paymentIntent = this._store.get(update.id);
+      if (!paymentIntent) {
+        throw new Error('Could not find paymentIntent in store');
+      }
+      paymentIntent.completionDueAt = update.completionDueAt;
+      paymentIntent.completionRequestId = update.completionRequestId;
+    }
+  }
+
   async fetchByIds(
     ids: string[],
     destination?: PaymentIntentDestination
@@ -473,6 +490,20 @@ export class MockPaymentIntentRepo implements IPaymentIntentRepository {
         (p) => p.state === 'CREATED' && p.expiresAt.getTime() <= now.getTime()
       )
       .sort((a, b) => a.expiresAt.getTime() - b.expiresAt.getTime())
+      .slice(0, limit)
+      .map((p) => p.id);
+  }
+
+  async fetchOverdueCompletionIds(now: Date, limit: number): Promise<string[]> {
+    const dueAt = (p: IPaymentIntent) => p.completionDueAt?.getTime() ?? 0;
+    return this.getAll()
+      .filter(
+        (p) =>
+          p.state === 'CREATED' &&
+          p.completionDueAt !== undefined &&
+          dueAt(p) <= now.getTime()
+      )
+      .sort((a, b) => dueAt(a) - dueAt(b))
       .slice(0, limit)
       .map((p) => p.id);
   }

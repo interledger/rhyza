@@ -170,6 +170,13 @@ export interface IPaymentIntent {
   quotes: IQuote[];
   sentPayments: ISentPayment[];
   inboundPayments: IInboundPayment[];
+  /**
+   * Set once the intent is to complete but still has packets to credit: when to
+   * stop waiting for them. Until then it stays CREATED and takes no new money.
+   */
+  completionDueAt?: Date;
+  /** The request to answer when it completes, if a client asked for it. */
+  completionRequestId?: string;
   destinationIlpAddress?: string;
   remoteUrl?: string;
   metadata?: Record<string, unknown>;
@@ -247,6 +254,14 @@ export interface IPaymentIntentRepository {
   storeMany(paymentIntents: IPaymentIntent[]): Promise<void>;
   storeCompletedPaymentIntents(
     paymentIntents: { id: string; state: PaymentIntentState }[]
+  ): Promise<void>;
+  /** Stores that intents are waiting to complete. */
+  storeCompletionWaits(
+    paymentIntents: {
+      id: string;
+      completionDueAt: Date;
+      completionRequestId?: string;
+    }[]
   ): Promise<void>;
   fetchByIds(
     ids: string[],
@@ -393,6 +408,8 @@ export interface IPaymentIntentRepository {
   ): Promise<void>;
   /** Ids of CREATED intents whose expiresAt is at or before `now`, oldest first. */
   fetchExpiredPaymentIntentIds(now: Date, limit: number): Promise<string[]>;
+  /** Ids of CREATED intents whose completionDueAt is at or before `now`, oldest first. */
+  fetchOverdueCompletionIds(now: Date, limit: number): Promise<string[]>;
   /** Ids of SENDING remote payments whose expiresAt is at or before `now`, with their intent ids, oldest first. */
   fetchExpiredSentPaymentIds(
     now: Date,

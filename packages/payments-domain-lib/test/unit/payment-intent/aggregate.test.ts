@@ -2143,7 +2143,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(stored.state, 'EXPIRED');
         });
 
-        it('completes an EXPIRED intent once fully paid', async () => {
+        it('leaves an EXPIRED intent as reported even once fully paid', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
             inboundPaymentState: 'FULFILLED',
             intentState: 'EXPIRED',
@@ -2156,13 +2156,16 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           ]);
           await aggregate.flush();
 
-          assert.equal(events.length, 2);
-          assert.equal(events[1].msgName, PaymentIntentCompletedEvent.name);
+          assert.deepEqual(
+            events.map((e) => e.msgName),
+            [InboundPaymentFinalizedEvent.name]
+          );
           const stored = repo.getAll().find((p) => p.id === intent.id);
-          assert.equal(stored?.state, 'COMPLETED');
+          assert.equal(stored?.state, 'EXPIRED');
+          assert.equal(stored?.receivedAmount, 100n);
         });
 
-        it('reports the new total of an intent its client completed before the credit', async () => {
+        it('credits a COMPLETED intent without a second completed event', async () => {
           const { intent, inboundPaymentId } = makeIntentWithInboundPayment({
             inboundPaymentState: 'FULFILLED',
             intentState: 'COMPLETED'
@@ -2172,18 +2175,14 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           const { events } = await aggregate.handleBatch([
             makeFinalizeCmd(inboundPaymentId, intent.id)
           ]);
+          await aggregate.flush();
 
           assert.deepEqual(
             events.map((e) => e.msgName),
-            [
-              InboundPaymentFinalizedEvent.name,
-              PaymentIntentCompletedEvent.name
-            ]
+            [InboundPaymentFinalizedEvent.name]
           );
-          assert.equal(
-            (events[1] as PaymentIntentCompletedEvent).payload.receivedAmount,
-            '100'
-          );
+          const stored = repo.getAll().find((p) => p.id === intent.id);
+          assert.equal(stored?.receivedAmount, 100n);
         });
 
         it('accumulates receivedAmount across multiple finalized payments', async () => {

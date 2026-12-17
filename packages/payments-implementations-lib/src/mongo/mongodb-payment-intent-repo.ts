@@ -219,6 +219,10 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
         state: 1,
         expiresAt: 1
       });
+      await this._paymentIntentCollection.createIndex({
+        state: 1,
+        completionDueAt: 1
+      });
       await this._sentPaymentCollection.createIndex({
         state: 1,
         expiresAt: 1
@@ -304,6 +308,39 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       this._logger.error(e);
       throw new Error(
         `Unable to store completed payment intents - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async storeCompletionWaits(
+    paymentIntents: {
+      id: string;
+      completionDueAt: Date;
+      completionRequestId?: string;
+    }[]
+  ): Promise<void> {
+    this._checkInitialisedOrThrow();
+
+    if (paymentIntents.length === 0) return;
+
+    try {
+      await this._paymentIntentCollection.bulkWrite(
+        paymentIntents.map(({ id, completionDueAt, completionRequestId }) => ({
+          updateOne: {
+            filter: { id },
+            update: {
+              $set: {
+                completionDueAt,
+                ...(completionRequestId ? { completionRequestId } : {})
+              }
+            }
+          }
+        }))
+      );
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to store completion waits - error: ${(e as Error).message}`
       );
     }
   }
@@ -411,7 +448,9 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
             ledgerTransferId: inboundPayment.ledgerTransferId,
             failReason: inboundPayment.failReason,
             streamRef: inboundPayment.streamRef ?? undefined
-          }))
+          })),
+        completionDueAt: doc.completionDueAt,
+        completionRequestId: doc.completionRequestId
       }));
     } catch (err) {
       this._logger.error(err);
@@ -1252,6 +1291,28 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       this._logger.error(e);
       throw new Error(
         `Unable to fetch expired payment intents - error: ${(e as Error).message}`
+      );
+    }
+  }
+
+  async fetchOverdueCompletionIds(now: Date, limit: number): Promise<string[]> {
+    this._checkInitialisedOrThrow();
+
+    try {
+      const docs = await this._paymentIntentCollection
+        .find(
+          { state: 'CREATED', completionDueAt: { $lte: now } },
+          { projection: { _id: 0, id: 1 } }
+        )
+        .sort({ completionDueAt: 1 })
+        .limit(limit)
+        .toArray();
+
+      return docs.map((doc) => doc.id);
+    } catch (e) {
+      this._logger.error(e);
+      throw new Error(
+        `Unable to fetch overdue completions - error: ${(e as Error).message}`
       );
     }
   }
