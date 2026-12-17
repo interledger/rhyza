@@ -15,9 +15,11 @@ import {
   InboundPaymentFulfillFailedEvent,
   InboundPaymentReserveFailedEvent,
   InboundPaymentStepFailedPayload,
-  InboundPaymentValidatedEvent
+  InboundPaymentValidatedEvent,
+  RemotePaymentSendApprovedEvent
 } from 'payments-public-types-lib';
 import {
+  CheckBalanceAndReserveTransferCmd,
   CommitTransferCmd,
   RejectTransferCmd,
   ReserveTransferCmd
@@ -111,6 +113,42 @@ describe('IntegrationEventHandler', () => {
     assert.equal(cmd.payload.transferId, 'xfer-1');
     assert.equal(cmd.payload.transferDirection, 'INCOMING');
     assert.equal(cmd.payload.paymentId, 'rp-1');
+  });
+
+  it('reserves an outgoing transfer under one id per payment, also when its approval comes again (RHY-293)', async () => {
+    const approved = (paymentIntentId: string, paymentId: string) =>
+      new RemotePaymentSendApprovedEvent(
+        {
+          paymentIntentId,
+          paymentId,
+          state: 'PROCESSING',
+          senderWalletAddress: 'https://rhyza.test/alice',
+          senderWalletAddressId: 'wallet-1',
+          destinationIlpAddress: 'test.das.node.token',
+          peerId: 'peer-1',
+          requestId: 'req-1',
+          debitAmount: '100',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        'req-1'
+      );
+    await consumer.deliver([approved('intent-1', 'pay-1')]);
+    await consumer.deliver([approved('intent-1', 'pay-1')]);
+    // Payments checks that a payment id is unique only within its intent.
+    await consumer.deliver([approved('intent-2', 'pay-1')]);
+
+    const cmds = producer.sent as CheckBalanceAndReserveTransferCmd[];
+    assert.deepEqual(
+      cmds.map((cmd) => [cmd.msgName, cmd.payload.transferId]),
+      [
+        // These must stay the same in every version: an approval can come again
+        // after an upgrade.
+        '6cee8acb-009a-5555-85f3-00a22dc2331d',
+        '6cee8acb-009a-5555-85f3-00a22dc2331d',
+        'b0dda624-33ed-5964-8b79-4323242a89ae'
+      ].map((id) => [CheckBalanceAndReserveTransferCmd.name, id])
+    );
   });
 
   it('commits an incoming transfer once fulfilled', async () => {

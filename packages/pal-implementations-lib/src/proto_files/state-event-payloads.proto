@@ -22,11 +22,26 @@ message PbLedgerPendingTransfer{
   uint32 amount_scale = 4;
 }
 
+message PbLedgerHalfSettledTransfer{
+  string transfer_id = 1;
+  string peer_id = 2;
+  string amount = 3;
+  uint32 amount_scale = 4;
+  string settling_as = 5;
+}
+
+message PbLedgerSettledTransfer{
+  string transfer_id = 1;
+  string outcome = 2;
+}
+
 message PbLedgerSnapshotPayload{
     repeated PbLedgerAccountState accounts = 1;
     repeated PbLedgerPendingTransfer pending_transfers = 2;
     uint64 transaction_count = 3;
     uint32 asset_scale = 4;
+    repeated PbLedgerSettledTransfer settled_transfers = 5;
+    repeated PbLedgerHalfSettledTransfer half_settled_transfers = 6;
 }
 
 message PbLedgerAccountsCreatedStatePayload{
@@ -51,4 +66,5 @@ message PbLedgerTransactionRecordedStatePayload{
     string originating_command_name = 10;
     optional string external_id = 11;
     optional string transfer_id = 12;
+    optional bool more_entries_follow = 13;
 }

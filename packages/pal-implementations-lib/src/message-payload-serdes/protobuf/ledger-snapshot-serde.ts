@@ -3,7 +3,9 @@ import { ProtoBufBaseSnapshotEventSerializer } from 'implementations-lib';
 import { LedgerSnapshotPayload } from 'pal-domain-lib';
 import {
   PbLedgerAccountState,
+  PbLedgerHalfSettledTransfer,
   PbLedgerPendingTransfer,
+  PbLedgerSettledTransfer,
   PbLedgerSnapshotPayload
 } from '../../proto_generated';
 
@@ -39,6 +41,25 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         pbPendingTransfer.setAmount(t.amount);
         pbPendingTransfer.setAmountScale(t.amountScale);
         return pbPendingTransfer;
+      })
+    );
+    pbPayload.setHalfSettledTransfersList(
+      (typedPayload.halfSettledTransfers ?? []).map((t) => {
+        const pbTransfer = new PbLedgerHalfSettledTransfer();
+        pbTransfer.setTransferId(t.transferId);
+        pbTransfer.setPeerId(t.peerId);
+        pbTransfer.setAmount(t.amount);
+        pbTransfer.setAmountScale(t.amountScale);
+        pbTransfer.setSettlingAs(t.settlingAs);
+        return pbTransfer;
+      })
+    );
+    pbPayload.setSettledTransfersList(
+      (typedPayload.settledTransfers ?? []).map((t) => {
+        const pbSettledTransfer = new PbLedgerSettledTransfer();
+        pbSettledTransfer.setTransferId(t.transferId);
+        pbSettledTransfer.setOutcome(t.outcome);
+        return pbSettledTransfer;
       })
     );
     return pbPayload.serializeBinary();
@@ -85,6 +106,25 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         peerId: t.getPeerId(),
         amount: t.getAmount(),
         amountScale: t.getAmountScale()
+      };
+    });
+
+    payload.halfSettledTransfers = pbPayload
+      .getHalfSettledTransfersList()
+      .map((t) => {
+        return {
+          transferId: t.getTransferId(),
+          peerId: t.getPeerId(),
+          amount: t.getAmount(),
+          amountScale: t.getAmountScale(),
+          settlingAs: t.getSettlingAs() as 'COMMITTED' | 'RELEASED'
+        };
+      });
+
+    payload.settledTransfers = pbPayload.getSettledTransfersList().map((t) => {
+      return {
+        transferId: t.getTransferId(),
+        outcome: t.getOutcome() as 'COMMITTED' | 'RELEASED'
       };
     });
 

@@ -3,6 +3,7 @@ import process from 'process';
 import {
   PinoLogger,
   MessageSerializationFactory,
+  KafkaProducerCompressionCodecs,
   KafkaProducerOptions,
   IKafkaBuilder,
   KafkaBuilder,
@@ -20,7 +21,8 @@ import {
   IPalAseFxService,
   FxCacheExpiryService,
   FxAggregate,
-  IPalFxRepository
+  IPalFxRepository,
+  MAX_SETTLED_TRANSFERS
 } from 'pal-domain-lib';
 import {
   AseFxServiceAdapter,
@@ -109,11 +111,16 @@ const KAFKA_URL =
 // kafka common options
 const kafkaProducerCommonOptions: KafkaProducerOptions = {
   queueBufferingMaxMessages: 500_000,
+  // a ledger's snapshot can be 1.5 MB, and a broker takes 1 MB by default
+  compressionCodec: KafkaProducerCompressionCodecs.ZSTD,
+  compressionLevel: 3,
   messageMaxBytes: 20971520
 };
 const kafkaConsumerCommonOptions: KafkaConsumerOptions = {
   consumerGroupId: 'ES_LEDGER_POC_STATE_EVENTHANDLER_SVC',
-  batchSize: 50_000
+  // A batch that comes again sends its ledger commands again. Two of them must
+  // settle no more transfers than a ledger remembers.
+  batchSize: MAX_SETTLED_TRANSFERS / 2
 };
 
 const MONGO_URL = process.env['MONGO_URL'] || 'mongodb://localhost:27017/';

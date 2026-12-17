@@ -1483,6 +1483,14 @@ export class PaymentIntentAggregate {
       }
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
+      if (
+        paymentIntent.remoteSentPayments.find((p) => p.id === paymentId)
+          ?.state === 'FAILED'
+      ) {
+        // The ledger repeats its answer when a command comes again (RHY-293).
+        this._logger.debug(`Ignoring repeated failure of payment ${paymentId}`);
+        return [];
+      }
       const payment = paymentIntent.failRemotePayment({
         id: paymentId,
         reason
@@ -1813,6 +1821,16 @@ export class PaymentIntentAggregate {
       }
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
+      if (
+        paymentIntent.remoteSentPayments.find((p) => p.id === paymentId)
+          ?.state === 'COMPLETED'
+      ) {
+        // The ledger repeats its answer when a command comes again (RHY-293).
+        this._logger.debug(
+          `Ignoring repeated completion of payment ${paymentId}`
+        );
+        return [];
+      }
       const payment = paymentIntent.completeRemotePayment({ id: paymentId });
       errorContext = {
         sentAmount: payment.sentAmount.toString(),

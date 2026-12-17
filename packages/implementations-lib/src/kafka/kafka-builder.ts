@@ -165,6 +165,15 @@ export class KafkaBuilder implements IKafkaBuilder {
       producerConfig['acks'] = -1; // the default is to require acknowledgements
     }
 
+    if (producerOptions.idempotent && producerOptions.skipAcknowledgements) {
+      throw new Error(
+        'An idempotent producer needs acknowledgements, so it cannot be used with skipAcknowledgements'
+      );
+    }
+    if (producerOptions.idempotent !== undefined) {
+      producerConfig['enable.idempotence'] = producerOptions.idempotent;
+    }
+
     if (producerOptions.messageMaxBytes !== undefined) {
       this._globalConfig['message.max.bytes'] = producerOptions.messageMaxBytes;
     }

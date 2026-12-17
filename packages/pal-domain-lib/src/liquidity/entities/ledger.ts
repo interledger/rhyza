@@ -74,7 +74,25 @@ export interface IPendingTransfer {
   peerId: string;
   amount: string;
   amountScale: number;
+  // Set when only the first of the two entries that settle the transfer is
+  // stored: its amount is back with the payer, and has still to move.
+  settlingAs?: ISettledTransfer['outcome'];
 }
+
+export interface ISettledTransfer {
+  transferId: string;
+  outcome: 'COMMITTED' | 'RELEASED';
+}
+
+// How many settled transfers a ledger remembers, to recognize a command that
+// comes again (RHY-293). Every snapshot holds them all: about 1.5 MB as JSON, or
+// 0.4 MB compressed, which fits the 1 MB a Kafka broker takes by default.
+//
+// A replay of the reserves and commits of more transfers than this can move ALL
+// of them again: each forgotten one runs as new, and makes the ledger forget the
+// next. So the services that send and handle ledger commands take fewer messages
+// than this at a time, and nobody should set their consumer groups back further.
+export const MAX_SETTLED_TRANSFERS = 20_000;
 
 export class Ledger {
   private readonly _id: string; // ledger id is the asset code
@@ -89,6 +107,11 @@ export class Ledger {
   private readonly _uncommittedDomainEvents: LedgerDomainEvent[];
 
   private readonly _pendingTransfers: Map<string, IPendingTransfer>;
+  private readonly _settledTransfers: Map<string, ISettledTransfer['outcome']>;
+  // The ids of _settledTransfers as a ring, whose oldest is at _oldestSettled.
+  // Finding the oldest in the Map gets slow once many were deleted from it.
+  private readonly _settledIds: string[];
+  private _oldestSettled: number;
 
   private constructor(id: string, assetScale: number, logger: ILogger) {
     this._logger = logger.child(this.constructor.name);
@@ -98,6 +121,9 @@ export class Ledger {
     this._uncommittedStateEvents = [];
     this._uncommittedDomainEvents = [];
     this._pendingTransfers = new Map();
+    this._settledTransfers = new Map();
+    this._settledIds = [];
+    this._oldestSettled = 0;
     this._transactionCount = 0n;
 
     this._id = id;
@@ -312,6 +338,14 @@ export class Ledger {
       });
     }
 
+    // a snapshot from before RHY-293 has neither of these
+    snapshot.payload.halfSettledTransfers?.forEach((item) => {
+      this._pendingTransfers.set(item.transferId, item);
+    });
+    snapshot.payload.settledTransfers?.forEach((item) => {
+      this._rememberSettled(item.transferId, item.outcome);
+    });
+
     this._lastSnapshotVersion = this._version = BigInt(
       snapshot.aggregateVersion
     );
@@ -412,10 +446,62 @@ export class Ledger {
       event.payload.transaction.voidsReservation &&
       event.payload.transaction.transferId
     ) {
-      this._pendingTransfers.delete(event.payload.transaction.transferId);
+      const { transferId, originatingCommandName, moreEntriesFollow } =
+        event.payload.transaction;
+      const outcome =
+        originatingCommandName === RejectTransferCmd.name
+          ? 'RELEASED'
+          : 'COMMITTED';
+      // A commit always moves the amount in a second entry. A release does so
+      // only if it keeps a part, and then says so. One from before RHY-293
+      // didn't, so if only half of it was stored, it counts as released.
+      const isFirstOfTwo =
+        moreEntriesFollow ||
+        (outcome === 'COMMITTED' &&
+          drAccount.type === LedgerAccountTypes.SUSPENSE_ACCOUNT);
+      const pending = this._pendingTransfers.get(transferId);
+      if (isFirstOfTwo) {
+        if (pending) {
+          this._pendingTransfers.set(transferId, {
+            ...pending,
+            settlingAs: outcome
+          });
+        }
+      } else {
+        this._pendingTransfers.delete(transferId);
+        this._rememberSettled(transferId, outcome);
+      }
     }
 
     this._transactionCount++;
+  }
+
+  private _rememberSettled(
+    transferId: string,
+    outcome: ISettledTransfer['outcome']
+  ): void {
+    if (!this._settledTransfers.has(transferId)) {
+      // Once full, the newest id takes the place of the oldest.
+      if (this._settledIds.length < MAX_SETTLED_TRANSFERS) {
+        this._settledIds.push(transferId);
+      } else {
+        this._settledTransfers.delete(this._settledIds[this._oldestSettled]);
+        this._settledIds[this._oldestSettled] = transferId;
+        this._oldestSettled = (this._oldestSettled + 1) % MAX_SETTLED_TRANSFERS;
+      }
+    }
+    this._settledTransfers.set(transferId, outcome);
+  }
+
+  // oldest first
+  private _getSettledTransfers(): ISettledTransfer[] {
+    return [
+      ...this._settledIds.slice(this._oldestSettled),
+      ...this._settledIds.slice(0, this._oldestSettled)
+    ].flatMap((transferId) => {
+      const outcome = this._settledTransfers.get(transferId);
+      return outcome ? [{ transferId, outcome }] : [];
+    });
   }
 
   // endregion Apply events and snapshot
@@ -600,18 +686,58 @@ export class Ledger {
     this._recordDomainEvent(outputDomainEvent, cmd);
   }
 
+  // Idempotent: a transfer id that was already reserved is left alone. While it
+  // is held, its event is sent again, in case the first was lost. Once it is
+  // settled, nobody waits for that event.
+  private _isRepeatedReserve(
+    cmd: ReserveTransferCmd | CheckBalanceAndReserveTransferCmd
+  ): boolean {
+    const { transferId } = cmd.payload;
+    const settled = this._settledTransfers.get(transferId);
+    if (settled) {
+      this._logger.info(
+        `Ledger ${this._id} - ignoring ${cmd.msgName} for transfer ${transferId}, already ${settled}`
+      );
+      return true;
+    }
+    const pending = this._pendingTransfers.get(transferId);
+    if (pending?.settlingAs) {
+      // It is being settled, so its payment already knows it was reserved.
+      this._logger.info(
+        `Ledger ${this._id} - ignoring ${cmd.msgName} for transfer ${transferId}, half ${pending.settlingAs}`
+      );
+      return true;
+    }
+    if (pending) {
+      const amount = this._toLedgerAmount(
+        cmd.payload.amount,
+        cmd.payload.amountScale
+      );
+      if (
+        pending.peerId !== cmd.payload.peerId ||
+        BigInt(pending.amount) !== amount
+      ) {
+        // Saying it is reserved would let a payment go out with nothing held.
+        const errorMessage = `Transfer ${transferId} is already reserved for another peer or amount`;
+        this._logger.error(
+          `Ledger ${this._id} - ${errorMessage}: held ${pending.amount} of peer ${pending.peerId}, asked ${amount} of peer ${cmd.payload.peerId} for payment ${cmd.payload.paymentId} of intent ${cmd.payload.paymentIntentId}`
+        );
+        this._failHighLevelTransaction(cmd, 'PENDING', errorMessage);
+        return true;
+      }
+      this._logger.debug(
+        `Ledger ${this._id} - transfer ${transferId} already reserved`
+      );
+      this._recordTransferReserved(cmd);
+      return true;
+    }
+    return false;
+  }
+
   private async _processReserveTransferCmd(
     cmd: ReserveTransferCmd
   ): Promise<void> {
-    // Idempotent: a transfer id that is already reserved is left alone. Its
-    // event is sent again, in case the first was lost.
-    if (this._pendingTransfers.has(cmd.payload.transferId)) {
-      this._logger.debug(
-        `Ledger ${this._id} - transfer ${cmd.payload.transferId} already reserved`
-      );
-      this._recordTransferReserved(cmd);
-      return;
-    }
+    if (this._isRepeatedReserve(cmd)) return;
 
     const payerClearingAccount = this._getAccount(
       cmd.payload.transferDirection === 'OUTGOING'
@@ -657,7 +783,9 @@ export class Ledger {
     this._recordTransferReserved(cmd);
   }
 
-  private _recordTransferReserved(cmd: ReserveTransferCmd): void {
+  private _recordTransferReserved(
+    cmd: ReserveTransferCmd | CheckBalanceAndReserveTransferCmd
+  ): void {
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,
@@ -680,6 +808,8 @@ export class Ledger {
   private async _processCheckBalanceAndReserveCmd(
     cmd: CheckBalanceAndReserveTransferCmd
   ): Promise<void> {
+    if (this._isRepeatedReserve(cmd)) return;
+
     const payerClearingAccount = this._getAccount(
       cmd.payload.transferDirection === 'OUTGOING'
         ? LedgerAccountTypes.ASE_CLEARING_ACCOUNT
@@ -766,38 +896,22 @@ export class Ledger {
       })
     );
 
-    const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
-      requestId: cmd.payload.requestId,
-      transferId: cmd.payload.transferId,
-      paymentIntentId: cmd.payload.paymentIntentId,
-      paymentId: cmd.payload.paymentId
-    };
-
-    if (cmd.payload.transferDirection === 'OUTGOING') {
-      this._recordDomainEvent(
-        new LedgerOutgoingTransferReservedEvent(this._id, successPayload),
-        cmd
-      );
-    } else {
-      this._recordDomainEvent(
-        new LedgerIncomingTransferReservedEvent(this._id, successPayload),
-        cmd
-      );
-    }
-
-    this._pendingTransfers.set(cmd.payload.transferId, {
-      transferId: cmd.payload.transferId,
-      peerId: cmd.payload.peerId,
-      amount: ledgerAmount.toString(),
-      amountScale: this._assetScale
-    });
+    this._recordTransferReserved(cmd);
   }
 
   private async _processCommitTransferCmd(
     cmd: CommitTransferCmd
   ): Promise<void> {
+    if (this._settledTransfers.get(cmd.payload.transferId) === 'COMMITTED') {
+      this._logger.debug(
+        `Ledger ${this._id} - transfer ${cmd.payload.transferId} already committed`
+      );
+      this._recordTransferCommitted(cmd);
+      return;
+    }
+
     const pendingTransfer = this._pendingTransfers.get(cmd.payload.transferId);
-    if (!pendingTransfer) {
+    if (!pendingTransfer || pendingTransfer.settlingAs === 'RELEASED') {
       this._failHighLevelTransaction(cmd, 'PENDING');
       return;
     }
@@ -827,23 +941,26 @@ export class Ledger {
     // Note: pendingTransfer amounts are already in ledger scale
     const now = Date.now();
 
-    this._recordAndApplyStateEvent(
-      new LedgerTransactionRecordedStateEvent(this._id, {
-        transaction: {
-          id: crypto.randomUUID(),
-          originatingCommandName: cmd.msgName,
-          debitedAccountId: suspenseAccount.id,
-          creditedAccountId: payerClearingAccount.id,
-          amount: pendingTransfer.amount,
-          amountScale: pendingTransfer.amountScale,
-          timestamp: now,
-          isReservation: false,
-          voidsReservation: true,
-          transferId: cmd.payload.transferId,
-          peerId: pendingTransfer.peerId
-        }
-      })
-    );
+    // Skipped if it was already stored, and only the second entry is missing.
+    if (!pendingTransfer.settlingAs) {
+      this._recordAndApplyStateEvent(
+        new LedgerTransactionRecordedStateEvent(this._id, {
+          transaction: {
+            id: crypto.randomUUID(),
+            originatingCommandName: cmd.msgName,
+            debitedAccountId: suspenseAccount.id,
+            creditedAccountId: payerClearingAccount.id,
+            amount: pendingTransfer.amount,
+            amountScale: pendingTransfer.amountScale,
+            timestamp: now,
+            isReservation: false,
+            voidsReservation: true,
+            transferId: cmd.payload.transferId,
+            peerId: pendingTransfer.peerId
+          }
+        })
+      );
+    }
 
     this._recordAndApplyStateEvent(
       new LedgerTransactionRecordedStateEvent(this._id, {
@@ -863,6 +980,10 @@ export class Ledger {
       })
     );
 
+    this._recordTransferCommitted(cmd);
+  }
+
+  private _recordTransferCommitted(cmd: CommitTransferCmd): void {
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,
@@ -886,8 +1007,16 @@ export class Ledger {
   private async _processRejectTransferCmd(
     cmd: RejectTransferCmd
   ): Promise<void> {
+    if (this._settledTransfers.get(cmd.payload.transferId) === 'RELEASED') {
+      this._logger.debug(
+        `Ledger ${this._id} - transfer ${cmd.payload.transferId} already released`
+      );
+      this._recordTransferReleased(cmd);
+      return;
+    }
+
     const pendingTransfer = this._pendingTransfers.get(cmd.payload.transferId);
-    if (!pendingTransfer) {
+    if (!pendingTransfer || pendingTransfer.settlingAs === 'COMMITTED') {
       this._failHighLevelTransaction(cmd, 'PENDING');
       return;
     }
@@ -938,25 +1067,38 @@ export class Ledger {
       return;
     }
 
+    if (pendingTransfer.settlingAs && keptAmount === 0n) {
+      this._failHighLevelTransaction(
+        cmd,
+        'PENDING',
+        `The half-stored release of ${cmd.payload.transferId} keeps a part, which ${cmd.msgName} doesn't give`
+      );
+      return;
+    }
+
     // Note: pendingTransfer amounts are already in ledger scale
     const now = Date.now();
-    this._recordAndApplyStateEvent(
-      new LedgerTransactionRecordedStateEvent(this._id, {
-        transaction: {
-          id: crypto.randomUUID(),
-          originatingCommandName: cmd.msgName,
-          debitedAccountId: suspenseAccount.id,
-          creditedAccountId: payerClearingAccount.id,
-          amount: pendingTransfer.amount,
-          amountScale: pendingTransfer.amountScale,
-          timestamp: now,
-          isReservation: false,
-          voidsReservation: true,
-          transferId: cmd.payload.transferId,
-          peerId: pendingTransfer.peerId
-        }
-      })
-    );
+    // Skipped if it was already stored, and only the second entry is missing.
+    if (!pendingTransfer.settlingAs) {
+      this._recordAndApplyStateEvent(
+        new LedgerTransactionRecordedStateEvent(this._id, {
+          transaction: {
+            id: crypto.randomUUID(),
+            originatingCommandName: cmd.msgName,
+            debitedAccountId: suspenseAccount.id,
+            creditedAccountId: payerClearingAccount.id,
+            amount: pendingTransfer.amount,
+            amountScale: pendingTransfer.amountScale,
+            timestamp: now,
+            isReservation: false,
+            voidsReservation: true,
+            transferId: cmd.payload.transferId,
+            peerId: pendingTransfer.peerId,
+            ...(keptAmount > 0n && { moreEntriesFollow: true })
+          }
+        })
+      );
+    }
 
     if (payeeClearingAccount && keptAmount > 0n) {
       this._recordAndApplyStateEvent(
@@ -978,6 +1120,10 @@ export class Ledger {
       );
     }
 
+    this._recordTransferReleased(cmd);
+  }
+
+  private _recordTransferReleased(cmd: RejectTransferCmd): void {
     const successPayload: LedgerHighLevelSuccessResponseEventPayload = {
       requestId: cmd.payload.requestId,
       transferId: cmd.payload.transferId,
@@ -1322,6 +1468,7 @@ export class Ledger {
     // NOTE snapshots store the current version, as such
     // they mustn't change anything, only take a picture
 
+    const pending = Array.from(this._pendingTransfers.values());
     const snapshot = new LedgerSnapshotEvent(
       this.id,
       this._version.toString(),
@@ -1329,7 +1476,11 @@ export class Ledger {
         assetScale: this._assetScale,
         accounts: this._accounts.map(LedgerAccountDtoSerializer.toDTO),
         transactionCount: this._transactionCount.toString(),
-        pendingTransfers: Array.from(this._pendingTransfers.values())
+        pendingTransfers: pending.filter((t) => !t.settlingAs),
+        halfSettledTransfers: pending.flatMap(({ settlingAs, ...t }) =>
+          settlingAs ? [{ ...t, settlingAs }] : []
+        ),
+        settledTransfers: this._getSettledTransfers()
       }
     );
 

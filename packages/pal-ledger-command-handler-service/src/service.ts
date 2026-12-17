@@ -11,7 +11,8 @@ import {
 } from 'implementations-lib';
 import {
   ILedgerEventSourcingRepository,
-  LedgerAggregate
+  LedgerAggregate,
+  MAX_SETTLED_TRANSFERS
 } from 'pal-domain-lib';
 import {
   CreateLedgerAccountsForPeerCmdSerde,
@@ -91,6 +92,8 @@ const KAFKA_URL =
 // kafka common options
 const kafkaProducerCommonOptions: KafkaProducerOptions = {
   queueBufferingMaxMessages: 500_000,
+  // A ledger can't load if one of its events is missing before a later one.
+  idempotent: true,
   compressionCodec: KafkaProducerCompressionCodecs.ZSTD,
   compressionLevel: 3,
   messageMaxBytes: 20971520
@@ -98,7 +101,9 @@ const kafkaProducerCommonOptions: KafkaProducerOptions = {
 const kafkaConsumerCommonOptions: KafkaConsumerOptions = {
   consumerGroupId: 'ES_LEDGER_POC_COMMAND_SVC',
   batchTimeoutMs: 15,
-  batchSize: 500_000
+  // A batch comes again if the service stops before its offset is stored. Two
+  // of them must settle no more transfers than a ledger remembers.
+  batchSize: MAX_SETTLED_TRANSFERS / 2
 };
 
 const CMD_BATCHES_HISTOGRAM_NAME = 'PalLedgerCmdHandler_batches';

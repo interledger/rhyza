@@ -23,6 +23,7 @@ import {
   CommitTransferCmd,
   RejectTransferCmd
 } from 'pal-domain-lib';
+import { outgoingTransferId } from '../outgoing-transfer-id';
 
 /**
  * External event handler for processing integration events from other bounded contexts
@@ -89,7 +90,9 @@ export class IntegrationEventHandler {
   ): Promise<void> {
     const cmd = new CheckBalanceAndReserveTransferCmd(evt.payload.assetCode, {
       requestId: evt.payload.requestId,
-      transferId: evt.payload.transferId ?? crypto.randomUUID(),
+      transferId:
+        evt.payload.transferId ??
+        outgoingTransferId(evt.payload.paymentIntentId, evt.payload.paymentId),
       peerId: evt.payload.peerId,
       amount: evt.payload.debitAmount,
       amountScale: evt.payload.assetScale,

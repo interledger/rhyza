@@ -104,6 +104,9 @@ export type LedgerTransactionRecordedStatePayload = {
     voidsReservation: boolean;
     peerId: string;
     transferId?: string; //transferId for non-liquidity transaction
+    // Set on the first entry of a release that keeps a part: the transfer isn't
+    // settled until its next entry is stored too (RHY-293).
+    moreEntriesFollow?: boolean;
   };
 };
 export class LedgerTransactionRecordedStateEvent extends LedgerStateEvent {
@@ -140,6 +143,21 @@ export type LedgerSnapshotPayload = {
     peerId: string;
     amount: string;
     amountScale: number;
+  }[];
+  // Transfers with only the first of their two settling entries stored. They
+  // are apart from the pending ones, as their amount is no longer held, and a
+  // version before RHY-293 would give it back again.
+  halfSettledTransfers?: {
+    transferId: string;
+    peerId: string;
+    amount: string;
+    amountScale: number;
+    settlingAs: 'COMMITTED' | 'RELEASED';
+  }[];
+  // Oldest first. Snapshots from before RHY-293 don't have it.
+  settledTransfers?: {
+    transferId: string;
+    outcome: 'COMMITTED' | 'RELEASED';
   }[];
   transactionCount: string;
   assetScale: number;

@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import { MessageDataFormats, NullLogger } from 'common-types-lib';
 import { MessageSerializationFactory } from 'implementations-lib';
 import {
+  CommitTransferCmd,
   CreateLedgerAccountForAssetCmd,
   CreateLedgerAccountsForPeerCmd,
   LEDGER_INTERNAL_ASSET_SCALE,
@@ -10,17 +11,21 @@ import {
   LedgerAccountsCreatedStateEvent,
   LedgerSnapshotEvent,
   LedgerStateEvent,
-  RejectTransferCmd
+  LedgerTransactionRecordedStateEvent,
+  RejectTransferCmd,
+  ReserveTransferCmd
 } from 'pal-domain-lib';
 import {
   LedgerAccountsCreatedStateEventSerde,
   LedgerSnapshotSerde,
+  LedgerTransactionRecordedStateEventSerde,
   RejectTransferCmdSerde
 } from 'pal-implementations-lib';
 
 const factory = MessageSerializationFactory.instance()
   .register(new LedgerSnapshotSerde())
   .register(new LedgerAccountsCreatedStateEventSerde())
+  .register(new LedgerTransactionRecordedStateEventSerde())
   .register(new RejectTransferCmdSerde());
 
 async function ledgerWithPeer(): Promise<Ledger> {
@@ -64,6 +69,83 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
     assert.deepEqual(
       read.payload.accounts.map((a) => ({ peerId: undefined, ...a })),
       snapshot.payload.accounts
+    );
+  });
+
+  test(`${format}: a snapshot keeps the settled transfers in order (RHY-293)`, async () => {
+    const ledger = await ledgerWithPeer();
+    const transfer = (transferId: string) => ({
+      requestId: 'req-1',
+      transferId,
+      transferDirection: 'INCOMING' as const,
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1'
+    });
+    for (const id of ['b', 'a']) {
+      await ledger.processCommand(
+        new ReserveTransferCmd('USD', {
+          ...transfer(id),
+          peerId: 'alice',
+          amount: '100',
+          amountScale: 2
+        })
+      );
+    }
+    await ledger.processCommand(new CommitTransferCmd('USD', transfer('b')));
+    await ledger.processCommand(new RejectTransferCmd('USD', transfer('a')));
+
+    const read = roundTrip(ledger.executeSnapshot());
+    assert.deepEqual(read.payload.settledTransfers, [
+      { transferId: 'b', outcome: 'COMMITTED' },
+      { transferId: 'a', outcome: 'RELEASED' }
+    ]);
+  });
+
+  test(`${format}: a half-stored release survives events and snapshots (RHY-293)`, async () => {
+    const ledger = await ledgerWithPeer();
+    const transfer = {
+      requestId: 'req-1',
+      transferId: 'a',
+      transferDirection: 'OUTGOING' as const,
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1'
+    };
+    ledger.clearUncommittedEvents();
+    const before = ledger.executeSnapshot();
+    await ledger.processCommand(
+      new ReserveTransferCmd('USD', {
+        ...transfer,
+        peerId: 'alice',
+        amount: '100',
+        amountScale: 2
+      })
+    );
+    await ledger.processCommand(
+      new RejectTransferCmd('USD', {
+        ...transfer,
+        keptAmount: '40',
+        keptAmountScale: 2
+      })
+    );
+
+    const entries =
+      ledger.uncommittedStateEvents as LedgerTransactionRecordedStateEvent[];
+    const read = entries.map((e) => roundTrip(e));
+    assert.deepEqual(
+      read.map((e) => !!e.payload.transaction.moreEntriesFollow),
+      [false, true, false]
+    );
+
+    const half = Ledger.GetUnloadedLedger('USD', new NullLogger());
+    await half.load(before, read.slice(0, 2));
+    const snapshot = half.executeSnapshot();
+    assert.equal(
+      snapshot.payload.halfSettledTransfers?.[0].settlingAs,
+      'RELEASED'
+    );
+    assert.deepEqual(
+      roundTrip(snapshot).payload.halfSettledTransfers,
+      snapshot.payload.halfSettledTransfers
     );
   });
 
