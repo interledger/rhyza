@@ -101,7 +101,6 @@ export class GrantAggregate {
   }[] = [];
   private continuedGrantIds = new Set<string>();
   private continuedGrantAccessTokens = new Map<string, IAccessToken>();
-  private failedSpcGrantIds = new Set<string>();
   private revokedTokens = new Map<string, IAccessToken>();
   private revokedGrantIds = new Set<string>();
   private grantMap = new Map<string, GrantEntity>();
@@ -630,21 +629,30 @@ export class GrantAggregate {
     { requestId, payload: { continueToken, continueId } }: ContinueGrantCmd,
     assertion: ISpcAssertion
   ): Promise<IAccessToken> {
+    const spc = grant.getSpcInteraction(continueToken, continueId);
+
     const account = this.requestIdToSpcAccountMap.get(requestId);
     if (!account) {
       // Keep the challenge, so that the client can try again.
       throw new InvalidInteractionError('SPC is not available for this grant');
     }
 
-    const spc = grant.takeSpcInteraction(continueToken, continueId);
-    try {
-      await verifySpcAssertion(assertion, spc, account.passkeys);
-    } catch (err) {
-      // A failed attempt also uses up the challenge. The grant stays pending,
-      // so the client can still use the redirect if it was offered.
-      this.failedSpcGrantIds.add(grant.id);
-      throw err;
+    // Claim the challenge in storage before verifying it, so that it is used
+    // only once, even when another handler continues the grant at the same
+    // time. A failed attempt also uses up the challenge. The grant stays
+    // pending, so the client can still use the redirect if it was offered.
+    grant.removeSpcInteraction();
+    const claimed = await this._repo.claimSpcInteraction(
+      grant.id,
+      spc.challenge
+    );
+    if (!claimed) {
+      throw new InvalidInteractionError(
+        'SPC challenge is unknown, expired or already used'
+      );
     }
+
+    await verifySpcAssertion(assertion, spc, account.passkeys);
 
     // From here on, the state of the grant prevents that SPC is used again.
     return grant.continueWithSpc(this._accessTokenExpirySeconds);
@@ -1179,12 +1187,6 @@ export class GrantAggregate {
       promises.push(this._repo.storeContinuedGrants(continuedEntities));
     }
 
-    if (this.failedSpcGrantIds.size > 0) {
-      promises.push(
-        this._repo.removeSpcInteractions([...this.failedSpcGrantIds])
-      );
-    }
-
     if (this.finishedInteractiveGrantIds.size > 0) {
       const finishedEntities = [];
       for (const id of this.finishedInteractiveGrantIds) {
@@ -1293,7 +1295,6 @@ export class GrantAggregate {
       this.newGrantIds = [];
       this.continuedGrantIds.clear();
       this.continuedGrantAccessTokens.clear();
-      this.failedSpcGrantIds.clear();
       this.revokedTokens.clear();
       this.revokedGrantIds.clear();
       this.grantMap.clear();

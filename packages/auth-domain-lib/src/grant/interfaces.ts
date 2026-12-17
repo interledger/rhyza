@@ -316,8 +316,7 @@ export interface IGrantRepository {
   storeMany(grants: IGrant[]): Promise<void>;
   storeRotatedGrants(updates: IRotatedGrantUpdate[]): Promise<void>;
   storeContinuedGrants(grants: IContinuedGrantUpdate[]): Promise<void>;
-  /** Removes the SPC challenges of these grants, so they cannot be used again. */
-  removeSpcInteractions(grantIds: string[]): Promise<void>;
+  claimSpcInteraction(grantId: string, challenge: string): Promise<boolean>;
   storeFinishedInteractiveGrants(
     grants: IFinishedInteractiveGrantUpdate[]
   ): Promise<void>;

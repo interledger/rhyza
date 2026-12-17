@@ -9,7 +9,9 @@ import {
   IContinuedGrantUpdate,
   IFinishedInteractiveGrantUpdate,
   IUpdatedSpentAmountGrant,
-  ISpentAmounts
+  ISpentAmounts,
+  GrantState,
+  InteractionState
 } from 'auth-domain-lib';
 import { ILogger, InvalidArgument, IPage } from 'common-types-lib';
 import { fetchPageDocs } from 'implementations-lib';
@@ -314,20 +316,27 @@ export class MongoDbGrantRepo implements IGrantRepository {
     }
   }
 
-  async removeSpcInteractions(grantIds: string[]): Promise<void> {
+  async claimSpcInteraction(
+    grantId: string,
+    challenge: string
+  ): Promise<boolean> {
     this._checkInitialisedOrThrow();
 
-    if (grantIds.length === 0) return;
-
     try {
-      await this._grantCollection.updateMany(
-        { id: { $in: grantIds } },
+      const result = await this._grantCollection.updateOne(
+        {
+          id: grantId,
+          state: GrantState.PENDING,
+          'spc.challenge': challenge,
+          'interaction.state': { $in: [null, InteractionState.PENDING] }
+        },
         { $unset: { spc: '' } }
       );
+      return result.modifiedCount === 1;
     } catch (err) {
       this._logger.error(err);
       throw new Error(
-        `Unable to remove SPC interactions - error: ${(err as Error).message}`
+        `Unable to claim SPC interaction - error: ${(err as Error).message}`
       );
     }
   }

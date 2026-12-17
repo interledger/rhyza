@@ -89,7 +89,9 @@ class InMemoryGrantRepo implements IGrantRepository {
   // The update writes below are not read back by these tests.
   async storeRotatedGrants(): Promise<void> {}
   async storeContinuedGrants(): Promise<void> {}
-  async removeSpcInteractions(): Promise<void> {}
+  async claimSpcInteraction(): Promise<boolean> {
+    return true;
+  }
   async storeFinishedInteractiveGrants(): Promise<void> {}
   async storeRevokedGrants(): Promise<void> {}
   async storeRevokedTokens(): Promise<void> {}

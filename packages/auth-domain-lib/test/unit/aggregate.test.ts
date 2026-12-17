@@ -970,6 +970,8 @@ describe('GrantAggregate.handleBatch', () => {
         const spc = created.spc;
 
         return {
+          id: created.id,
+          grants,
           accounts,
           passkey: authenticator.passkey,
           aggregate: spcAggregate,
@@ -1174,6 +1176,59 @@ describe('GrantAggregate.handleBatch', () => {
           'InvalidContinuationError'
         );
         assert.equal(retried.events[0].msgName, GrantContinuedEvent.name);
+      });
+      it('rejects a wrong continue token before checking for SPC', async () => {
+        const spc = await setup();
+        mock.method(spc.accounts, 'getSpcAccount', async () => undefined);
+
+        const { events } = await spc.aggregate.handleBatch([
+          spc.continueCmd({}, 'wrong')
+        ]);
+
+        assert.equal(
+          (events[0] as GrantContinueFailedEvent).payload.errorName,
+          'InvalidContinuationError'
+        );
+      });
+
+      it('rejects an assertion after the RO rejected the grant in the redirect', async () => {
+        const spc = await setup();
+        await spc.aggregate.handleBatch([
+          new StartInteractionCmd({ id: spc.id }, randomUUID())
+        ]);
+        await spc.aggregate.flush();
+        await spc.aggregate.handleBatch([
+          new RejectInteractionCmd({ id: spc.id }, randomUUID())
+        ]);
+        await spc.aggregate.flush();
+
+        const { events } = await spc.aggregate.handleBatch([spc.continueCmd()]);
+        await spc.aggregate.flush();
+
+        assertInvalidInteraction(events[0]);
+        const grant = await spc.stored();
+        assert.equal(grant?.state, GrantState.PENDING);
+        assert.equal(grant?.accessTokens.length, 0);
+      });
+
+      it('rejects an assertion whose challenge another handler already claimed', async () => {
+        const spc = await setup();
+        const claim = spc.grants.claimSpcInteraction.bind(spc.grants);
+        mock.method(
+          spc.grants,
+          'claimSpcInteraction',
+          async (id: string, value: string) => {
+            // Another handler that loaded the same pending grant claims it first.
+            assert.ok(await claim(id, value));
+            return claim(id, value);
+          }
+        );
+
+        const { events } = await spc.aggregate.handleBatch([spc.continueCmd()]);
+        await spc.aggregate.flush();
+
+        assertInvalidInteraction(events[0]);
+        assert.equal((await spc.stored())?.accessTokens.length, 0);
       });
     });
 
