@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { ConsoleLogger, ILogger, IMessage } from 'common-types-lib';
 import {
   deserializeIlpPrepare,
@@ -957,8 +959,10 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     // The peer's settings arrive this long after the reply is sent.
     configuredAfterMs?: number;
     reachable?: boolean;
-    // The peer takes the request and never answers.
-    hangs?: boolean;
+    // The peer never answers this many of its first requests.
+    hangs?: number;
+    maxRetryMs?: number;
+    authToken?: string;
     answerAfterMs?: number;
   }) {
     const statuses = options.statuses ?? [200];
@@ -973,7 +977,7 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
         }
         const status = statuses[Math.min(calls, statuses.length - 1)];
         calls += 1;
-        if (options.hangs) return;
+        if (calls <= (options.hangs ?? 0)) return;
         setTimeout(() => {
           res
             .writeHead(
@@ -1005,24 +1009,25 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
       warnings.push(String(message));
     };
 
-    const configured = directoryWithOutgoing(
-      PEER,
-      `${base}/ilp`,
-      `${base}/ilp/callback`
-    );
-    let directory = configured;
-    if (options.configured === false) directory = new PeerDirectory();
+    const directory = new PeerDirectory();
+    const configure = () =>
+      directory.upsertFromEvent(
+        new ILPPeerCreatedEvent({
+          peerId: PEER,
+          http: {
+            outgoing: {
+              endpoint: `${base}/ilp`,
+              callbackEndpoint: `${base}/ilp/callback`,
+              authToken: options.authToken ?? 'token'
+            }
+          },
+          isActive: true
+        })
+      );
     if (options.configuredAfterMs !== undefined) {
-      directory = new PeerDirectory();
-      setTimeout(() => {
-        directory.upsertFromEvent(
-          new ILPPeerCreatedEvent({
-            peerId: PEER,
-            http: { outgoing: configured.getOutgoing(PEER)! },
-            isActive: true
-          })
-        );
-      }, options.configuredAfterMs);
+      setTimeout(configure, options.configuredAfterMs);
+    } else if (options.configured !== false) {
+      configure();
     }
 
     const transport = new HttpConnectorTransport({
@@ -1030,7 +1035,8 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
       port: 0,
       logger,
       acceptTimeoutMs: 100,
-      callbackRetryDelayMs: 10
+      callbackRetryDelayMs: 10,
+      callbackMaxRetryMs: options.maxRetryMs
     });
     const packet = prepare({ peerId: PEER });
     const deadline = new Date(Date.now() + options.deadlineInMs).toISOString();
@@ -1068,6 +1074,60 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     assert.deepEqual(result.errors, []);
   });
 
+  test('a late fulfill waits a moment for the settings of a peer not known yet', async () => {
+    const result = await run({ configuredAfterMs: 30, deadlineInMs: -1_000 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+  });
+
+  test('a fulfill whose first request gets no answer is tried again before the deadline', async () => {
+    const result = await run({ hangs: 1, deadlineInMs: 2_000 });
+    assert.equal(result.calls, 2);
+    assert.deepEqual(result.errors, []);
+  });
+
+  // A signal set on a Request can be collected, and its timeout with it.
+  test(
+    'a request that gets no answer times out even when garbage is collected',
+    { timeout: 5_000 },
+    async () => {
+      setFlagsFromString('--expose-gc');
+      const collect = setInterval(runInNewContext('gc') as () => void, 10);
+      try {
+        const result = await run({ hangs: 1, deadlineInMs: 3_000 });
+        assert.equal(result.calls, 2);
+      } finally {
+        clearInterval(collect);
+      }
+    }
+  );
+
+  test(
+    'a deadline far away does not keep a fulfill retrying without end',
+    { timeout: 5_000 },
+    async () => {
+      const result = await run({
+        statuses: [503],
+        deadlineInMs: 365 * 24 * 60 * 60 * 1_000,
+        maxRetryMs: 100
+      });
+      assertGaveUp(result, /tried for 100 ms.*HTTP 503/);
+    }
+  );
+
+  test('the error says why the peer could not be reached', async () => {
+    const result = await run({ reachable: false, deadlineInMs: 50 });
+    assertGaveUp(result, /ECONNREFUSED/);
+  });
+
+  test('an auth token that cannot be sent is not logged', async () => {
+    const result = await run({ authToken: 'SECRET\nX', deadlineInMs: 50 });
+    assertGaveUp(result, /outgoing config is not valid/);
+    assert.ok(
+      ![...result.errors, ...result.warnings].some((m) => m.includes('SECRET'))
+    );
+  });
+
   for (const status of [401, 408, 429]) {
     test(`a fulfill the peer answers with a ${status} is retried`, async () => {
       const result = await run({
@@ -1091,7 +1151,7 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     'a fulfill the peer never answers is logged as an error at the deadline',
     { timeout: 5_000 },
     async () => {
-      const result = await run({ hangs: true, deadlineInMs: 200 });
+      const result = await run({ hangs: Infinity, deadlineInMs: 200 });
       assertGaveUp(result, /deadline passed/);
     }
   );
@@ -1100,7 +1160,7 @@ describe('HttpConnectorTransport — an inbound reply the peer does not take', (
     'a late fulfill the peer never answers is given up on after the accept timeout',
     { timeout: 5_000 },
     async () => {
-      const result = await run({ hangs: true, deadlineInMs: -1_000 });
+      const result = await run({ hangs: Infinity, deadlineInMs: -1_000 });
       assertGaveUp(result, /deadline passed/);
       assert.equal(result.calls, 1);
     }
