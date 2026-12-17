@@ -2,7 +2,9 @@ import {
   IPacketCorrelation,
   IPaymentSend,
   IPeer,
-  IPeerRepository
+  IPeerRepository,
+  PaymentSendConflict,
+  wakeAtOf
 } from 'ilp-domain-lib';
 
 export class InMemoryPeerRepository implements IPeerRepository {
@@ -52,7 +54,36 @@ export class InMemoryPeerRepository implements IPeerRepository {
   }
 
   async savePaymentSend(send: IPaymentSend): Promise<void> {
-    this._sends.set(send.paymentId, { ...send });
+    const saved = this._sends.get(send.paymentId);
+    if (saved && saved.revision !== send.revision) {
+      throw new PaymentSendConflict(
+        `The send of payment ${send.paymentId} changed since it was read`
+      );
+    }
+    const kept: IPaymentSend = {
+      ...send,
+      revision: (send.revision ?? 0) + 1
+    };
+    const wakeAt = wakeAtOf(send);
+    if (wakeAt) kept.wakeAt = wakeAt;
+    else delete kept.wakeAt;
+    this._sends.set(send.paymentId, kept);
+  }
+
+  async fetchWakeablePaymentSends(
+    now: Date,
+    limit: number
+  ): Promise<IPaymentSend[]> {
+    return Array.from(this._sends.values())
+      .filter(
+        (send) =>
+          send.state === 'SENDING' &&
+          send.wakeAt !== undefined &&
+          send.wakeAt.getTime() <= now.getTime()
+      )
+      .sort((a, b) => a.wakeAt!.getTime() - b.wakeAt!.getTime())
+      .slice(0, limit)
+      .map((send) => ({ ...send }));
   }
 
   async fetchLateFulfilledPackets(

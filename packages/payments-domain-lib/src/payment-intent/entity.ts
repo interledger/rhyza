@@ -35,9 +35,11 @@ import {
 
 const MAX_PAYMENT_INTENT_EXPIRY_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const QUOTE_EXPIRY_MS = 1000 * 60 * 10;
-// Lifetime of the ILP packet that carries a remote payment.
-const ILP_PACKET_EXPIRY_MS = 30_000;
-// A remote payment expires this long after its packet's deadline. A fulfill
+// How long a remote payment has to send, as a Dassie payment gets (RZB-2).
+// The packetizing sender sends it in packets until then, and it ends partly
+// paid if it hasn't sent all of it by then. Each packet lives far less.
+export const DEFAULT_REMOTE_PAYMENT_SEND_TIMEOUT_MS = 10 * 60 * 1000;
+// A remote payment expires this long after its send deadline. A fulfill
 // that reaches the connector just before the deadline still has to cross
 // Kafka to Payments, and should land before the expiry check does.
 export const PAYMENT_EXPIRY_GRACE_MS = 5_000;
@@ -1680,25 +1682,32 @@ export class PaymentIntent implements IPaymentIntent {
 
   /**
    * PROCESSING → SENDING and set expiry
-   @returns The prepared remote payment and its packet expiration timestamp.
+   @returns The prepared remote payment and the deadline its send must meet:
+   `sendTimeoutMs` from now, and never past the intent's expiry.
    */
   prepareRemotePayment(args: {
     id: string;
     ledgerTransferId: string;
     now?: Date;
-  }): { payment: IRemoteSentPayment; packetExpiresAt: Date } {
-    const { id, ledgerTransferId, now = new Date() } = args;
+    sendTimeoutMs?: number;
+  }): { payment: IRemoteSentPayment; sendDeadline: Date } {
+    const {
+      id,
+      ledgerTransferId,
+      now = new Date(),
+      sendTimeoutMs = DEFAULT_REMOTE_PAYMENT_SEND_TIMEOUT_MS
+    } = args;
 
     const payment = this._findRemotePayment(id);
 
-    const packetExpiresAt = new Date(
-      Math.min(now.getTime() + ILP_PACKET_EXPIRY_MS, this._expiresAt.getTime())
+    const sendDeadline = new Date(
+      Math.min(now.getTime() + sendTimeoutMs, this._expiresAt.getTime())
     );
     payment.prepare(
       ledgerTransferId,
-      new Date(packetExpiresAt.getTime() + PAYMENT_EXPIRY_GRACE_MS)
+      new Date(sendDeadline.getTime() + PAYMENT_EXPIRY_GRACE_MS)
     );
-    return { payment: payment.toObject(), packetExpiresAt };
+    return { payment: payment.toObject(), sendDeadline };
   }
 
   /**

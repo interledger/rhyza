@@ -20,7 +20,8 @@ import {
   StartRemoteQuoteCmd,
   UpdatePeerCmd,
   FulfillInboundPaymentCmd,
-  RejectInboundPaymentCmd
+  RejectInboundPaymentCmd,
+  WakePaymentSendCmd
 } from 'ilp-domain-lib';
 
 const HANDLED_COMMANDS = new Set<string>([
@@ -37,7 +38,8 @@ const HANDLED_COMMANDS = new Set<string>([
   ProcessFulfillPacketCmd.name,
   ProcessLateFulfillPacketCmd.name,
   ProcessRejectPacketCmd.name,
-  ExpirePacketCmd.name
+  ExpirePacketCmd.name,
+  WakePaymentSendCmd.name
 ]);
 
 export class IlpCommandHandler {

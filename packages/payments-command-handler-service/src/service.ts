@@ -14,6 +14,7 @@ import {
 } from 'payments-implementations-lib';
 import { PaymentIntentAggregate } from 'payments-domain-lib';
 import { PalClient } from 'pal-client-lib';
+import { positiveIntFromEnv } from 'common-types-lib';
 import { PaymentsCommandHandler } from './cmd-handler';
 import process from 'process';
 import crypto from 'crypto';
@@ -25,6 +26,11 @@ const INSTANCE_ID = `${APP_NAME}_${crypto.randomUUID()}`;
 const KAFKA_URL = process.env['KAFKA_URL'] || 'localhost:9092';
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
 const PAL_GRPC_URL = process.env['PAL_GRPC_URL'] || 'localhost:50051';
+// How long a remote payment has to send before it ends partly paid (RZB-2).
+// Unset, the aggregate's default of 10 minutes applies.
+const REMOTE_PAYMENT_SEND_TIMEOUT_MS = positiveIntFromEnv(
+  'REMOTE_PAYMENT_SEND_TIMEOUT_MS'
+);
 const CONSUMER_BATCH_SIZE =
   (process.env['CONSUMER_BATCH_SIZE'] &&
     parseInt(process.env['CONSUMER_BATCH_SIZE'])) ||
@@ -79,7 +85,8 @@ export class PaymentsCommandHandlerService {
       this.repo,
       palAdapter,
       remotePaymentIntentAdapter,
-      logger.child('aggregate')
+      logger.child('aggregate'),
+      { remotePaymentSendTimeoutMs: REMOTE_PAYMENT_SEND_TIMEOUT_MS }
     );
 
     this.msgProducer = kafkaBuilder.buildProducer({});

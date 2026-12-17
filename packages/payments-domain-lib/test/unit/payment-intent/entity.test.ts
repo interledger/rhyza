@@ -2087,40 +2087,53 @@ describe('PaymentIntent Entity', () => {
       assert.equal(payment.ledgerTransferId, 'ledger-1');
     });
 
-    it('sets the packet deadline 30s out and the payment expiry a grace period after it', () => {
+    it('gives the send 10 minutes and the payment expiry a grace period after it', () => {
       const { paymentIntent, paymentId } =
         makeRemoteIntentWithPaymentInState('PROCESSING');
-      const now = new Date();
+      // Long enough before the intent expires for the whole 10 minutes.
+      const now = new Date(paymentIntent.expiresAt.getTime() - 15 * 60_000);
 
-      const { payment, packetExpiresAt } = paymentIntent.prepareRemotePayment({
+      const { payment, sendDeadline } = paymentIntent.prepareRemotePayment({
         id: paymentId,
         ledgerTransferId: 'ledger-1',
         now
       });
 
-      assert.equal(packetExpiresAt.getTime(), now.getTime() + 30_000);
+      assert.equal(sendDeadline.getTime(), now.getTime() + 10 * 60_000);
       assert.equal(
         payment.expiresAt?.getTime(),
-        packetExpiresAt.getTime() + PAYMENT_EXPIRY_GRACE_MS
+        sendDeadline.getTime() + PAYMENT_EXPIRY_GRACE_MS
       );
     });
 
-    it('caps the packet deadline at the intent expiry', () => {
+    it('gives the send the time it is configured to have', () => {
       const { paymentIntent, paymentId } =
         makeRemoteIntentWithPaymentInState('PROCESSING');
-      // The intent expires in 60s, so 40s from now the 30s cap is past it.
+      const now = new Date(paymentIntent.expiresAt.getTime() - 15 * 60_000);
+
+      const { sendDeadline } = paymentIntent.prepareRemotePayment({
+        id: paymentId,
+        ledgerTransferId: 'ledger-1',
+        now,
+        sendTimeoutMs: 30_000
+      });
+
+      assert.equal(sendDeadline.getTime(), now.getTime() + 30_000);
+    });
+
+    it('caps the send deadline at the intent expiry', () => {
+      const { paymentIntent, paymentId } =
+        makeRemoteIntentWithPaymentInState('PROCESSING');
+      // The intent expires 10s from now, well before the send's 10 minutes.
       const now = new Date(paymentIntent.expiresAt.getTime() - 10_000);
 
-      const { payment, packetExpiresAt } = paymentIntent.prepareRemotePayment({
+      const { payment, sendDeadline } = paymentIntent.prepareRemotePayment({
         id: paymentId,
         ledgerTransferId: 'ledger-1',
         now
       });
 
-      assert.equal(
-        packetExpiresAt.getTime(),
-        paymentIntent.expiresAt.getTime()
-      );
+      assert.equal(sendDeadline.getTime(), paymentIntent.expiresAt.getTime());
       assert.equal(
         payment.expiresAt?.getTime(),
         paymentIntent.expiresAt.getTime() + PAYMENT_EXPIRY_GRACE_MS

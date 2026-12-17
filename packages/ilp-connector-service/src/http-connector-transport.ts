@@ -168,6 +168,10 @@ export class HttpConnectorTransport implements IConnectorTransport {
         void this._outboundPrepareAcceptedHandler?.(prepare);
         return;
       }
+      if (res.status === 502 || res.status === 504) {
+        // A gateway in front of the peer: it may have passed the packet on.
+        throw new MaybeTakenError(`peer responded with HTTP ${res.status}`);
+      }
       if (res.status >= 500) {
         throw new PeerHttpError(
           'T00',
@@ -176,6 +180,18 @@ export class HttpConnectorTransport implements IConnectorTransport {
       }
       throw new PeerHttpError('F00', `peer responded with HTTP ${res.status}`);
     } catch (err) {
+      // The peer may have taken the packet: the POST timed out, or the
+      // connection failed once made. Rejecting it would have the sender send
+      // its amount again, and the peer could be paid twice. It is held as if
+      // accepted instead: the peer's answer is matched to it, or it gets an
+      // R00 at its expiry, as any packet without an answer does (RZB-2).
+      if (err instanceof MaybeTakenError || mayHaveReachedPeer(err)) {
+        this._logger.warn(
+          `Outbound prepare to peer ${prepare.peerId} (packet ${prepare.packetId}) may have been taken: ${(err as Error).message}; awaiting its answer until it expires`
+        );
+        await this._outboundPrepareAcceptedHandler?.(prepare);
+        return;
+      }
       const { rejectCode, message } =
         err instanceof PeerHttpError
           ? { rejectCode: err.rejectCode, message: err.message }
@@ -405,6 +421,29 @@ export class HttpConnectorTransport implements IConnectorTransport {
     return token.length > 0 ? token : undefined;
   }
 }
+
+// Errors from fetch that mean no connection to the peer was made, so the
+// peer can't have the packet.
+const NOT_CONNECTED_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT'
+]);
+
+// Whether a POST that failed may still have reached the peer: it timed out
+// (aborted), or fetch failed for a reason other than not connecting.
+function mayHaveReachedPeer(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError') return true;
+  const cause = (err as { cause?: { code?: string } }).cause;
+  if (!cause) return false;
+  return !(cause.code !== undefined && NOT_CONNECTED_CODES.has(cause.code));
+}
+
+class MaybeTakenError extends Error {}
 
 class PeerHttpError extends Error {
   constructor(

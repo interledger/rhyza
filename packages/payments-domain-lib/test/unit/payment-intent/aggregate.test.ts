@@ -3382,7 +3382,7 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         assert.equal(storedPayment.ledgerTransferId, palTransferId);
       });
 
-      it('sends the packet deadline on the event and stores the payment expiry a grace period later', async (context) => {
+      it('sends the send deadline on the event and stores the payment expiry a grace period later', async (context) => {
         const now = Date.now();
         context.mock.timers.enable({ apis: ['Date'], now });
         const paymentIntentId = crypto.randomUUID();
@@ -3397,6 +3397,44 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         );
         const { events } = await aggregate.handleBatch([cmd]);
         await aggregate.flush();
+
+        // The intent expires in 60 s, before the 10 minutes a payment gets to
+        // send (RZB-2), so the deadline is the intent's.
+        const payload = (events[0] as RemotePaymentPreparedEvent).payload;
+        assert.equal(Date.parse(payload.expiresAt), now + 60_000);
+        const storedPayment = repo
+          .getAll()
+          .find((i) => i.id === paymentIntentId)
+          ?.sentPayments.find((p) => p.id === paymentId);
+        assert.ok(storedPayment && isRemoteSentPayment(storedPayment));
+        assert.equal(
+          storedPayment.expiresAt?.getTime(),
+          now + 60_000 + PAYMENT_EXPIRY_GRACE_MS
+        );
+      });
+
+      it('gives a remote payment the configured time to send', async (context) => {
+        const now = Date.now();
+        context.mock.timers.enable({ apis: ['Date'], now });
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'PROCESSING')
+        ]);
+
+        const cmd = new PrepareRemotePaymentCmd(
+          { paymentIntentId, paymentId, ledgerTransferId: 'ledger-1' },
+          crypto.randomUUID()
+        );
+        const configured = new PaymentIntentAggregate(
+          repo,
+          mockPalService,
+          mockRemotePaymentIntentService,
+          new NullLogger(),
+          { remotePaymentSendTimeoutMs: 30_000 }
+        );
+        const { events } = await configured.handleBatch([cmd]);
+        await configured.flush();
 
         const payload = (events[0] as RemotePaymentPreparedEvent).payload;
         assert.equal(Date.parse(payload.expiresAt), now + 30_000);
@@ -4609,12 +4647,19 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(logger.errors.length, 0);
         });
 
-        it('still fails as an error for a payment that failed without expiring', async () => {
+        it('is not logged for a payment that failed without expiring', async () => {
           const { paymentIntentId, paymentId } = await storeRemotePayment(
             'FAILED',
             PAST()
           );
-          const { events } = await aggregate.handleBatch([
+          const logger = new RecordingLogger();
+          const repeated = new PaymentIntentAggregate(
+            repo,
+            mockPalService,
+            mockRemotePaymentIntentService,
+            logger
+          );
+          const { events } = await repeated.handleBatch([
             new RejectRemotePaymentCmd(
               {
                 paymentIntentId,
@@ -4625,10 +4670,14 @@ describe('PaymentIntentAggregate.handleBatch', () => {
               crypto.randomUUID()
             )
           ]);
+          await repeated.flush();
 
-          assert.deepEqual(
-            events.map((e) => e.msgName),
-            [PaymentCompleteFailedEvent.name]
+          // ILP repeated a failure that was already handled (RHY-295).
+          assert.deepEqual(events, []);
+          assert.equal(logger.errors.length, 0);
+          assert.equal(
+            storedPayment(paymentIntentId, paymentId).state,
+            'FAILED'
           );
         });
 

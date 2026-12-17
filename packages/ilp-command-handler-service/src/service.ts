@@ -1,4 +1,9 @@
-import { ILogger, IMessageConsumer, IMessageProducer } from 'common-types-lib';
+import {
+  ILogger,
+  IMessageConsumer,
+  IMessageProducer,
+  positiveIntFromEnv
+} from 'common-types-lib';
 import { isValidIlpAddress } from 'ilp-public-types-lib';
 import {
   KafkaBuilder,
@@ -6,6 +11,8 @@ import {
   PinoLogger
 } from 'implementations-lib';
 import {
+  DEFAULT_MAX_PACKETS_IN_FLIGHT,
+  DEFAULT_PACKET_EXPIRY_MS,
   IlpPeerAggregate,
   IPeer,
   IPeeringClient,
@@ -20,12 +27,28 @@ import {
   requireStreamServerSecret
 } from 'ilp-implementations-lib';
 import { IlpCommandHandler } from './cmd-handler';
+import { PaymentSendTimer } from './send-timer';
 
 const KAFKA_URL = process.env['KAFKA_URL'] || 'localhost:9093';
 const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
 const REDIS_URL = process.env['REDIS_URL'];
 const CONSUMER_GROUP_ID = 'ilp-command-handler';
 const ILP_ADDRESS = process.env['ILP_ADDRESS'] || 'private.rhyza';
+// How the packetizing sender paces a payment (RZB-2).
+const MAX_PACKETS_IN_FLIGHT = positiveIntFromEnv(
+  'ILP_MAX_PACKETS_IN_FLIGHT',
+  DEFAULT_MAX_PACKETS_IN_FLIGHT
+);
+// How long each packet lives, never past its payment's deadline.
+const PACKET_EXPIRY_MS = positiveIntFromEnv(
+  'ILP_PACKET_EXPIRY_MS',
+  DEFAULT_PACKET_EXPIRY_MS
+);
+const SEND_TIMER_INTERVAL_MS = positiveIntFromEnv(
+  'ILP_SEND_TIMER_INTERVAL_MS',
+  1_000
+);
+const SEND_TIMER_LIMIT = 100;
 
 export class IlpCommandHandlerService {
   private static _logger: ILogger;
@@ -33,6 +56,7 @@ export class IlpCommandHandlerService {
   private static _consumer: IMessageConsumer;
   private static _commandHandler: IlpCommandHandler;
   private static _peerRepo?: CachedPeerRepository;
+  private static _sendTimer?: PaymentSendTimer;
 
   static async start(deps?: {
     logger?: ILogger;
@@ -117,7 +141,11 @@ export class IlpCommandHandlerService {
       resolveStreamCredentials,
       streamServer,
       ILP_ADDRESS,
-      this._logger
+      this._logger,
+      {
+        maxPacketsInFlight: MAX_PACKETS_IN_FLIGHT,
+        packetExpiryMs: PACKET_EXPIRY_MS
+      }
     );
 
     this._commandHandler = new IlpCommandHandler(
@@ -128,10 +156,20 @@ export class IlpCommandHandlerService {
     );
     await this._commandHandler.start();
 
+    this._sendTimer = new PaymentSendTimer(
+      peerRepo,
+      this._producer,
+      this._logger,
+      { intervalMs: SEND_TIMER_INTERVAL_MS, limit: SEND_TIMER_LIMIT }
+    );
+    this._sendTimer.start();
+
     this._logger.info('IlpCommandHandlerService ready to receive commands');
   }
 
   static async stop(): Promise<void> {
+    this._sendTimer?.stop();
+    this._sendTimer = undefined;
     if (this._commandHandler) {
       await this._commandHandler.stop();
     }

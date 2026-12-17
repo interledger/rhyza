@@ -5,7 +5,11 @@ import * as assert from 'node:assert/strict';
 import { Db, MongoClient } from 'mongodb';
 import { GenericContainer, StartedTestContainer } from 'testcontainers';
 import { ConsoleLogger } from 'common-types-lib';
-import { IPacketCorrelation, IPaymentSend } from 'ilp-domain-lib';
+import {
+  IPacketCorrelation,
+  IPaymentSend,
+  PaymentSendConflict
+} from 'ilp-domain-lib';
 import { parsePacketCorrelation } from '../../src/cached-peer-repository';
 import { MongoDbPeerRepository } from '../../src/mongo/mongodb-peer-repository';
 
@@ -61,6 +65,7 @@ describe('MongoDbPeerRepository', () => {
 
   beforeEach(async () => {
     await db.collection('packetCorrelations').deleteMany({});
+    await db.collection('paymentSends').deleteMany({});
   });
 
   after(async () => {
@@ -117,6 +122,119 @@ describe('MongoDbPeerRepository', () => {
       indexes.some(
         (index) => index.key.peerId === 1 && index.key.lateFulfilledAt === 1
       )
+    );
+  });
+
+  // RZB-2: two commands for one payment can't overwrite each other's send.
+  test('a send saved since it was read is not overwritten', async () => {
+    await repo.savePaymentSend(paymentSend('pay-1'));
+    const a = await repo.fetchPaymentSend('pay-1');
+    const b = await repo.fetchPaymentSend('pay-1');
+    assert.equal(a?.revision, 1);
+
+    await repo.savePaymentSend({ ...a!, sentAmount: '10' });
+    await assert.rejects(
+      repo.savePaymentSend({ ...b!, sentAmount: '20' }),
+      PaymentSendConflict
+    );
+    const kept = await repo.fetchPaymentSend('pay-1');
+    assert.equal(kept?.sentAmount, '10');
+    assert.equal(kept?.revision, 2);
+  });
+
+  test('a new send is not saved over one that exists', async () => {
+    await repo.savePaymentSend(paymentSend('pay-1'));
+    await assert.rejects(
+      repo.savePaymentSend(paymentSend('pay-1')),
+      PaymentSendConflict
+    );
+  });
+
+  test('a send saved before sends had revisions is saved once more', async () => {
+    const legacy = paymentSend('pay-1');
+    await db.collection('paymentSends').insertOne({ ...legacy });
+    const read = await repo.fetchPaymentSend('pay-1');
+    assert.equal(read?.revision, undefined);
+
+    await repo.savePaymentSend({ ...read!, sentAmount: '10' });
+    const saved = await repo.fetchPaymentSend('pay-1');
+    assert.equal(saved?.sentAmount, '10');
+    assert.equal(saved?.revision, 1);
+  });
+
+  test('lists the sends whose backoff ended or whose deadline passed', async () => {
+    const now = new Date('2026-12-16T12:00:00.000Z');
+    const at = (seconds: number) => new Date(now.getTime() + seconds * 1_000);
+    await repo.savePaymentSend(
+      paymentSend('backoff-over', { retryAt: at(-1), expiresAt: at(600) })
+    );
+    await repo.savePaymentSend(
+      paymentSend('backing-off', { retryAt: at(1), expiresAt: at(600) })
+    );
+    await repo.savePaymentSend(
+      paymentSend('past-deadline', { expiresAt: at(0) })
+    );
+    await repo.savePaymentSend(paymentSend('sending', { expiresAt: at(600) }));
+    await repo.savePaymentSend(
+      paymentSend('packet-lost', {
+        expiresAt: at(600),
+        inFlight: [inFlightPacket('p1', at(-2))]
+      })
+    );
+    await repo.savePaymentSend(
+      paymentSend('packet-expired', {
+        expiresAt: at(600),
+        inFlight: [inFlightPacket('p2', at(-0.5))]
+      })
+    );
+    await repo.savePaymentSend(
+      paymentSend('ended', { expiresAt: at(-60), state: 'FAILED' })
+    );
+
+    const woken = await repo.fetchWakeablePaymentSends(now, 100);
+    assert.deepEqual(woken.map((send) => send.paymentId).sort(), [
+      'backoff-over',
+      'packet-lost',
+      'past-deadline'
+    ]);
+    assert.equal((await repo.fetchWakeablePaymentSends(now, 1)).length, 1);
+  });
+
+  // With more due than the timer takes at once, the longest due go first, so
+  // that none waits behind the rest.
+  test('lists the longest due first', async () => {
+    const now = new Date('2026-12-16T12:00:00.000Z');
+    const at = (seconds: number) => new Date(now.getTime() + seconds * 1_000);
+    for (const [id, seconds] of [
+      ['due-1s', -1],
+      ['due-3s', -3],
+      ['due-2s', -2]
+    ] as const) {
+      await repo.savePaymentSend(
+        paymentSend(id, { retryAt: at(seconds), expiresAt: at(600) })
+      );
+    }
+
+    const woken = await repo.fetchWakeablePaymentSends(now, 2);
+    assert.deepEqual(
+      woken.map((send) => send.paymentId),
+      ['due-3s', 'due-2s']
+    );
+  });
+
+  test('lists a send saved before sends kept when they are due', async () => {
+    const now = new Date('2026-12-16T12:00:00.000Z');
+    await db.collection('paymentSends').insertOne({
+      ...paymentSend('legacy', {
+        retryAt: new Date(now.getTime() - 1_000),
+        expiresAt: new Date(now.getTime() + 600_000)
+      })
+    });
+
+    const woken = await repo.fetchWakeablePaymentSends(now, 100);
+    assert.deepEqual(
+      woken.map((send) => send.paymentId),
+      ['legacy']
     );
   });
 
@@ -226,3 +344,36 @@ describe('MongoDbPeerRepository', () => {
     assert.equal(stored?.state, 'REJECTED');
   });
 });
+
+function paymentSend(
+  paymentId: string,
+  overrides: Partial<IPaymentSend> = {}
+): IPaymentSend {
+  return {
+    paymentId,
+    paymentIntentId: 'intent-1',
+    peerId: 'peer-1',
+    requestId: 'req-1',
+    destinationIlpAddress: 'test.das.node.token',
+    assetCode: 'USD',
+    assetScale: 9,
+    amount: '100',
+    sentAmount: '0',
+    deliveredAmount: '0',
+    sequence: 0,
+    inFlight: [],
+    expiresAt: new Date(Date.now() + 600_000),
+    state: 'SENDING',
+    ...overrides
+  };
+}
+
+function inFlightPacket(packetId: string, expiresAt: Date) {
+  return {
+    packetId,
+    amount: '10',
+    executionCondition: 'condition',
+    data: 'data',
+    expiresAt: expiresAt.toISOString()
+  };
+}

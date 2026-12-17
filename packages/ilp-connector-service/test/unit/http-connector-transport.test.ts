@@ -466,6 +466,109 @@ describe('HttpConnectorTransport — self-loop over real HTTP (async/callback)',
   });
 });
 
+// A POST that fails may still have reached the peer. Rejected, its amount
+// would go again and the peer could be paid twice, so it is held until its
+// answer or its expiry (RZB-2).
+describe('HttpConnectorTransport — a POST that may have reached the peer', () => {
+  async function peerAnswering(answer: (res: http.ServerResponse) => void) {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => answer(res));
+    });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const port = (server.address() as AddressInfo).port;
+    return {
+      endpoint: `http://127.0.0.1:${port}/ilp`,
+      callbackEndpoint: `http://127.0.0.1:${port}/ilp/callback`,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        })
+    };
+  }
+
+  async function sendTo(endpoint: string, callbackEndpoint: string) {
+    const transport = new HttpConnectorTransport({
+      directory: directoryWithOutgoing('peer-1', endpoint, callbackEndpoint),
+      port: 0,
+      acceptTimeoutMs: 100
+    });
+    const responses: WireResponse[] = [];
+    const accepted: WirePrepare[] = [];
+    transport.onResponse((r) => {
+      responses.push(r);
+    });
+    transport.onOutboundPrepareAccepted((p) => {
+      accepted.push(p);
+    });
+    await transport.sendPrepare(prepare({ peerId: 'peer-1' }));
+    return { responses, accepted };
+  }
+
+  test('a POST that times out is held for its answer, not rejected', async () => {
+    const peer = await peerAnswering(() => {
+      // Never answers in time.
+    });
+    try {
+      const { responses, accepted } = await sendTo(
+        peer.endpoint,
+        peer.callbackEndpoint
+      );
+      assert.equal(responses.length, 0);
+      assert.equal(accepted.length, 1);
+    } finally {
+      await peer.close();
+    }
+  });
+
+  test('a gateway error is held for its answer, not rejected', async () => {
+    const peer = await peerAnswering((res) => {
+      res.statusCode = 504;
+      res.end();
+    });
+    try {
+      const { responses, accepted } = await sendTo(
+        peer.endpoint,
+        peer.callbackEndpoint
+      );
+      assert.equal(responses.length, 0);
+      assert.equal(accepted.length, 1);
+    } finally {
+      await peer.close();
+    }
+  });
+
+  test('a peer that answers 500 has not taken the packet: T00', async () => {
+    const peer = await peerAnswering((res) => {
+      res.statusCode = 500;
+      res.end();
+    });
+    try {
+      const { responses, accepted } = await sendTo(
+        peer.endpoint,
+        peer.callbackEndpoint
+      );
+      assert.equal(accepted.length, 0);
+      assert.equal((responses[0] as WireReject).rejectCode, 'T00');
+    } finally {
+      await peer.close();
+    }
+  });
+
+  test('a peer that refuses the connection has not taken the packet: T01', async () => {
+    // A port nothing listens on.
+    const peer = await peerAnswering(() => {});
+    await peer.close();
+    const { responses, accepted } = await sendTo(
+      peer.endpoint,
+      peer.callbackEndpoint
+    );
+    assert.equal(accepted.length, 0);
+    assert.equal((responses[0] as WireReject).rejectCode, 'T01');
+  });
+});
+
 describe('HttpConnectorTransport — OER ILP-over-HTTP bodies', () => {
   test('outbound prepare POST body is an OER ILP Prepare', async () => {
     const peer = await startCapturePeer();
