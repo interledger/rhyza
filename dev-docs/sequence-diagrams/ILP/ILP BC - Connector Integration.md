@@ -83,6 +83,7 @@ When a peer is administratively deactivated, in-flight packets are handled by th
 2. The aggregate communicates the deactivation to the connector along with the allow-list of in-flight `packetId`s that should still be honored on the wire as continuation requests.
 3. Any new incoming prepare from the deactivated peer is rejected immediately by the connector with a generic error - deactivation is treated distinctly from insufficient liquidity, and details are not leaked to the peer.
 4. Late fulfill responses for in-flight outbound prepares are still accepted by the aggregate (the transaction has already executed on the other side) so liquidity is updated correctly. This means the aggregate continues to consume `ProcessFulfillPacketCmd` / `ProcessRejectPacketCmd` for those specific packets even after deactivation.
+5. The aggregate fails new quotes and payments to the deactivated peer (`ILPQuoteFailedEvent` / `ILPPaymentFailedEvent`) without dispatching a prepare. A payment that was quoted before the deactivation and starts after it fails the same way, and Payments releases its reserved funds. A payment already being sent carries on, including its remaining packets.
 
 ## Notes and topics TBD
 

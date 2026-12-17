@@ -1,3 +1,9 @@
+# API Changelog 0.0.27 vs. 0.0.28
+
+## Info
+
+- the API version changed from `0.0.27` to `0.0.28`
+
 # API Changelog 0.0.26 vs. 0.0.27
 
 

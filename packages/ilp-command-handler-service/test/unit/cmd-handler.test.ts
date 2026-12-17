@@ -165,6 +165,22 @@ const startQuote = () =>
     'req-1'
   );
 
+const startPaymentCmd = () =>
+  new StartRemotePaymentCmd(
+    {
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1',
+      destinationIlpAddress: 'g.peer.bob',
+      amount: '100',
+      assetCode: 'USD',
+      assetScale: 2,
+      expiresAt: new Date(Date.now() + 30_000).toISOString(),
+      sharedSecret: TEST_QUOTE_SECRET
+    },
+    'req-pay-1'
+  );
+
 async function startedHandler() {
   const producer = new MockProducer();
   const consumer = new MockConsumer();
@@ -195,6 +211,15 @@ const dispatchedPacketId = (producer: MockProducer): string => {
   assert.ok(dispatch, 'expected a DispatchPreparePacketCmd to be produced');
   return dispatch.payload.packetId;
 };
+
+const dispatchedPrepares = (producer: MockProducer): IMessage[] =>
+  producer.sent.filter((m) => m.msgName === DispatchPreparePacketCmd.name);
+
+const deactivatePeer = () =>
+  new DeactivatePeerCmd({ peerId: 'peer-1' }, 'req-deactivate');
+
+const activatePeer = () =>
+  new ActivatePeerCmd({ peerId: 'peer-1' }, 'req-activate');
 
 describe('IlpCommandHandler — peer creation/update', () => {
   test('CreatePeerCmd for a new peer yields ILPPeerCreatedEvent and the peer becomes resolvable', async () => {
@@ -437,6 +462,18 @@ describe('IlpCommandHandler — peer activation mirror', () => {
     assert.equal(event.isErrorEvent, true);
     assert.equal(event.requestId, 'req-deactivate-unknown');
   });
+
+  // isActive is optional, and Mongo reads an undefined field back as null.
+  for (const isActive of [undefined, null]) {
+    test(`a peer whose isActive is ${isActive} can be sent quotes and payments`, async () => {
+      const { producer, consumer, repo } = await startedHandler();
+      await repo.update({ ...PEER, isActive } as IPeer);
+
+      await consumer.deliver([startQuote(), startPaymentCmd()]);
+
+      assert.equal(dispatchedPrepares(producer).length, 2);
+    });
+  }
 });
 
 describe('IlpCommandHandler — remote payment sending', () => {
@@ -547,6 +584,88 @@ describe('IlpCommandHandler — remote payment sending', () => {
       dispatch,
       'sibling command in the same batch must still dispatch'
     );
+  });
+
+  test('a StartRemotePaymentCmd for an inactive peer fails and sends no packet', async () => {
+    const { producer, consumer } = await startedHandler();
+
+    await consumer.deliver([deactivatePeer(), startPaymentCmd()]);
+
+    const failed = producer.sent.find(
+      (m) => m.msgName === ILPPaymentFailedEvent.name
+    ) as ILPPaymentFailedEvent;
+    assert.ok(failed, 'expected ILPPaymentFailedEvent');
+    assert.equal(failed.payload.peerId, 'peer-1');
+    assert.equal(failed.payload.paymentIntentId, 'intent-1');
+    assert.equal(failed.payload.paymentId, 'pay-1');
+    assert.equal(failed.payload.reason, 'REJECTED');
+    assert.equal(failed.payload.rejectMessage, 'Peer peer-1 is inactive');
+    assert.equal(failed.requestId, 'req-pay-1');
+    assert.equal(dispatchedPrepares(producer).length, 0);
+  });
+
+  test('a StartRemotePaymentCmd goes through once the peer is active again', async () => {
+    const { producer, consumer } = await startedHandler();
+
+    await consumer.deliver([
+      deactivatePeer(),
+      activatePeer(),
+      startPaymentCmd()
+    ]);
+
+    assert.equal(dispatchedPrepares(producer).length, 1);
+    assert.ok(
+      !producer.sent.some((m) => m.msgName === ILPPaymentFailedEvent.name)
+    );
+  });
+
+  test('a fulfill for a payment sent before the deactivation still confirms it', async () => {
+    const { producer, consumer } = await startedHandler();
+    const { dispatch, fulfillment } = await startRemotePayment(
+      consumer,
+      producer
+    );
+
+    await consumer.deliver([
+      deactivatePeer(),
+      new ProcessFulfillPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId: dispatch.payload.packetId,
+        fulfilledAt: new Date().toISOString(),
+        fulfillment
+      })
+    ]);
+
+    const confirmed = producer.sent.find(
+      (m) => m.msgName === ILPPaymentConfirmedEvent.name
+    ) as ILPPaymentConfirmedEvent;
+    assert.ok(confirmed, 'expected ILPPaymentConfirmedEvent');
+    assert.equal(confirmed.payload.paymentId, 'pay-1');
+  });
+
+  test('a reject for a payment sent before the deactivation still fails it', async () => {
+    const { producer, consumer } = await startedHandler();
+    const { dispatch } = await startRemotePayment(consumer, producer);
+
+    await consumer.deliver([
+      deactivatePeer(),
+      new ProcessRejectPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId: dispatch.payload.packetId,
+        rejectCode: 'F02',
+        rejectMessage: 'unreachable',
+        rejectedAt: new Date().toISOString()
+      })
+    ]);
+
+    const failed = producer.sent.find(
+      (m) => m.msgName === ILPPaymentFailedEvent.name
+    ) as ILPPaymentFailedEvent;
+    assert.ok(failed, 'expected ILPPaymentFailedEvent');
+    assert.equal(failed.payload.paymentId, 'pay-1');
+    assert.equal(failed.payload.rejectCode, 'F02');
   });
 
   test('starting a remote payment dispatches a prepare to the connector', async () => {
@@ -1466,6 +1585,67 @@ describe('IlpCommandHandler — remote quote sending', () => {
     assert.equal(dispatch.payload.paymentIntentId, 'intent-1');
   });
 
+  test('a StartRemoteQuoteCmd for an inactive peer fails and sends no packet', async () => {
+    const { producer, consumer } = await startedHandler();
+
+    await consumer.deliver([deactivatePeer(), startQuote()]);
+
+    const failed = producer.sent.find(
+      (m) => m.msgName === ILPQuoteFailedEvent.name
+    ) as ILPQuoteFailedEvent;
+    assert.ok(failed, 'expected ILPQuoteFailedEvent');
+    assert.equal(failed.payload.peerId, 'peer-1');
+    assert.equal(failed.payload.paymentIntentId, 'intent-1');
+    assert.equal(failed.payload.quoteId, 'quote-1');
+    assert.equal(failed.payload.rejectMessage, 'Peer peer-1 is inactive');
+    assert.equal(failed.requestId, 'req-1');
+    assert.equal(dispatchedPrepares(producer).length, 0);
+  });
+
+  test('a StartRemoteQuoteCmd goes through once the peer is active again', async () => {
+    const { producer, consumer } = await startedHandler();
+
+    await consumer.deliver([deactivatePeer(), activatePeer(), startQuote()]);
+
+    assert.equal(dispatchedPrepares(producer).length, 1);
+    assert.ok(
+      !producer.sent.some((m) => m.msgName === ILPQuoteFailedEvent.name)
+    );
+  });
+
+  test('a quote reply to a probe sent before the deactivation still completes the quote', async () => {
+    const { producer, consumer } = await startedHandler();
+    await consumer.deliver([startQuote()]);
+    const dispatch = producer.sent.find(
+      (m) => m.msgName === DispatchPreparePacketCmd.name
+    ) as DispatchPreparePacketCmd;
+    const replyData = encodeStreamQuoteReply({
+      sharedSecret: Buffer.from(TEST_QUOTE_SECRET, 'base64url'),
+      prepareData: Buffer.from(dispatch.payload.data as string, 'base64'),
+      prepareAmount: '95'
+    });
+    assert.ok(replyData);
+
+    await consumer.deliver([
+      deactivatePeer(),
+      new ProcessRejectPacketCmd({
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        packetId: dispatch.payload.packetId,
+        rejectCode: 'F99',
+        rejectMessage: 'quote response',
+        rejectedAt: new Date().toISOString(),
+        data: replyData.toString('base64')
+      })
+    ]);
+
+    const received = producer.sent.find(
+      (m) => m.msgName === ILPQuoteReceivedEvent.name
+    ) as ILPQuoteReceivedEvent;
+    assert.ok(received, 'expected ILPQuoteReceivedEvent');
+    assert.equal(received.payload.destinationAmount, '95');
+  });
+
   test('starting a remote quote dispatches a probe to the connector', async () => {
     const { producer, consumer } = await startedHandler();
     await consumer.deliver([startQuote()]);
@@ -2276,6 +2456,17 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     const confirmed = (await sendTheRest(started)) as ILPPaymentConfirmedEvent;
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
     assert.equal(confirmed.payload.destinationAmount, '35');
+  });
+
+  // Failing it would release funds that the packet in flight can still claim.
+  test('a start delivered again after the peer was deactivated does not fail the payment', async () => {
+    const started = await startPayment();
+
+    await started.consumer.deliver([deactivatePeer(), startPaymentCmd()]);
+    assert.equal(outcome(started), undefined);
+
+    await fulfill(started, latest(started));
+    assert.equal(outcome(started)?.msgName, ILPPaymentConfirmedEvent.name);
   });
 
   test('a Fulfill delivered again after the next dispatch failed carries the payment on', async () => {

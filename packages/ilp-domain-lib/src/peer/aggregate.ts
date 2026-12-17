@@ -359,14 +359,14 @@ export class IlpPeerAggregate {
   ): Promise<IMessage[]> {
     const payload = cmd.payload;
     const peer = await this.peerRepo.fetchById(payload.peerId);
-    if (!peer) {
+    if (!peer || peer.isActive === false) {
       return [
         new ILPQuoteFailedEvent(
           {
             peerId: payload.peerId,
             paymentIntentId: payload.paymentIntentId,
             quoteId: payload.quoteId,
-            rejectMessage: `Peer ${payload.peerId} not found`
+            rejectMessage: `Peer ${payload.peerId} ${peer ? 'is inactive' : 'not found'}`
           },
           cmd.requestId
         )
@@ -543,6 +543,24 @@ export class IlpPeerAggregate {
       return existing.state === PaymentSendState.SENDING
         ? this.resumeSend(existing)
         : [];
+    }
+
+    // Only a payment that hasn't started is refused. Failing one that has
+    // would release funds its packet in flight can still claim.
+    if (peer.isActive === false) {
+      return [
+        new ILPPaymentFailedEvent(
+          {
+            peerId: payload.peerId,
+            paymentIntentId: payload.paymentIntentId,
+            paymentId: payload.paymentId,
+            failedAt: new Date().toISOString(),
+            reason: ILPPaymentFailureReason.REJECTED,
+            rejectMessage: `Peer ${payload.peerId} is inactive`
+          },
+          cmd.requestId
+        )
+      ];
     }
 
     return this.continueSend({
