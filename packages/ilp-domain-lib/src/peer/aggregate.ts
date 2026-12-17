@@ -158,6 +158,28 @@ function parseSharedSecret(
   return Buffer.from(sharedSecret, 'base64url');
 }
 
+// What a Fulfill makes of an unanswered packet whose payment it no longer
+// moves on. As for one that does: a wrong Fulfill rejects the packet, and one
+// processed after expiry expires it and is kept as late (RZB-4).
+function answerOfUncounted(
+  packet: PacketCorrelation,
+  payload: ProcessFulfillPacketCmd['payload']
+): PacketCorrelation {
+  const stored = packet.toObject();
+  if (stored.kind !== 'PAYMENT') return packet.fulfill();
+  const matches = fulfillmentMatches(
+    payload.fulfillment,
+    stored.executionCondition
+  );
+  if (packetHasExpired(stored.expiresAt)) {
+    const expired = packet.expire();
+    return matches
+      ? expired.recordLateFulfill(timeOf(payload.fulfilledAt))
+      : expired;
+  }
+  return matches ? packet.fulfill() : packet.reject();
+}
+
 export class IlpPeerAggregate {
   constructor(
     private readonly peerRepo: IPeerRepository,
@@ -488,7 +510,7 @@ export class IlpPeerAggregate {
   //
   // The smaller probe is kept on the refused one before it leaves. A command
   // that comes again sends that same probe, which the connector sends only
-  // once, unless it was answered. One that expired unanswered may never have
+  // once while it awaits the answer. One that expired unanswered may never have
   // left, so nothing else would end the quote.
   private async retryProbeWithinLimit(
     stored: IPacketCorrelation,
@@ -725,8 +747,10 @@ export class IlpPeerAggregate {
 
   // Sends the payment's current packet again, as it was, while nothing has
   // answered it: for a command that came again because that packet's
-  // dispatch failed (RZB-2). The connector sends a packet id it already
-  // holds only once, so a dispatch that got through isn't sent twice.
+  // dispatch failed (RZB-2). The connector drops a packet id it still
+  // holds, so a dispatch that got through isn't sent twice while its answer
+  // is awaited. Once the answer is on its way here, it would be: the peer
+  // then has to recognize the repeat by its request id.
   private async resumeSend(send: IPaymentSend): Promise<IMessage[]> {
     const current = send.currentPacket;
     // A send saved before current packets were kept: nothing to send again.
@@ -742,10 +766,13 @@ export class IlpPeerAggregate {
           PacketCorrelation.fromObject(packet).expire().toObject()
         );
       }
-      return this.failSend(send, {
-        failedAt: new Date().toISOString(),
-        reason: ILPPaymentFailureReason.EXPIRED
-      });
+      return this.failSend(
+        { ...send, unansweredPacketId: current.packetId },
+        {
+          failedAt: new Date().toISOString(),
+          reason: ILPPaymentFailureReason.EXPIRED
+        }
+      );
     }
     await this.dispatchPaymentPacket(send, current);
     return [];
@@ -1344,16 +1371,11 @@ export class IlpPeerAggregate {
     if (!stored) {
       throw new PacketNotFound(`Packet ${payload.packetId} not found`);
     }
-    const route = await this.answerFor(stored, (packet) => packet.fulfill());
+    const route = await this.answerFor(stored, (packet) =>
+      answerOfUncounted(packet, payload)
+    );
     if (route.kind === 'done') {
-      if (
-        stored.state === 'PENDING' &&
-        !packetHasExpired(stored.expiresAt) &&
-        stored.kind === 'PAYMENT' &&
-        fulfillmentMatches(payload.fulfillment, stored.executionCondition)
-      ) {
-        this.logUncountedFulfill(stored);
-      }
+      await this.logIfUncounted(stored, payload);
       return [
         ...route.events,
         ...(await this.processFulfillForFinishedPacket(stored, payload))
@@ -1484,6 +1506,31 @@ export class IlpPeerAggregate {
 
     // Quote probes don't fulfill
     return [];
+  }
+
+  // For a Fulfill whose payment had already ended: logs it when its packet
+  // was fulfilled in time and never counted. It wasn't counted if this is
+  // its first answer, or if the start that ended the payment found it
+  // unanswered. A late one is kept on the packet instead (RZB-4).
+  private async logIfUncounted(
+    stored: IPacketCorrelation,
+    payload: ProcessFulfillPacketCmd['payload']
+  ): Promise<void> {
+    if (
+      stored.kind !== 'PAYMENT' ||
+      !fulfillmentMatches(payload.fulfillment, stored.executionCondition)
+    ) {
+      return;
+    }
+    if (stored.state === 'PENDING') {
+      if (!packetHasExpired(stored.expiresAt)) this.logUncountedFulfill(stored);
+      return;
+    }
+    if (stored.state !== 'FULFILLED') return;
+    const send = await this.peerRepo.fetchPaymentSend(stored.paymentId);
+    if (send?.unansweredPacketId === stored.packetId) {
+      this.logUncountedFulfill(stored);
+    }
   }
 
   // The peer was paid a packet that the payment's failure leaves out of what

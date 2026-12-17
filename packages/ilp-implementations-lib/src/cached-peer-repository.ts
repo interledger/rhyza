@@ -23,7 +23,13 @@ function packetCacheTtlMs(expiresAt: Date): number {
 export function revivePacketCorrelation(
   packet: IPacketCorrelation
 ): IPacketCorrelation {
-  const revived = { ...packet, expiresAt: asDate(packet.expiresAt) };
+  const revived: IPacketCorrelation & { _id?: unknown } = {
+    ...packet,
+    expiresAt: asDate(packet.expiresAt)
+  };
+  // Cached before packets were read without it. As a string it isn't the
+  // stored one, and the packet's next update would fail on it.
+  delete revived._id;
   if (revived.kind === 'PAYMENT' && revived.lateFulfilledAt !== undefined) {
     revived.lateFulfilledAt = asDate(revived.lateFulfilledAt);
   }

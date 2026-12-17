@@ -2440,6 +2440,23 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
   // comes again can be handled at the same time as an answer, and end the
   // payment at its deadline while the answer is being stored.
   describe('a start that ends the payment while an answer is handled', () => {
+    function startAgain(started: Started, deadline: number) {
+      return new StartRemotePaymentCmd(
+        {
+          peerId: 'peer-1',
+          paymentIntentId: 'intent-1',
+          paymentId: 'pay-1',
+          destinationIlpAddress: started.credentials.ilpAddress,
+          amount: '35',
+          assetCode: 'USD',
+          assetScale: 9,
+          expiresAt: new Date(deadline).toISOString(),
+          sharedSecret: started.credentials.sharedSecret.toString('base64url')
+        },
+        'req-pay-1'
+      );
+    }
+
     // 10 of 35 are sent, and a second packet of 10 is in flight. The start
     // comes again past the deadline, before or after the answer's packet is
     // stored.
@@ -2466,20 +2483,7 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
         context.mock.method(Date, 'now', () => later);
       };
       const cmd = answer(started, second, passDeadline);
-      const start = new StartRemotePaymentCmd(
-        {
-          peerId: 'peer-1',
-          paymentIntentId: 'intent-1',
-          paymentId: 'pay-1',
-          destinationIlpAddress: started.credentials.ilpAddress,
-          amount: '35',
-          assetCode: 'USD',
-          assetScale: 9,
-          expiresAt: new Date(later).toISOString(),
-          sharedSecret: started.credentials.sharedSecret.toString('base64url')
-        },
-        'req-pay-1'
-      );
+      const start = startAgain(started, later);
       const update = started.repo.updatePacket.bind(started.repo);
       started.repo.updatePacket = async (packet) => {
         started.repo.updatePacket = update;
@@ -2552,7 +2556,102 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
       assertUncountedFulfillLogged(started, second);
     });
 
-    // The start runs between the Fulfill's reads of the packet and the send.
+    // The start runs between the Fulfill's reads of the packet and the send,
+    // so the Fulfill finds its packet unanswered and the payment failed.
+    async function endBetweenReads(context: TestContext, fulfillment?: string) {
+      const started = await startPayment();
+      const packet = latest(started);
+      const cmd = fulfillOf(started, packet);
+      if (fulfillment) cmd.payload.fulfillment = fulfillment;
+      const later = Date.now() + 60_000;
+      const fetch = started.repo.fetchPaymentSend.bind(started.repo);
+      started.repo.fetchPaymentSend = async (paymentId) => {
+        started.repo.fetchPaymentSend = fetch;
+        context.mock.method(Date, 'now', () => later);
+        await started.consumer.deliver([startAgain(started, later)]);
+        return fetch(paymentId);
+      };
+      await started.consumer.deliver([cmd]);
+      return started.repo.fetchPacketById(packet.payload.packetId);
+    }
+
+    test('keeps a Fulfill that finds the payment ended at its deadline as late', async (context) => {
+      const stored = await endBetweenReads(context);
+      assert.ok(stored?.kind === 'PAYMENT');
+      assert.equal(stored.state, 'EXPIRED');
+      assert.ok(stored.lateFulfilledAt, 'listed for reconciliation');
+    });
+
+    test('does not keep a wrong Fulfill that finds the payment ended', async (context) => {
+      const stored = await endBetweenReads(
+        context,
+        Buffer.alloc(32, 7).toString('base64')
+      );
+      assert.ok(stored?.kind === 'PAYMENT');
+      assert.notEqual(stored.state, 'FULFILLED');
+      assert.equal(stored.lateFulfilledAt, undefined);
+    });
+
+    // The Fulfill is stored in time, then reading the send fails, and the
+    // start ends the payment before the Fulfill comes again.
+    test('logs a stored Fulfill that was not counted when it comes again', async (context) => {
+      const started = await startPayment();
+      await reject(
+        started,
+        latest(started),
+        'F08',
+        amountTooLargeData(35n, 10n)
+      );
+      await fulfill(started, latest(started));
+      const second = latest(started);
+      const cmd = fulfillOf(started, second);
+      const fetch = started.repo.fetchPaymentSend.bind(started.repo);
+      const update = started.repo.updatePacket.bind(started.repo);
+      const later = Date.now() + 60_000;
+      const start = startAgain(started, later);
+      const read = started.repo.fetchPacketById.bind(started.repo);
+      started.repo.updatePacket = async (packet) => {
+        started.repo.updatePacket = update;
+        // The start read the packet before it was stored as fulfilled.
+        const unanswered = await read(packet.packetId);
+        context.mock.method(Date, 'now', () => later);
+        started.repo.fetchPacketById = async () => {
+          started.repo.fetchPacketById = read;
+          return unanswered;
+        };
+        await started.consumer.deliver([start]);
+        await update(packet);
+        started.repo.fetchPaymentSend = async () => {
+          started.repo.fetchPaymentSend = fetch;
+          throw new Error('database unavailable');
+        };
+      };
+      await assert.rejects(started.consumer.deliver([cmd]), /database/);
+      assert.deepEqual(started.loggedErrors(), []);
+
+      await started.consumer.deliver([cmd]);
+
+      assertUncountedFulfillLogged(started, second);
+    });
+
+    test('logs nothing for a counted Fulfill that comes again after the payment failed', async () => {
+      const started = await startPayment();
+      await reject(
+        started,
+        latest(started),
+        'F08',
+        amountTooLargeData(35n, 10n)
+      );
+      const counted = fulfillOf(started, latest(started));
+      await started.consumer.deliver([counted]);
+      await reject(started, latest(started), 'F02');
+
+      await started.consumer.deliver([counted]);
+
+      assert.deepEqual(started.loggedErrors(), []);
+    });
+
+    // As another machine's clock could have it.
     test('logs a Fulfill in time that finds the payment already failed', async () => {
       const started = await startPayment();
       await reject(

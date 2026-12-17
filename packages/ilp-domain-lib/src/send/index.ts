@@ -66,6 +66,9 @@ export interface IPaymentSend {
   // Why a FAILED send ended, kept so that a command that comes again reports
   // it again. Sends that failed before this field existed have none.
   failure?: SendFailure;
+  // The packet nothing had answered when a start ended the payment at its
+  // deadline. If it turns out fulfilled, sentAmount leaves it out.
+  unansweredPacketId?: string;
 }
 
 export interface SendFailure {

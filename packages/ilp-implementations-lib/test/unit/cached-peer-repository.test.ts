@@ -208,6 +208,27 @@ describe('CachedPeerRepository', () => {
     assert.ok(revived.expiresAt instanceof Date);
   });
 
+  // Packets used to be cached with Mongo's _id, which came back as a string
+  // and made the packet's next update fail.
+  test('a packet cached with an _id is read without it', () => {
+    const revived = parsePacketCorrelation(
+      JSON.stringify({
+        _id: '6941f0c2a1b2c3d4e5f60718',
+        kind: 'QUOTE',
+        state: 'PENDING',
+        packetId: 'packet-1',
+        peerId: 'peer-1',
+        paymentIntentId: 'intent-1',
+        quoteId: 'quote-1',
+        requestId: 'req-1',
+        expiresAt: new Date('2026-12-15T11:59:59.000Z')
+      })
+    );
+
+    assert.equal('_id' in revived, false);
+    assert.equal(revived.packetId, 'packet-1');
+  });
+
   test('late-fulfilled packets are read from the store, filtered by peer and time, oldest first', async () => {
     const inner = new InMemoryPeerRepository();
     const repo = new CachedPeerRepository(
