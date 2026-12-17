@@ -1311,7 +1311,11 @@ export class IlpPeerAggregate {
       })
     ];
 
-    const stored = await this.peerRepo.fetchPacketById(payload.packetId);
+    // Fresh, because a cached packet can lack the mark of an earlier try, and
+    // failing it would release money the peer owes.
+    const stored = await this.peerRepo.fetchPacketById(payload.packetId, {
+      fresh: true
+    });
     if (!stored || stored.kind !== 'PAYMENT') {
       return fail('packet_not_found', payload.inboundPaymentId);
     }
@@ -1376,6 +1380,24 @@ export class IlpPeerAggregate {
         })
       : undefined;
 
+    // The peer has given up on an expired packet and may not owe its money, so
+    // the packet fails, unless an earlier try may have sent the fulfill.
+    let packet = PacketCorrelation.fromObject(stored);
+    if (!stored.fulfillAttempted) {
+      const attempted = packet.attemptFulfill();
+      if (!packetHasExpired(stored.expiresAt)) {
+        // Before sending, so that a later try knows this one may have sent it.
+        await this.peerRepo.updatePacket(attempted.toObject());
+      }
+      // Checked after storing, which takes time. Nothing has been sent yet, so
+      // the packet can still fail, and is stored without the mark.
+      if (packetHasExpired(stored.expiresAt)) {
+        await this.peerRepo.updatePacket(packet.expire().toObject());
+        return fail('packet_expired', stored.paymentId);
+      }
+      packet = attempted;
+    }
+
     // An error here is thrown on, so the command comes again: the fulfill may
     // have been sent, and reporting a failure would release the packet's money.
     // A peer that gets it twice matches both to one packet, by its id.
@@ -1387,8 +1409,7 @@ export class IlpPeerAggregate {
       data: streamData?.toString('base64')
     });
 
-    const fulfilled = PacketCorrelation.fromObject(stored).fulfill().toObject();
-    await this.peerRepo.updatePacket(fulfilled);
+    await this.peerRepo.updatePacket(packet.fulfill().toObject());
 
     return sent();
   }

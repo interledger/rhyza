@@ -143,6 +143,20 @@ describe('CachedPeerRepository', () => {
     assert.equal(await inner.fetchPacketById('packet-1'), undefined);
   });
 
+  test('a fresh read skips a stale cached row and replaces it', async () => {
+    const inner = new InMemoryPeerRepository();
+    const cache = new MapCache();
+    const repo = new CachedPeerRepository(inner, new ConsoleLogger(), cache);
+    await repo.storePacket(packet());
+    await inner.updatePacket({ ...packet(), state: 'REJECTED' });
+    assert.equal((await repo.fetchPacketById('packet-1'))?.state, 'PENDING');
+
+    const fetched = await repo.fetchPacketById('packet-1', { fresh: true });
+
+    assert.equal(fetched?.state, 'REJECTED');
+    assert.equal(cache.values.get('ilp:packet:packet-1')?.state, 'REJECTED');
+  });
+
   test('a cache miss loads Mongo and backfills Redis', async () => {
     const inner = new InMemoryPeerRepository();
     const cache = new MapCache();
