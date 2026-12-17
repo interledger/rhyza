@@ -5,7 +5,9 @@ import { randomUUID } from 'node:crypto';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
-import { ConsoleLogger, IMessage } from 'common-types-lib';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { ConsoleLogger, ILogger, IMessage } from 'common-types-lib';
 import {
   deserializeIlpPrepare,
   deserializeIlpReply,
@@ -1045,5 +1047,289 @@ describe('HttpConnectorTransport — a callback is answered once it is handled',
     } finally {
       await transport.stop();
     }
+  });
+});
+
+describe('HttpConnectorTransport — an inbound reply the peer does not take', () => {
+  const PEER = 'peer-1';
+
+  // Answers each callback with the next status, then repeats the last one.
+  async function run(options: {
+    statuses?: number[];
+    deadlineInMs: number;
+    reply?: 'FULFILL' | 'REJECT';
+    configured?: boolean;
+    // The peer's settings arrive this long after the reply is sent.
+    configuredAfterMs?: number;
+    reachable?: boolean;
+    // The peer never answers this many of its first requests.
+    hangs?: number;
+    maxRetryMs?: number;
+    authToken?: string;
+    answerAfterMs?: number;
+  }) {
+    const statuses = options.statuses ?? [200];
+    let calls = 0;
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        // Where a redirect leads: a page that answers anything with a 200.
+        if (req.url === '/elsewhere') {
+          res.writeHead(200).end();
+          return;
+        }
+        const status = statuses[Math.min(calls, statuses.length - 1)];
+        calls += 1;
+        if (calls <= (options.hangs ?? 0)) return;
+        setTimeout(() => {
+          res
+            .writeHead(
+              status,
+              status >= 300 && status < 400 ? { location: '/elsewhere' } : {}
+            )
+            .end();
+        }, options.answerAfterMs ?? 0);
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const close = () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections();
+      });
+    if (options.reachable === false) await close();
+
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const logger = new ConsoleLogger() as ILogger;
+    logger.error = (message: unknown) => {
+      errors.push(String(message));
+    };
+    logger.warn = (message: unknown) => {
+      warnings.push(String(message));
+    };
+
+    const directory = new PeerDirectory();
+    const configure = () =>
+      directory.upsertFromEvent(
+        new ILPPeerCreatedEvent({
+          peerId: PEER,
+          http: {
+            outgoing: {
+              endpoint: `${base}/ilp`,
+              callbackEndpoint: `${base}/ilp/callback`,
+              authToken: options.authToken ?? 'token'
+            }
+          },
+          isActive: true
+        })
+      );
+    if (options.configuredAfterMs !== undefined) {
+      setTimeout(configure, options.configuredAfterMs);
+    } else if (options.configured !== false) {
+      configure();
+    }
+
+    const transport = new HttpConnectorTransport({
+      directory,
+      port: 0,
+      logger,
+      acceptTimeoutMs: 100,
+      callbackRetryDelayMs: 10,
+      callbackMaxRetryMs: options.maxRetryMs
+    });
+    const packet = prepare({ peerId: PEER });
+    const deadline = new Date(Date.now() + options.deadlineInMs).toISOString();
+    try {
+      if (options.reply === 'REJECT') {
+        await transport.sendReject(rejectPacket(packet), PEER, deadline);
+      } else {
+        await transport.sendFulfill(fulfillPacket(packet), PEER, deadline);
+      }
+    } finally {
+      if (options.reachable !== false) await close();
+    }
+    return { errors, warnings, calls, packetId: packet.packetId };
+  }
+
+  function assertGaveUp(
+    result: { errors: string[]; packetId: string },
+    reason: RegExp
+  ): void {
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0].includes(result.packetId));
+    assert.ok(result.errors[0].includes(PEER));
+    assert.match(result.errors[0], reason);
+  }
+
+  test('a fulfill for a peer with no outgoing config is logged as an error at the deadline', async () => {
+    const result = await run({ configured: false, deadlineInMs: 200 });
+    assertGaveUp(result, /no outgoing config/);
+    assert.equal(result.calls, 0);
+  });
+
+  test('a fulfill waits for the settings of a peer not known yet, as after a restart', async () => {
+    const result = await run({ configuredAfterMs: 50, deadlineInMs: 5_000 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+  });
+
+  test('a late fulfill waits a moment for the settings of a peer not known yet', async () => {
+    const result = await run({ configuredAfterMs: 30, deadlineInMs: -1_000 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+  });
+
+  test('a fulfill whose first request gets no answer is tried again before the deadline', async () => {
+    const result = await run({ hangs: 1, deadlineInMs: 2_000 });
+    assert.equal(result.calls, 2);
+    assert.deepEqual(result.errors, []);
+  });
+
+  // A signal set on a Request can be collected, and its timeout with it.
+  test(
+    'a request that gets no answer times out even when garbage is collected',
+    { timeout: 5_000 },
+    async () => {
+      setFlagsFromString('--expose-gc');
+      const collect = setInterval(runInNewContext('gc') as () => void, 10);
+      try {
+        const result = await run({ hangs: 1, deadlineInMs: 3_000 });
+        assert.equal(result.calls, 2);
+      } finally {
+        clearInterval(collect);
+      }
+    }
+  );
+
+  test(
+    'a deadline far away does not keep a fulfill retrying without end',
+    { timeout: 5_000 },
+    async () => {
+      const result = await run({
+        statuses: [503],
+        deadlineInMs: 365 * 24 * 60 * 60 * 1_000,
+        maxRetryMs: 100
+      });
+      assertGaveUp(result, /tried for 100 ms.*HTTP 503/);
+    }
+  );
+
+  test('the error says why the peer could not be reached', async () => {
+    const result = await run({ reachable: false, deadlineInMs: 50 });
+    assertGaveUp(result, /ECONNREFUSED/);
+  });
+
+  test('an auth token that cannot be sent is not logged', async () => {
+    const result = await run({ authToken: 'SECRET\nX', deadlineInMs: 50 });
+    assertGaveUp(result, /outgoing config is not valid/);
+    assert.ok(
+      ![...result.errors, ...result.warnings].some((m) => m.includes('SECRET'))
+    );
+  });
+
+  for (const status of [401, 408, 429]) {
+    test(`a fulfill the peer answers with a ${status} is retried`, async () => {
+      const result = await run({
+        statuses: [status, 200],
+        deadlineInMs: 5_000
+      });
+      assert.equal(result.calls, 2);
+      assert.deepEqual(result.errors, []);
+    });
+  }
+
+  for (const status of [301, 308]) {
+    test(`a fulfill the peer answers with a ${status} is not followed, and logged as an error`, async () => {
+      const result = await run({ statuses: [status], deadlineInMs: 30_000 });
+      assertGaveUp(result, new RegExp(`HTTP ${status}`));
+      assert.equal(result.calls, 1);
+    });
+  }
+
+  test(
+    'a fulfill the peer never answers is logged as an error at the deadline',
+    { timeout: 5_000 },
+    async () => {
+      const result = await run({ hangs: Infinity, deadlineInMs: 200 });
+      assertGaveUp(result, /deadline passed/);
+    }
+  );
+
+  test(
+    'a late fulfill the peer never answers is given up on after the accept timeout',
+    { timeout: 5_000 },
+    async () => {
+      const result = await run({ hangs: Infinity, deadlineInMs: -1_000 });
+      assertGaveUp(result, /deadline passed/);
+      assert.equal(result.calls, 1);
+    }
+  );
+
+  test('the error does not claim that money moved, as a fulfill can be for a zero-amount probe', async () => {
+    const result = await run({ statuses: [404], deadlineInMs: 30_000 });
+    assert.match(result.errors[0], /If the packet carried money/);
+  });
+
+  test('a fulfill sent in time but answered late is not said to have arrived late', async () => {
+    const result = await run({ answerAfterMs: 80, deadlineInMs: 40 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /answered after the callback deadline/);
+  });
+
+  test('a fulfill the peer answers with a 4xx is logged as an error, and not retried', async () => {
+    const result = await run({ statuses: [404], deadlineInMs: 30_000 });
+    assertGaveUp(result, /HTTP 404/);
+    assert.equal(result.calls, 1);
+  });
+
+  test('a fulfill answered with 5xx until the deadline is retried, then logged as an error', async () => {
+    const result = await run({ statuses: [503], deadlineInMs: 200 });
+    assertGaveUp(result, /deadline passed.*HTTP 503/);
+    assert.ok(result.calls > 1);
+  });
+
+  test('a fulfill for an unreachable peer is logged as an error at the deadline', async () => {
+    const result = await run({ reachable: false, deadlineInMs: 200 });
+    assertGaveUp(result, /deadline passed/);
+  });
+
+  test('a fulfill taken after the deadline is sent once, with a warning', async () => {
+    const result = await run({ deadlineInMs: -1_000 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.ok(result.warnings[0].includes(result.packetId));
+    assert.ok(result.warnings[0].includes(PEER));
+    assert.match(result.warnings[0], /after the callback deadline/);
+  });
+
+  test('a fulfill that fails after the deadline is sent once, and logged as an error', async () => {
+    const result = await run({ statuses: [503], deadlineInMs: -1_000 });
+    assertGaveUp(result, /deadline passed.*HTTP 503/);
+    assert.equal(result.calls, 1);
+  });
+
+  test('a fulfill the peer takes on a retry is not logged as undelivered', async () => {
+    const result = await run({ statuses: [503, 200], deadlineInMs: 30_000 });
+    assert.equal(result.calls, 2);
+    assert.deepEqual(result.errors, []);
+  });
+
+  test('an undelivered reject is only a warning', async () => {
+    const result = await run({
+      statuses: [404],
+      deadlineInMs: 30_000,
+      reply: 'REJECT'
+    });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.ok(result.warnings[0].includes(result.packetId));
+    assert.ok(result.warnings[0].includes(PEER));
   });
 });

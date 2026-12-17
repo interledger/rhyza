@@ -26,6 +26,12 @@ const DEFAULT_PATH = '/ilp';
 const DEFAULT_CALLBACK_PATH = '/ilp/callback';
 const DEFAULT_ACCEPT_TIMEOUT_MS = 5_000;
 const DEFAULT_CALLBACK_RETRY_DELAY_MS = 500;
+// The longest a callback is tried. The peer sets the deadline, so it can be far
+// away, and the commands in the same batch wait for this one.
+const DEFAULT_CALLBACK_MAX_RETRY_MS = 60_000;
+// 4xx answers to a callback that can pass on a retry. A Rhyza that is
+// starting answers 401 until it has read its peers.
+const RETRYABLE_CALLBACK_STATUSES = new Set([401, 408, 429]);
 const REQUEST_ID_HEADER = 'request-id';
 const CALLBACK_URL_HEADER = 'callback-url';
 // An inbound Request-Id becomes our packet id, so it must be the UUID that
@@ -42,6 +48,7 @@ export interface HttpConnectorTransportOptions {
   logger?: ILogger;
   acceptTimeoutMs?: number;
   callbackRetryDelayMs?: number;
+  callbackMaxRetryMs?: number;
   /** This node's ILP address — set as `triggeredBy` on connector-originated rejects. */
   ilpAddress?: string;
 }
@@ -55,6 +62,7 @@ export class HttpConnectorTransport implements IConnectorTransport {
   private readonly _logger: ILogger;
   private readonly _acceptTimeoutMs: number;
   private readonly _callbackRetryDelayMs: number;
+  private readonly _callbackMaxRetryMs: number;
   private readonly _ilpAddress?: string;
 
   private _server?: http.Server;
@@ -75,6 +83,8 @@ export class HttpConnectorTransport implements IConnectorTransport {
       options.acceptTimeoutMs ?? DEFAULT_ACCEPT_TIMEOUT_MS;
     this._callbackRetryDelayMs =
       options.callbackRetryDelayMs ?? DEFAULT_CALLBACK_RETRY_DELAY_MS;
+    this._callbackMaxRetryMs =
+      options.callbackMaxRetryMs ?? DEFAULT_CALLBACK_MAX_RETRY_MS;
     this._ilpAddress = options.ilpAddress;
   }
 
@@ -231,67 +241,130 @@ export class HttpConnectorTransport implements IConnectorTransport {
     await this._sendInboundReply(peerId, reject, callbackDeadline);
   }
 
+  // Tries until the peer takes the reply, refuses it for good, the callback
+  // deadline passes, or it has tried for the longest it may. A reply that is
+  // already late is still tried once.
   private async _sendInboundReply(
     peerId: string,
     response: WireResponse,
     callbackDeadline: string
   ): Promise<void> {
-    const outgoing = this._directory.getOutgoing(peerId);
-    if (!outgoing) {
-      this._logger.warn(
-        `Peer ${peerId} has no outgoing config; dropping callback for packet ${response.packetId}`
-      );
-      return;
-    }
-
-    await this._sendCallback(
-      response.packetId,
-      response,
-      outgoing.callbackEndpoint,
-      callbackDeadline,
-      outgoing.authToken
-    );
-  }
-
-  private async _sendCallback(
-    packetId: string,
-    response: WireResponse,
-    callbackUrl: string,
-    callbackDeadline: string,
-    authToken: string
-  ): Promise<void> {
+    const { packetId } = response;
     const deadline = Date.parse(callbackDeadline);
+    const isPastDeadline = () =>
+      !Number.isFinite(deadline) || Date.now() >= deadline;
+    const startedAt = Date.now();
+    const retryUntil = Math.min(
+      Number.isFinite(deadline) ? deadline : startedAt,
+      startedAt + this._callbackMaxRetryMs
+    );
     while (true) {
+      let giveUpAt = retryUntil;
       try {
-        const res = await fetch(callbackUrl, {
-          method: 'POST',
-          headers: {
-            'content-type': ILP_CONTENT_TYPE,
-            authorization: `Bearer ${authToken}`,
-            [REQUEST_ID_HEADER]: packetId
-          },
-          body: new Uint8Array(serializeWireResponse(response))
-        });
+        // Looked up on each try: after a restart, a command can come before
+        // the directory has read the peer's event.
+        const outgoing = this._directory.getOutgoing(peerId);
+        if (!outgoing) {
+          // A late reply waits a moment too, to get its one try.
+          giveUpAt = Math.max(retryUntil, startedAt + this._acceptTimeoutMs);
+          throw new Error('the peer has no outgoing config');
+        }
 
-        if (res.ok || (res.status >= 400 && res.status < 500)) {
+        const res = await fetch(
+          this._callbackRequest(
+            outgoing.callbackEndpoint,
+            outgoing.authToken,
+            response
+          ),
+          // For this try only: when no answer comes, another can still make
+          // it. Set here, as one set on the Request can be garbage collected
+          // and never fire.
+          { signal: AbortSignal.timeout(this._acceptTimeoutMs) }
+        );
+
+        if (res.ok) {
+          if (response.kind === 'FULFILL' && isPastDeadline()) {
+            this._logger.warn(
+              `Peer ${peerId} took the fulfill for packet ${packetId}, but answered after the callback deadline ${callbackDeadline}; if it also arrived late, the peer may have treated the packet as failed`
+            );
+          }
+          return;
+        }
+        if (res.status < 500 && !RETRYABLE_CALLBACK_STATUSES.has(res.status)) {
+          this._logUndelivered(
+            response,
+            peerId,
+            `the peer answered HTTP ${res.status}`
+          );
           return;
         }
         throw new Error(`callback POST got HTTP ${res.status}`);
       } catch (err) {
-        if (!Number.isFinite(deadline) || Date.now() >= deadline) {
-          this._logger.warn(
-            `Giving up delivering callback for packet ${packetId}: callback deadline passed. Last error: ${(err as Error).message}`
+        const error = describeError(err);
+        if (Date.now() >= giveUpAt) {
+          const reason = isPastDeadline()
+            ? 'callback deadline passed'
+            : `tried for ${this._callbackMaxRetryMs} ms, the longest allowed, though the callback deadline is ${callbackDeadline}`;
+          this._logUndelivered(
+            response,
+            peerId,
+            `${reason}. Last error: ${error}`
           );
           return;
         }
         this._logger.warn(
-          `Callback delivery for packet ${packetId} failed, retrying: ${(err as Error).message}`
+          `Callback delivery for packet ${packetId} to peer ${peerId} failed, retrying: ${error}`
         );
         await new Promise((resolve) =>
           setTimeout(resolve, this._callbackRetryDelayMs)
         );
       }
     }
+  }
+
+  private _callbackRequest(
+    url: string,
+    authToken: string,
+    response: WireResponse
+  ): Request {
+    const body = new Uint8Array(serializeWireResponse(response));
+    try {
+      return new Request(url, {
+        method: 'POST',
+        headers: {
+          'content-type': ILP_CONTENT_TYPE,
+          authorization: `Bearer ${authToken}`,
+          [REQUEST_ID_HEADER]: response.packetId
+        },
+        body,
+        // Followed, a 301 or 302 becomes a GET without the reply, and its 200
+        // would count as delivered.
+        redirect: 'manual'
+      });
+    } catch {
+      // The error quotes the token, or the credentials in the URL.
+      throw new Error('the outgoing config is not valid');
+    }
+  }
+
+  // Only reports it. ILP has already told Payments that a Fulfill for money was
+  // sent, so the receiver is credited, and that stands: no answer here proves
+  // that the peer didn't take the Fulfill. A Fulfill for a zero-amount probe
+  // and a Reject move no money.
+  private _logUndelivered(
+    response: WireResponse,
+    peerId: string,
+    reason: string
+  ): void {
+    if (response.kind === 'FULFILL') {
+      this._logger.error(
+        `Giving up delivering the fulfill for packet ${response.packetId} to peer ${peerId}: ${reason}. If the packet carried money, the receiver is credited, but the peer may not owe it`
+      );
+      return;
+    }
+    this._logger.warn(
+      `Giving up delivering the reject for packet ${response.packetId} to peer ${peerId}: ${reason}`
+    );
   }
 
   private async _deliverResponse(response: WireResponse): Promise<void> {
@@ -452,6 +525,15 @@ class PeerHttpError extends Error {
   ) {
     super(message);
   }
+}
+
+// fetch says only "fetch failed", and puts the reason in the cause.
+function describeError(err: unknown): string {
+  const { message, cause } = err as Error & {
+    cause?: { code?: string; message?: string };
+  };
+  const reason = cause?.code ?? cause?.message;
+  return reason ? `${message} (${reason})` : message;
 }
 
 function trimTrailingSlashes(value: string): string {
