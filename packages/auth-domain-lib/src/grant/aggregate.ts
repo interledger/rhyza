@@ -508,6 +508,7 @@ export class GrantAggregate {
     if (!this._spcAccountService || !hasStartMethod(interact?.start, 'SPC')) {
       return;
     }
+    if (!this.requestIdToClientKeyMap.has(cmd.requestId)) return;
 
     const grant = {
       accesses: access as IAccessItem[] | undefined,

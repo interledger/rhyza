@@ -602,6 +602,29 @@ describe('GrantAggregate.handleBatch', () => {
           );
         });
 
+        it('does not look up SPC details when the client key is unknown', async () => {
+          const wallets = new MockWalletAddressService();
+          const accounts = new MockSpcAccountService();
+          const spcAggregate = new GrantAggregate(
+            new MockGrantRepo(),
+            wallets,
+            new NullLogger(),
+            undefined,
+            undefined,
+            accounts
+          );
+          const cmd = await makeInteractiveGrantCmd(wallets, {
+            access: [access],
+            interact: { start: ['spc'], spc: spcOrigins }
+          });
+          wallets.setKeys(cmd.payload.client as string, []);
+
+          const { events } = await spcAggregate.handleBatch([cmd]);
+
+          assert.equal(events[0].msgName, GrantCreateFailedEvent.name);
+          assert.deepEqual(accounts.lookups, []);
+        });
+
         it('does not offer SPC when only the redirect is requested', async () => {
           const { stored } = await createSpcGrant({
             interact: { start: ['redirect'] }

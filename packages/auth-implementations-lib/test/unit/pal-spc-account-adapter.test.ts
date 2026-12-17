@@ -70,12 +70,14 @@ describe('PalSpcAccountAdapter', () => {
     assert.deepEqual(lookups, [[null, 'alice']]);
   });
 
-  test('looks up a wallet address on another host by its domain', async () => {
+  test('does not offer SPC for a wallet address on another host', async () => {
     const { adapter, lookups } = setup();
 
-    await adapter.getSpcAccount('https://custom.example/alice');
-
-    assert.deepEqual(lookups, [['custom.example', 'alice']]);
+    assert.equal(
+      await adapter.getSpcAccount('https://custom.example/alice'),
+      undefined
+    );
+    assert.deepEqual(lookups, []);
   });
 
   test('returns the name of the wallet address that a receiver pays into', async () => {
