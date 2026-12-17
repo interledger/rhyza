@@ -40,6 +40,7 @@ export class PalSpcAccountAdapter implements ISpcAccountService {
 
       return {
         displayName: wallet.publicName,
+        assetCode: wallet.assetCode,
         passkeys: passkeys
           .filter((passkey) => !passkey.revoked)
           .map(({ credentialId, rpId }) => ({ credentialId, rpId }))

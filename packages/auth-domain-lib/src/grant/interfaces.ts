@@ -181,6 +181,7 @@ export interface ISpcOrigins {
 
 export interface ISpcAccount {
   displayName: string;
+  assetCode: string;
   /** Active passkeys only. */
   passkeys: { credentialId: string; rpId: string }[];
 }
