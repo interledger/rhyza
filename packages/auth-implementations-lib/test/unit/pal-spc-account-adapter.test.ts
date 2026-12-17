@@ -21,7 +21,12 @@ function setup(overrides: object = {}, getPaymentIntent?: () => never) {
   const palClient = {
     resolveWalletAddressByAlias: async (...args: unknown[]) => {
       lookups.push(args);
-      return { id: 'wallet-1', publicName: 'Alice', isActive: true };
+      return {
+        id: 'wallet-1',
+        publicName: 'Alice',
+        assetCode: 'USD',
+        isActive: true
+      };
     },
     getWalletAddressPasskeys: async () => [
       {
@@ -57,6 +62,7 @@ describe('PalSpcAccountAdapter', () => {
 
     assert.deepEqual(await adapter.getSpcAccount(ALICE), {
       displayName: 'Alice',
+      assetCode: 'USD',
       passkeys: [
         { credentialId: 'cred-1', rpId: 'wallet.example', publicKey: 'a2V5' }
       ]
@@ -64,12 +70,14 @@ describe('PalSpcAccountAdapter', () => {
     assert.deepEqual(lookups, [[null, 'alice']]);
   });
 
-  test('looks up a wallet address on another host by its domain', async () => {
+  test('does not offer SPC for a wallet address on another host', async () => {
     const { adapter, lookups } = setup();
 
-    await adapter.getSpcAccount('https://custom.example/alice');
-
-    assert.deepEqual(lookups, [['custom.example', 'alice']]);
+    assert.equal(
+      await adapter.getSpcAccount('https://custom.example/alice'),
+      undefined
+    );
+    assert.deepEqual(lookups, []);
   });
 
   test('returns the name of the wallet address that a receiver pays into', async () => {

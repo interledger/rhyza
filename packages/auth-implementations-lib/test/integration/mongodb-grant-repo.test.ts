@@ -99,7 +99,7 @@ describe('MongoDbGrantRepo grant page filters', () => {
 
   const pageIds = (p: { items: IGrant[] }) => p.items.map((g) => g.id);
 
-  test('stores and removes the SPC payment details of a grant', async () => {
+  test('stores and claims the SPC payment details of a grant once', async () => {
     const id = randomUUID();
     const spc = {
       challenge: 'Y2hhbGxlbmdl',
@@ -119,11 +119,34 @@ describe('MongoDbGrantRepo grant page filters', () => {
 
     assert.deepEqual((await repo.fetchById(id))?.spc, spc);
 
-    await repo.removeSpcInteractions([id]);
+    assert.equal(await repo.claimSpcInteraction(id, 'other'), false);
+    assert.equal(await repo.claimSpcInteraction(id, spc.challenge), true);
+    assert.equal(await repo.claimSpcInteraction(id, spc.challenge), false);
 
     const grant = await repo.fetchById(id);
     assert.ok(grant);
     assert.equal(grant.spc, undefined);
+  });
+
+  test('stores SPC payment details without a payee name', async () => {
+    const id = randomUUID();
+    const spc = {
+      challenge: 'Y2hhbGxlbmdl',
+      expiresAt: new Date(T0),
+      rpId: 'wallet.example',
+      credentialIds: ['cred-1'],
+      instrument: { displayName: 'Alice', icon: 'data:,' },
+      total: { currency: 'USD', value: '5.00' },
+      payeeOrigin: 'https://shop.example'
+    };
+
+    await repo.storeMany([
+      { ...makeGrant({ id, createdAt: new Date(T0) }), spc }
+    ]);
+
+    const stored = (await repo.fetchById(id))?.spc;
+    assert.deepEqual(stored, spc);
+    assert.ok(stored && !('payeeName' in stored));
   });
 
   test('filters by state', async () => {

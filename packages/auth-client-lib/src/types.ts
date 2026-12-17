@@ -120,7 +120,7 @@ export interface SpcInteractionResult {
   rpId: string;
   credentialIds: string[];
   instrument: { displayName: string; icon: string };
-  payeeName: string;
+  payeeName?: string;
   payeeOrigin: string;
   total: { currency: string; value: string };
 }

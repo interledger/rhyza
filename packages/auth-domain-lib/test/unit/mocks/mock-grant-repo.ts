@@ -1,8 +1,10 @@
 import {
+  GrantState,
   IAccessToken,
   IContinuedGrantUpdate,
   IFinishedInteractiveGrantUpdate,
   IGrant,
+  InteractionState,
   IGrantPageOpts,
   IGrantRepository,
   IRevokedGrantUpdate,
@@ -59,11 +61,22 @@ export class MockGrantRepo implements IGrantRepository {
     }
   }
 
-  async removeSpcInteractions(grantIds: string[]): Promise<void> {
-    for (const id of grantIds) {
-      const existing = this._store.get(id);
-      if (existing) this._store.set(id, { ...existing, spc: undefined });
+  async claimSpcInteraction(
+    grantId: string,
+    challenge: string
+  ): Promise<boolean> {
+    const existing = this._store.get(grantId);
+    if (
+      !existing ||
+      existing.state !== GrantState.PENDING ||
+      existing.spc?.challenge !== challenge ||
+      (existing.interaction &&
+        existing.interaction.state !== InteractionState.PENDING)
+    ) {
+      return false;
     }
+    this._store.set(grantId, { ...existing, spc: undefined });
+    return true;
   }
 
   async storeFinishedInteractiveGrants(

@@ -165,7 +165,7 @@ export interface ISpcInteraction {
     displayName: string;
     icon: string;
   };
-  payeeName: string;
+  payeeName?: string;
   total: {
     currency: string;
     value: string;
@@ -188,6 +188,7 @@ export interface ISpcPasskey {
 
 export interface ISpcAccount {
   displayName: string;
+  assetCode: string;
   /** Active passkeys only. */
   passkeys: ISpcPasskey[];
 }
@@ -203,7 +204,10 @@ export interface ISpcAssertion {
 }
 
 export interface ISpcAccountService {
-  /** Name of the wallet address that a receiver pays into, if it is known. */
+  /**
+   * publicName of the wallet address that a receiver pays into. Undefined if
+   * that wallet address is unknown or has no publicName.
+   */
   getPayeeName(receiver: string): Promise<string | undefined>;
   getSpcAccount(walletAddressUrl: string): Promise<ISpcAccount | undefined>;
 }
@@ -312,8 +316,7 @@ export interface IGrantRepository {
   storeMany(grants: IGrant[]): Promise<void>;
   storeRotatedGrants(updates: IRotatedGrantUpdate[]): Promise<void>;
   storeContinuedGrants(grants: IContinuedGrantUpdate[]): Promise<void>;
-  /** Removes the SPC challenges of these grants, so they cannot be used again. */
-  removeSpcInteractions(grantIds: string[]): Promise<void>;
+  claimSpcInteraction(grantId: string, challenge: string): Promise<boolean>;
   storeFinishedInteractiveGrants(
     grants: IFinishedInteractiveGrantUpdate[]
   ): Promise<void>;

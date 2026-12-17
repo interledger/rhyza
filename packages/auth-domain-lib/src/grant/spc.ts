@@ -2,7 +2,10 @@ import { randomBytes } from 'crypto';
 import {
   AccessAction,
   AccessType,
+  IAccessItem,
+  IAccessLimit,
   IGrant,
+  InteractiveAccessType,
   ISpcAccount,
   ISpcInteraction,
   ISpcOrigins
@@ -36,28 +39,91 @@ export function isHttpsOrigin(value: string | undefined): boolean {
 
 type SpcGrantInput = Pick<IGrant, 'accesses' | 'subjectIds'>;
 
-// The dialog only asks to confirm a payment. LIST is left out because it gives
-// access to all payments of the wallet address. READ needs the payment's id.
-const SPC_ACTIONS: AccessAction[] = [AccessAction.CREATE, AccessAction.READ];
+const SPC_ACTIONS: AccessAction[] = [
+  AccessAction.CREATE,
+  AccessAction.READ,
+  AccessAction.LIST
+];
 
 /**
- * Returns the wallet address that pays if the SPC dialog can show everything
- * the grant asks for, otherwise undefined. The dialog only shows one payee and
- * one amount, so the grant must be for a single, one-time outgoing payment to
- * a given receiver, with a debit limit, and nothing else.
+ * Returns the access item that SPC confirms, if the dialog can show everything
+ * the grant asks the RO to approve, otherwise undefined. Only interactive items
+ * need the RO's approval, and the dialog only shows one amount, so the grant
+ * must have a single interactive item, for outgoing payments. Non-interactive
+ * items (quotes, incoming payments) can be granted alongside it.
  */
+export function getSpcAccess(grant: SpcGrantInput): IAccessItem | undefined {
+  if (grant.subjectIds?.length) return;
+
+  const interactive = (grant.accesses ?? []).filter(({ type }) =>
+    InteractiveAccessType.includes(type)
+  );
+  if (interactive.length !== 1) return;
+
+  const [access] = interactive;
+  if (access.type !== AccessType.OUTGOING_PAYMENT) return;
+  if (!access.actions.includes(AccessAction.CREATE)) return;
+  if (!access.actions.every((action) => SPC_ACTIONS.includes(action))) return;
+
+  return access;
+}
+
+/** Returns the wallet address that pays, if SPC can be offered for the grant. */
 export function getSpcPayer(grant: SpcGrantInput): string | undefined {
-  if (grant.subjectIds?.length || grant.accesses?.length !== 1) return;
+  return getSpcAccess(grant)?.identifier;
+}
 
-  const [{ type, actions, identifier, limits }] = grant.accesses;
-  if (type !== AccessType.OUTGOING_PAYMENT || !limits) return;
-  if (!actions.includes(AccessAction.CREATE)) return;
-  if (!actions.every((action) => SPC_ACTIONS.includes(action))) return;
-  if (!limits.receiver || !limits.debitAmount || limits.interval) return;
-  // The browser rejects currencies that are not 3-letter codes.
-  if (!/^[A-Z]{3}$/.test(limits.assetCode)) return;
+const DURATION_UNITS: Record<string, string> = {
+  Y: 'year',
+  M: 'month',
+  W: 'week',
+  D: 'day',
+  TH: 'hour',
+  TM: 'minute',
+  TS: 'second'
+};
 
-  return identifier;
+/**
+ * Describes an ISO 8601 repeating interval (e.g. R12/2026-01-01T00:00:00Z/P1M)
+ * as "per month, 12 times". Returns undefined for intervals it cannot describe,
+ * such as durations with more than one unit.
+ */
+export function describeSpcInterval(interval: string): string | undefined {
+  const [repeat, ...parts] = interval.split('/');
+  const repetitions = /^R(\d*|-1)$/.exec(repeat)?.[1];
+  if (repetitions === undefined || parts.length !== 2) return;
+
+  const duration = parts.find((part) => part.startsWith('P'));
+  const match = duration && /^P(T?)(\d+)([YMWDHS])$/.exec(duration);
+  if (!match) return;
+  const unit = DURATION_UNITS[match[1] + match[3]];
+  const count = Number(match[2]);
+  if (!unit || count < 1) return;
+
+  const every = count === 1 ? `per ${unit}` : `every ${count} ${unit}s`;
+  if (repetitions === '' || repetitions === '-1') return every;
+  const times = Number(repetitions);
+  return `${every}, ${times === 1 ? 'once' : `${times} times`}`;
+}
+
+/**
+ * Describes what the RO approves beyond the one-time amount in `total`, for
+ * the instrument's display name. The browser shows it and the passkey signs
+ * it. Returns an empty string for a one-time debit amount, which `total`
+ * already shows, and undefined if the terms cannot be described.
+ */
+function describeSpcTerms(
+  limits: IAccessLimit | undefined,
+  total: string
+): string | undefined {
+  if (!limits?.debitAmount && !limits?.receiveAmount) return 'no amount limit';
+
+  const interval = limits.interval && describeSpcInterval(limits.interval);
+  if (limits.interval && !interval) return;
+  const recurring = interval ? ` ${interval}` : '';
+
+  if (limits.debitAmount) return recurring && `${total}${recurring}`;
+  return `receiver gets ${total}${recurring}, fees may apply`;
 }
 
 /** Formats an amount as the decimal string that the Payment Request API requires. */
@@ -82,14 +148,23 @@ export function createSpcInteraction(
   instrumentIcon: string,
   origins: ISpcOrigins | undefined
 ): ISpcInteraction | undefined {
-  const limits = getSpcPayer(grant) ? grant.accesses?.[0].limits : undefined;
+  const access = getSpcAccess(grant);
   // SPC takes a single RP ID, so only offer the passkeys that share one.
   const rpId = account?.passkeys[0]?.rpId;
-  if (!limits?.debitAmount || !account?.displayName || !rpId) return;
-  if (!payeeName) return;
+  if (!access || !account?.displayName || !rpId) return;
   if (!origins || !isHttpsOrigin(origins.origin)) return;
   if (origins.frameOrigin !== undefined && !isHttpsOrigin(origins.frameOrigin))
     return;
+
+  const { limits } = access;
+  const amount = limits?.debitAmount ?? limits?.receiveAmount;
+  const currency = limits && amount ? limits.assetCode : account.assetCode;
+  if (!/^[A-Z]{3}$/.test(currency)) return;
+  const value =
+    limits && amount ? formatSpcAmount(amount, limits.assetScale) : '0';
+
+  const terms = describeSpcTerms(limits, `${value} ${currency}`);
+  if (terms === undefined) return;
 
   return {
     challenge: randomBytes(SPC_CHALLENGE_BYTES).toString('base64url'),
@@ -98,13 +173,15 @@ export function createSpcInteraction(
     credentialIds: account.passkeys
       .filter((passkey) => passkey.rpId === rpId)
       .map((passkey) => passkey.credentialId),
-    instrument: { displayName: account.displayName, icon: instrumentIcon },
-    payeeName,
+    instrument: {
+      displayName: terms
+        ? `${account.displayName} · ${terms}`
+        : account.displayName,
+      icon: instrumentIcon
+    },
+    ...(payeeName && { payeeName }),
     payeeOrigin: origins.origin,
     ...(origins.frameOrigin && { frameOrigin: origins.frameOrigin }),
-    total: {
-      currency: limits.assetCode,
-      value: formatSpcAmount(limits.debitAmount, limits.assetScale)
-    }
+    total: { currency, value }
   };
 }
