@@ -14,11 +14,13 @@ import {
   IMessageProducer,
   IMessageProducerAcks
 } from 'common-types-lib';
+import { StreamMaxMoneyFrame } from 'ilp-protocol-stream/dist/src/packet.js';
 import {
   DispatchPreparePacketCmd,
   ExpirePacketCmd,
   createFakeResolveStreamCredentials,
   encodeStreamFulfillReply,
+  encodeStreamQuoteReply,
   type IncomingMoney,
   IlpPeerAggregate,
   ILPPaymentConfirmedEvent,
@@ -274,6 +276,24 @@ async function wake(started: Started) {
   ]);
 }
 
+// An F99 from the receiver, with the room it has left for the stream.
+async function refuseForRoom(
+  started: Started,
+  dispatch: DispatchPreparePacketCmd,
+  room: { arrived: string; receiveMax: string; totalReceived: string }
+) {
+  const data = encodeStreamQuoteReply({
+    sharedSecret: started.credentials.sharedSecret,
+    prepareData: Buffer.from(dispatch.payload.data as string, 'base64'),
+    prepareAmount: room.arrived,
+    assetCode: 'USD',
+    assetScale: 9,
+    maxMoney: new StreamMaxMoneyFrame(1, room.receiveMax, room.totalReceived)
+  });
+  assert.ok(data);
+  await reject(started, dispatch, 'F99', data.toString('base64'));
+}
+
 // The first packet, the whole 100, is refused: the peer takes at most 10.
 async function limitTo10(started: Started) {
   const [first] = dispatched(started);
@@ -392,10 +412,10 @@ describe('IlpCommandHandler — retries (RZB-2)', () => {
     await reject(started, refused, 'T04');
     const before = newPackets(started);
 
-    // Woken while backing off, it sends the packets in flight again, which
-    // the connector sends only once, and nothing new.
+    // Woken while backing off, it sends nothing.
     await wake(started);
     assert.equal(newPackets(started), before, 'still backing off');
+    assert.equal(dispatched(started).length, before, 'and repeats nothing');
 
     context.mock.timers.tick(RETRY_BACKOFF_BASE_MS);
     await wake(started);
@@ -525,7 +545,7 @@ describe('IlpCommandHandler — a lost packet (RZB-2)', () => {
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
   });
 
-  test('a wake-up that comes again sends the packets it saved but could not dispatch', async (context) => {
+  test('a packet a wake-up saved but could not dispatch goes again once it is lost', async (context) => {
     const started = await startPayment(context);
     const answered = await limitTo10(started);
     const [refused] = unanswered(started, answered);
@@ -535,21 +555,35 @@ describe('IlpCommandHandler — a lost packet (RZB-2)', () => {
     context.mock.timers.tick(RETRY_BACKOFF_BASE_MS);
     failNextNewDispatch(started);
     await assert.rejects(wake(started), /dispatch failed/);
-    const failedAt = dispatched(started).length;
-
     const saved = (await started.repo.fetchPaymentSend('pay-1'))!.inFlight!;
-    const lost = saved.filter(
+    const [lost] = saved.filter(
       (p) => !dispatched(started).some((d) => d.payload.packetId === p.packetId)
     );
-    assert.equal(lost.length, 1, 'saved, never dispatched');
+    assert.ok(lost, 'saved, never dispatched');
 
-    // Every packet still unanswered goes again: the connector sends a packet
-    // id it already holds only once.
+    // The wake-up again dispatches nothing: a packet still within its
+    // expiry could reach the peer twice.
+    const before = dispatched(started).length;
     await wake(started);
-    const resent = dispatched(started)
-      .slice(failedAt)
-      .map((d) => d.payload.packetId);
-    assert.deepEqual(resent.sort(), saved.map((p) => p.packetId).sort());
+    assert.equal(dispatched(started).length, before);
+
+    // The other packets are answered; the lost one goes again soon after
+    // its expiry.
+    for (const other of unanswered(started, answered)) {
+      answered.add(other.payload.packetId);
+      await fulfill(started, other);
+    }
+    const sentBefore = newPackets(started);
+    await runTimer(
+      started,
+      30_000 + LOST_PACKET_GRACE_MS + RETRY_BACKOFF_BASE_MS
+    );
+    const packet = await started.repo.fetchPacketById(lost.packetId);
+    assert.equal(packet?.state, 'EXPIRED');
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.ok(!send?.inFlight?.some((p) => p.packetId === lost.packetId));
+    assert.ok(newPackets(started) > sentBefore, 'its amount goes again');
+    assert.equal(outcome(started), undefined);
   });
 });
 
@@ -738,6 +772,56 @@ describe('IlpCommandHandler — a late Fulfill with other packets in flight (RZB
     const confirmed = outcome(started) as ILPPaymentConfirmedEvent;
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
     assert.equal(confirmed.payload.destinationAmount, '100');
+  });
+});
+
+describe('IlpCommandHandler — the receiver refuses a round for lack of room (RZB-2, RZB-3)', () => {
+  test('four packets in flight refused for room count as one refusal, and the payment carries on', async (context) => {
+    const started = await startPayment(context);
+    const answered = await limitTo10(started);
+    const inFlight = unanswered(started, answered);
+    assert.equal(inFlight.length, 4);
+
+    // Another payer took the room: 5 is left, and each packet of 10 is
+    // refused.
+    for (const packet of inFlight) {
+      answered.add(packet.payload.packetId);
+      await refuseForRoom(started, packet, {
+        arrived: '10',
+        receiveMax: '100',
+        totalReceived: '95'
+      });
+    }
+
+    assert.equal(outcome(started), undefined, 'the refusals do not end it');
+    const next = unanswered(started, answered);
+    assert.deepEqual(
+      next.map((d) => d.payload.amount),
+      ['5']
+    );
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.equal(send?.resentForRoom, 0, 'none was sized within the room');
+  });
+});
+
+describe('IlpCommandHandler — a final error while backing off', () => {
+  test('stops the backoff, so the timer does not wake it every second', async (context) => {
+    const started = await startPayment(context);
+    const answered = await limitTo10(started);
+    const [temporary, final] = unanswered(started, answered);
+    answered.add(temporary.payload.packetId);
+    await reject(started, temporary, 'T04');
+    answered.add(final.payload.packetId);
+    await reject(started, final, 'F02');
+
+    const send = await started.repo.fetchPaymentSend('pay-1');
+    assert.ok(send?.ending, 'ending once the others are answered');
+    assert.equal(send?.retryAt, undefined);
+    const woken = await started.repo.fetchWakeablePaymentSends(
+      new Date(Date.now() + RETRY_BACKOFF_BASE_MS),
+      100
+    );
+    assert.deepEqual(woken, []);
   });
 });
 

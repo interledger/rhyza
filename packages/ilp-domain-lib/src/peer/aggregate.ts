@@ -44,7 +44,7 @@ import {
   recordPacketRetried,
   recordPacketSent,
   recordReply,
-  recordResentForRoom,
+  recordRefusedForRoom,
   refusedForRoom
 } from '../send';
 import { PacketNotFound } from '../packet/errors';
@@ -807,13 +807,12 @@ export class IlpPeerAggregate {
 
   // The send timer's wake-up: the send's backoff has ended, its deadline has
   // passed, or a packet in flight is lost (RZB-2). It sends what it can, or
-  // ends the payment.
-  // - A packet whose answer never came, past its expiry and the grace,
-  //   counts as a timeout: the connector, which expires every packet it
-  //   holds, never held it.
-  // - A packet still unanswered within its expiry is dispatched again, as
-  //   resumeSend does: the wake-up may have come again because dispatching
-  //   it failed. The connector sends a packet id it already holds only once.
+  // ends the payment. A packet whose answer never came, past its expiry and
+  // the grace, counts as a timeout: the connector, which expires every
+  // packet it holds, never held it. That is also how a packet saved by a
+  // wake-up whose dispatch failed goes again. Packets still within their
+  // expiry aren't dispatched again: the connector forgets a packet once its
+  // answer is queued, so the peer could get it twice.
   private async handleWakePaymentSend(
     cmd: WakePaymentSendCmd
   ): Promise<IMessage[]> {
@@ -822,23 +821,15 @@ export class IlpPeerAggregate {
     if (!send || !inFlight) return [];
     const now = new Date();
     let woken = send;
-    const unanswered: SentPacket[] = [];
     for (const current of inFlight) {
+      if (!isLost(send, current, now)) continue;
       const packet = await this.peerRepo.fetchPacketById(current.packetId);
-      const pending = packet?.state === 'PENDING';
-      if (isLost(send, current, now)) {
-        if (packet && pending) {
-          await this.peerRepo.updatePacket(
-            PacketCorrelation.fromObject(packet).expire().toObject()
-          );
-        }
-        woken = recordPacketRetried(woken, current.packetId, now);
-      } else if (pending && !packetHasExpired(packetExpiry(send, current))) {
-        unanswered.push(current);
+      if (packet?.state === 'PENDING') {
+        await this.peerRepo.updatePacket(
+          PacketCorrelation.fromObject(packet).expire().toObject()
+        );
       }
-    }
-    for (const current of unanswered) {
-      await this.dispatchPaymentPacket(send, current);
+      woken = recordPacketRetried(woken, current.packetId, now);
     }
     return this.continueSend(woken);
   }
@@ -1752,18 +1743,17 @@ export class IlpPeerAggregate {
       !refusal.connectionClosed &&
       refusedForRoom(refusal)
     ) {
-      const replied = recordReply(
+      const refused = recordRefusedForRoom(
         send,
+        transitioned.packetId,
         BigInt(transitioned.amount ?? '0'),
         refusal
       );
       if (
-        receiverIsFull(replied) ||
-        (send.resentForRoom ?? 0) < MAX_PACKET_RESENDS_FOR_ROOM
+        receiverIsFull(refused) ||
+        (refused.resentForRoom ?? 0) <= MAX_PACKET_RESENDS_FOR_ROOM
       ) {
-        return this.continueSend(
-          recordResentForRoom(replied, transitioned.packetId)
-        );
+        return this.continueSend(refused);
       }
     }
 

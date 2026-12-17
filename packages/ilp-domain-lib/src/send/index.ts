@@ -282,15 +282,27 @@ export function refusedForRoom(reply: {
   );
 }
 
-// The receiver refused the packet for lack of room: it is answered, and the
-// next packet is sized to the room the refusal reported.
-export function recordResentForRoom(
+// The receiver refused the packet for lack of room (RZB-2, RZB-3): it is
+// answered, and the next packet is sized to the room the refusal reported.
+// As with an F08, a packet sized before a smaller room was known was bound
+// to be refused, so it doesn't count toward the resends: with several in
+// flight, one round of refusals would otherwise end the payment. Nor does
+// one sized before any reply reported a room.
+export function recordRefusedForRoom(
   send: IPaymentSend,
-  packetId: string
+  packetId: string,
+  refusedAmount: bigint,
+  reply: {
+    prepareAmount?: string;
+    receiveMax?: string;
+    totalReceived?: string;
+  }
 ): IPaymentSend {
+  const known = roomInSourceUnits(send);
+  const counts = known !== undefined && refusedAmount <= known;
   return {
-    ...withoutPacket(send, packetId),
-    resentForRoom: (send.resentForRoom ?? 0) + 1
+    ...withoutPacket(recordReply(send, refusedAmount, reply), packetId),
+    resentForRoom: (send.resentForRoom ?? 0) + (counts ? 1 : 0)
   };
 }
 
@@ -396,7 +408,14 @@ export function recordPacketEnded(
   packetId: string,
   failure: SendFailure
 ): IPaymentSend {
-  return { ...withoutPacket(send, packetId), ending: send.ending ?? failure };
+  // Nothing more leaves, so there is no backoff to wake it for: the
+  // packets' answers, or the lost-packet check, end it.
+  const ended = {
+    ...withoutPacket(send, packetId),
+    ending: send.ending ?? failure
+  };
+  delete ended.retryAt;
+  return ended;
 }
 
 export function endSend(

@@ -14,6 +14,7 @@ import {
   recordPacketFulfilled,
   recordPacketRetried,
   recordPacketSent,
+  recordRefusedForRoom,
   recordReply,
   refusedForRoom,
   retryBackoffMs
@@ -245,6 +246,19 @@ describe('an F08 for a packet in flight', () => {
 });
 
 describe('a final error', () => {
+  it('stops a backoff, since nothing more leaves', () => {
+    const now = new Date();
+    const sending = fill(send({ maxPacketAmount: '100' }), 2);
+    const retried = recordPacketRetried(sending, 'packet-1', now);
+    assert.ok(retried.retryAt);
+    const ended = recordPacketEnded(retried, 'packet-2', {
+      failedAt: now.toISOString(),
+      reason: 'REJECTED',
+      rejectCode: 'F02'
+    });
+    assert.equal(ended.retryAt, undefined);
+  });
+
   it('ends the send, keeping the first error, and sends nothing new', () => {
     const sending = fill(send({ maxPacketAmount: '100' }), 3);
     const ended = recordPacketEnded(sending, 'packet-1', {
@@ -409,6 +423,29 @@ describe("a payment send and the receiver's room", () => {
     );
     assert.equal(nextPacket(full, 4), undefined);
     assert.equal(receiverIsFull(full), false);
+  });
+
+  it('counts a refusal for room only for a packet sized within the room known', () => {
+    const refusal = { prepareAmount: '10', ...room('100', '95') };
+    // No room known yet: the packet wasn't sized to one.
+    const first = recordRefusedForRoom(
+      fill(send({ maxPacketAmount: '10' }), 4),
+      'packet-1',
+      10n,
+      refusal
+    );
+    assert.equal(first.resentForRoom, 0);
+    assert.equal(first.receiveRoom, '5');
+    assert.equal(first.inFlight?.length, 3);
+    // Sized at 10 before the room of 5 was known.
+    const second = recordRefusedForRoom(first, 'packet-2', 10n, refusal);
+    assert.equal(second.resentForRoom, 0);
+    // Sized within the room of 5, and still refused: it counts.
+    const third = recordRefusedForRoom(second, 'packet-3', 5n, {
+      prepareAmount: '5',
+      ...room('100', '97')
+    });
+    assert.equal(third.resentForRoom, 1);
   });
 
   it('counts resends for room from the last fulfilled packet', () => {

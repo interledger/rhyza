@@ -2683,7 +2683,9 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
 
   test('a receiver whose room keeps falling ends the payment after a few refusals', async () => {
     const started = await startPayment({ amount: '100' });
-    for (const totalReceived of ['10', '20', '30', '40']) {
+    // The first packet was sized before any room was known, so its refusal
+    // doesn't count; each of the next was sized within the room reported.
+    for (const totalReceived of ['10', '20', '30', '40', '45']) {
       const packet = latest(started);
       await refuseForRoom(started, packet, {
         arrived: packet.payload.amount,
@@ -2692,7 +2694,7 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
       });
     }
 
-    assert.equal(packets(started).length, 4);
+    assert.equal(packets(started).length, 5);
     const failed = outcome(started) as ILPPaymentFailedEvent;
     assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
     assert.equal(failed.payload.rejectCode, 'F99');
