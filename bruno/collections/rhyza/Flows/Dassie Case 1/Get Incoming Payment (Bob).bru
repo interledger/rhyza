@@ -21,14 +21,20 @@ script:pre-request {
 }
 
 tests {
-  test("received money", function () {
+  test("received at least what the quote promised", function () {
     expect(res.getStatus()).to.equal(200);
-    expect(BigInt(res.getBody().receivedAmount.value) > 0n).to.equal(true);
+    const received = BigInt(res.getBody().receivedAmount.value);
+    const quoted = bru.getVar("dassieQuoteReceiveAmount");
+    expect(received > 0n).to.equal(true);
+    if (quoted) {
+      expect(received >= BigInt(quoted)).to.equal(true);
+    }
   });
 }
 
 docs {
   Bob's incoming payment, read back from his Dassie node: `receivedAmount`
-  is what reached Bob. It is less than `debitAmount` by the spread and fees
-  on the way.
+  is what reached Bob. The test checks it is at least the quote's
+  `receiveAmount`. It is less than `debitAmount` by the spread and fees on
+  the way.
 }

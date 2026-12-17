@@ -19,13 +19,11 @@ body:json {
 }
 
 script:post-response {
-  const body = res.getBody();
-  if (body?.id) {
-    bru.setVar("quoteId", body.id);
-  }
-  if (body?.paymentIntentId) {
-    bru.setVar("quotePaymentIntentId", body.paymentIntentId);
-  }
+  // Cleared when the quote fails, so Create Payment can't pay an older one.
+  const body = res.getStatus() < 300 ? res.getBody() : undefined;
+  bru.setVar("dassieQuoteId", body?.id ?? "");
+  bru.setVar("dassieQuotePaymentIntentId", body?.paymentIntentId ?? "");
+  bru.setVar("dassieQuoteReceiveAmount", body?.receiveAmount?.value ?? "");
 }
 
 tests {
@@ -37,5 +35,6 @@ tests {
 
 docs {
   Rhyza reads Bob's incoming payment as its Open Payments client, and quotes
-  `debitAmount` from Alice through the Rhyza gateway.
+  `debitAmount` from Alice through the Rhyza gateway. `receiveAmount` is what
+  Bob is quoted to get, at least.
 }

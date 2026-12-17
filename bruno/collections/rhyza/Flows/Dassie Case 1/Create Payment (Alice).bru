@@ -13,16 +13,14 @@ post {
 body:json {
   {
     "walletAddress": "{{aliceWalletAddress}}",
-    "paymentIntentId": "{{quotePaymentIntentId}}",
-    "quoteId": "{{quoteId}}"
+    "paymentIntentId": "{{dassieQuotePaymentIntentId}}",
+    "quoteId": "{{dassieQuoteId}}"
   }
 }
 
 script:post-response {
-  const body = res.getBody();
-  if (body?.id) {
-    bru.setVar("paymentId", body.id);
-  }
+  const body = res.getStatus() < 300 ? res.getBody() : undefined;
+  bru.setVar("dassiePaymentId", body?.id ?? "");
 }
 
 tests {
@@ -30,4 +28,9 @@ tests {
     expect(res.getStatus()).to.be.oneOf([200, 201]);
     expect(res.getBody().id).to.be.a("string");
   });
+}
+
+docs {
+  Alice pays the quote. Rhyza sends it to Bob's Dassie node through the Rhyza
+  gateway, in packets.
 }
