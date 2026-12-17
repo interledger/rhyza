@@ -74,6 +74,9 @@ export interface IPendingTransfer {
   peerId: string;
   amount: string;
   amountScale: number;
+  // Set when only the first of the two entries that settle the transfer is
+  // stored: its amount is back with the payer, and has still to move.
+  settlingAs?: ISettledTransfer['outcome'];
 }
 
 export interface ISettledTransfer {
@@ -82,8 +85,12 @@ export interface ISettledTransfer {
 }
 
 // How many settled transfers a ledger remembers, to recognize a command that
-// comes again (RHY-293). Every snapshot holds them all: about 1.5 MB as JSON,
-// where a message can be 20 MB.
+// comes again (RHY-293). Every snapshot holds them all: about 1.5 MB as JSON, or
+// 0.4 MB compressed, which fits the 1 MB a Kafka broker takes by default.
+//
+// A replay of the reserves and commits of more transfers than this moves ALL of
+// them again: each forgotten one runs as new, and makes the ledger forget the
+// next. So never set the ledger command group back that far.
 export const MAX_SETTLED_TRANSFERS = 20_000;
 
 export class Ledger {
@@ -437,16 +444,28 @@ export class Ledger {
     ) {
       const { transferId, originatingCommandName, moreEntriesFollow } =
         event.payload.transaction;
-      this._pendingTransfers.delete(transferId);
-      // A transfer stored only in part is not settled: its commands must be
-      // able to run again.
-      if (!moreEntriesFollow) {
-        this._rememberSettled(
-          transferId,
-          originatingCommandName === RejectTransferCmd.name
-            ? 'RELEASED'
-            : 'COMMITTED'
-        );
+      const outcome =
+        originatingCommandName === RejectTransferCmd.name
+          ? 'RELEASED'
+          : 'COMMITTED';
+      // A commit always moves the amount in a second entry. A release does so
+      // only if it keeps a part, and then says so. One from before RHY-293
+      // didn't, so if only half of it was stored, it counts as released.
+      const isFirstOfTwo =
+        moreEntriesFollow ||
+        (outcome === 'COMMITTED' &&
+          drAccount.type === LedgerAccountTypes.SUSPENSE_ACCOUNT);
+      const pending = this._pendingTransfers.get(transferId);
+      if (isFirstOfTwo) {
+        if (pending) {
+          this._pendingTransfers.set(transferId, {
+            ...pending,
+            settlingAs: outcome
+          });
+        }
+      } else {
+        this._pendingTransfers.delete(transferId);
+        this._rememberSettled(transferId, outcome);
       }
     }
 
@@ -864,7 +883,7 @@ export class Ledger {
     }
 
     const pendingTransfer = this._pendingTransfers.get(cmd.payload.transferId);
-    if (!pendingTransfer) {
+    if (!pendingTransfer || pendingTransfer.settlingAs === 'RELEASED') {
       this._failHighLevelTransaction(cmd, 'PENDING');
       return;
     }
@@ -894,24 +913,26 @@ export class Ledger {
     // Note: pendingTransfer amounts are already in ledger scale
     const now = Date.now();
 
-    this._recordAndApplyStateEvent(
-      new LedgerTransactionRecordedStateEvent(this._id, {
-        transaction: {
-          id: crypto.randomUUID(),
-          originatingCommandName: cmd.msgName,
-          debitedAccountId: suspenseAccount.id,
-          creditedAccountId: payerClearingAccount.id,
-          amount: pendingTransfer.amount,
-          amountScale: pendingTransfer.amountScale,
-          timestamp: now,
-          isReservation: false,
-          voidsReservation: true,
-          transferId: cmd.payload.transferId,
-          peerId: pendingTransfer.peerId,
-          moreEntriesFollow: true
-        }
-      })
-    );
+    // Skipped if it was already stored, and only the second entry is missing.
+    if (!pendingTransfer.settlingAs) {
+      this._recordAndApplyStateEvent(
+        new LedgerTransactionRecordedStateEvent(this._id, {
+          transaction: {
+            id: crypto.randomUUID(),
+            originatingCommandName: cmd.msgName,
+            debitedAccountId: suspenseAccount.id,
+            creditedAccountId: payerClearingAccount.id,
+            amount: pendingTransfer.amount,
+            amountScale: pendingTransfer.amountScale,
+            timestamp: now,
+            isReservation: false,
+            voidsReservation: true,
+            transferId: cmd.payload.transferId,
+            peerId: pendingTransfer.peerId
+          }
+        })
+      );
+    }
 
     this._recordAndApplyStateEvent(
       new LedgerTransactionRecordedStateEvent(this._id, {
@@ -967,7 +988,7 @@ export class Ledger {
     }
 
     const pendingTransfer = this._pendingTransfers.get(cmd.payload.transferId);
-    if (!pendingTransfer) {
+    if (!pendingTransfer || pendingTransfer.settlingAs === 'COMMITTED') {
       this._failHighLevelTransaction(cmd, 'PENDING');
       return;
     }
@@ -1018,26 +1039,38 @@ export class Ledger {
       return;
     }
 
+    if (pendingTransfer.settlingAs && keptAmount === 0n) {
+      this._failHighLevelTransaction(
+        cmd,
+        'PENDING',
+        `The half-stored release of ${cmd.payload.transferId} keeps a part, which ${cmd.msgName} doesn't give`
+      );
+      return;
+    }
+
     // Note: pendingTransfer amounts are already in ledger scale
     const now = Date.now();
-    this._recordAndApplyStateEvent(
-      new LedgerTransactionRecordedStateEvent(this._id, {
-        transaction: {
-          id: crypto.randomUUID(),
-          originatingCommandName: cmd.msgName,
-          debitedAccountId: suspenseAccount.id,
-          creditedAccountId: payerClearingAccount.id,
-          amount: pendingTransfer.amount,
-          amountScale: pendingTransfer.amountScale,
-          timestamp: now,
-          isReservation: false,
-          voidsReservation: true,
-          transferId: cmd.payload.transferId,
-          peerId: pendingTransfer.peerId,
-          ...(keptAmount > 0n && { moreEntriesFollow: true })
-        }
-      })
-    );
+    // Skipped if it was already stored, and only the second entry is missing.
+    if (!pendingTransfer.settlingAs) {
+      this._recordAndApplyStateEvent(
+        new LedgerTransactionRecordedStateEvent(this._id, {
+          transaction: {
+            id: crypto.randomUUID(),
+            originatingCommandName: cmd.msgName,
+            debitedAccountId: suspenseAccount.id,
+            creditedAccountId: payerClearingAccount.id,
+            amount: pendingTransfer.amount,
+            amountScale: pendingTransfer.amountScale,
+            timestamp: now,
+            isReservation: false,
+            voidsReservation: true,
+            transferId: cmd.payload.transferId,
+            peerId: pendingTransfer.peerId,
+            ...(keptAmount > 0n && { moreEntriesFollow: true })
+          }
+        })
+      );
+    }
 
     if (payeeClearingAccount && keptAmount > 0n) {
       this._recordAndApplyStateEvent(

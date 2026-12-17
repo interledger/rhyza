@@ -20,6 +20,7 @@ message PbLedgerPendingTransfer{
   string peer_id = 2;
   string amount = 3;
   uint32 amount_scale = 4;
+  optional string settling_as = 5;
 }
 
 message PbLedgerSettledTransfer{

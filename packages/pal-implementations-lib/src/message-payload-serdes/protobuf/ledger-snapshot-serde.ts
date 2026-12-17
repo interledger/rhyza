@@ -39,6 +39,7 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         pbPendingTransfer.setPeerId(t.peerId);
         pbPendingTransfer.setAmount(t.amount);
         pbPendingTransfer.setAmountScale(t.amountScale);
+        if (t.settlingAs) pbPendingTransfer.setSettlingAs(t.settlingAs);
         return pbPendingTransfer;
       })
     );
@@ -93,7 +94,10 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         transferId: t.getTransferId(),
         peerId: t.getPeerId(),
         amount: t.getAmount(),
-        amountScale: t.getAmountScale()
+        amountScale: t.getAmountScale(),
+        ...(t.hasSettlingAs() && {
+          settlingAs: t.getSettlingAs() as 'COMMITTED' | 'RELEASED'
+        })
       };
     });
 

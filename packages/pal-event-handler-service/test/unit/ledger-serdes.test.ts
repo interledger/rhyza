@@ -101,15 +101,17 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
     ]);
   });
 
-  test(`${format}: the first entry of a commit says that more follow (RHY-293)`, async () => {
+  test(`${format}: a half-stored release survives events and snapshots (RHY-293)`, async () => {
     const ledger = await ledgerWithPeer();
     const transfer = {
       requestId: 'req-1',
       transferId: 'a',
-      transferDirection: 'INCOMING' as const,
+      transferDirection: 'OUTGOING' as const,
       paymentIntentId: 'intent-1',
       paymentId: 'pay-1'
     };
+    ledger.clearUncommittedEvents();
+    const before = ledger.executeSnapshot();
     await ledger.processCommand(
       new ReserveTransferCmd('USD', {
         ...transfer,
@@ -118,14 +120,29 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
         amountScale: 2
       })
     );
-    await ledger.processCommand(new CommitTransferCmd('USD', transfer));
+    await ledger.processCommand(
+      new RejectTransferCmd('USD', {
+        ...transfer,
+        keptAmount: '40',
+        keptAmountScale: 2
+      })
+    );
 
-    const entries = ledger.uncommittedStateEvents.filter((e) =>
-      LedgerStateEvent.isLedgerTransactionRecordedStateEvent(e)
-    ) as LedgerTransactionRecordedStateEvent[];
+    const entries =
+      ledger.uncommittedStateEvents as LedgerTransactionRecordedStateEvent[];
+    const read = entries.map((e) => roundTrip(e));
     assert.deepEqual(
-      entries.map((e) => !!roundTrip(e).payload.transaction.moreEntriesFollow),
+      read.map((e) => !!e.payload.transaction.moreEntriesFollow),
       [false, true, false]
+    );
+
+    const half = Ledger.GetUnloadedLedger('USD', new NullLogger());
+    await half.load(before, read.slice(0, 2));
+    const snapshot = half.executeSnapshot();
+    assert.equal(snapshot.payload.pendingTransfers[0].settlingAs, 'RELEASED');
+    assert.deepEqual(
+      roundTrip(snapshot).payload.pendingTransfers,
+      snapshot.payload.pendingTransfers
     );
   });
 

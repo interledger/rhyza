@@ -39,14 +39,16 @@ For admin and other non-high perf requests, available via gRPC or the client
 
 #### Repeated commands
 
-Kafka can deliver a command again, so a transfer ID is used once. A repeat changes no balance:
+Kafka can deliver a command again, so a transfer ID is used once. A repeat changes no balance, unless only half of the first commit or reject was stored: then it stores the missing half.
 
 - **Reserve, while the amount is held:** the reserved event is sent again.
 - **Reserve, after a commit or a reject:** nothing is sent.
 - **Commit after a commit, or reject after a reject:** the success event is sent again.
 - **Commit after a reject, or the other way round:** it fails, as nothing is held.
 
-A ledger remembers its last 20,000 committed or rejected transfers (`MAX_SETTLED_TRANSFERS`), also in its snapshots. A repeat from before those is handled as a new command.
+A ledger remembers its last 20,000 committed or rejected transfers (`MAX_SETTLED_TRANSFERS`), also in its snapshots. A repeat from before those is handled as a new command, and makes the ledger forget the next one. **So a replay of more transfers than that can move all of them again: never set the ledger command consumer group back that far.**
+
+Not covered yet: a CheckBalanceAndReserveTransferCmd that was refused for low liquidity is reserved if it comes again after a deposit (RHY-300).
 
 # Domain event VS Integration event logic
 

@@ -3,6 +3,7 @@ import process from 'process';
 import {
   PinoLogger,
   MessageSerializationFactory,
+  KafkaProducerCompressionCodecs,
   KafkaProducerOptions,
   IKafkaBuilder,
   KafkaBuilder,
@@ -109,6 +110,9 @@ const KAFKA_URL =
 // kafka common options
 const kafkaProducerCommonOptions: KafkaProducerOptions = {
   queueBufferingMaxMessages: 500_000,
+  // a ledger's snapshot can be 1.5 MB, and a broker takes 1 MB by default
+  compressionCodec: KafkaProducerCompressionCodecs.ZSTD,
+  compressionLevel: 3,
   messageMaxBytes: 20971520
 };
 const kafkaConsumerCommonOptions: KafkaConsumerOptions = {

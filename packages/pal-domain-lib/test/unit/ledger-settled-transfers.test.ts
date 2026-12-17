@@ -241,31 +241,110 @@ test('PAL Ledger - a check-and-reserve that comes again while it is held reserve
   assert.deepEqual(accountsOf(ledger), before);
 });
 
-for (const [what, settle] of [
-  ['commit', commit('OUTGOING')],
+// A commit, and a release that keeps a part, are stored as two entries. The
+// service can stop when only the first of them, or the reservation and the
+// first, were stored.
+const KEPT = { keptAmount: '400', keptAmountScale: 2 };
+
+async function halfStored(
+  direction: Direction,
+  settle: LedgerCommand,
+  writtenBefore293 = false
+): Promise<{ half: Ledger; whole: Ledger }> {
+  const whole = await newLedger();
+  whole.clearUncommittedEvents();
+  const before = whole.executeSnapshot();
+  await run(whole, [reserve(direction), settle]);
+  assert.equal(whole.uncommittedStateEvents.length, 3);
+  const events = JSON.parse(
+    JSON.stringify(whole.uncommittedStateEvents.slice(0, 2))
+  );
+  if (writtenBefore293) {
+    for (const e of events) delete e.payload.transaction.moreEntriesFollow;
+  }
+  const half = Ledger.GetUnloadedLedger('USD', logger);
+  await half.load(before, events);
+  return { half, whole };
+}
+
+const balances = (ledger: Ledger) =>
+  accountsOf(ledger).map((a) => [a.id, a.creditedAmount - a.debitedAmount]);
+
+for (const [what, direction, settle, other, event] of [
+  [
+    'incoming commit',
+    'INCOMING',
+    commit('INCOMING'),
+    release('INCOMING'),
+    'LedgerIncomingTransferCommittedEvent'
+  ],
+  [
+    'outgoing commit',
+    'OUTGOING',
+    commit('OUTGOING'),
+    release('OUTGOING', 'a', KEPT),
+    'LedgerOutgoingTransferCommittedEvent'
+  ],
   [
     'release that keeps a part',
-    release('OUTGOING', 'a', { keptAmount: '400', keptAmountScale: 2 })
+    'OUTGOING',
+    release('OUTGOING', 'a', KEPT),
+    commit('OUTGOING'),
+    'LedgerOutgoingTransferRejectedEvent'
   ]
 ] as const) {
-  test(`PAL Ledger - a ${what}, stored only in part, is done again in full`, async () => {
-    const ledger = await newLedger();
-    ledger.clearUncommittedEvents();
-    const before = ledger.executeSnapshot();
-    await run(ledger, [reserve('OUTGOING'), settle]);
-    // The reservation and its release were stored. The move to the peer wasn't.
-    assert.equal(ledger.uncommittedStateEvents.length, 3);
-    const reloaded = Ledger.GetUnloadedLedger('USD', logger);
-    await reloaded.load(before, ledger.uncommittedStateEvents.slice(0, 2));
+  for (const snapshotBetween of [false, true]) {
+    const title = `${what}${snapshotBetween ? ', with a snapshot in between' : ''}`;
 
-    await run(reloaded, [reserve('OUTGOING'), settle]);
+    for (const again of [[settle], [reserve(direction), settle]]) {
+      test(`PAL Ledger - a half-stored ${title} is finished when ${again.map((c) => c.msgName).join(' and ')} come again`, async () => {
+        const { half, whole } = await halfStored(direction, settle);
+        const ledger = snapshotBetween ? await reloadFromSnapshot(half) : half;
 
-    const balances = (l: Ledger) =>
-      accountsOf(l).map((a) => a.creditedAmount - a.debitedAmount);
-    assert.deepEqual(balances(reloaded), balances(ledger));
-    assert.ok(reloaded.getAccounts(['peerClearing'])[0].creditedAmount > 0n);
-  });
+        const events = await run(ledger, [...again]);
+
+        assert.equal(events.at(-1)?.msgName, event);
+        assert.deepEqual(balances(ledger), balances(whole));
+        // and then it is settled, like any other
+        await run(ledger, [...again]);
+        assert.deepEqual(balances(ledger), balances(whole));
+        const { pendingTransfers } = ledger.executeSnapshot().payload;
+        assert.deepEqual(pendingTransfers, []);
+      });
+    }
+
+    test(`PAL Ledger - a half-stored ${title} can't be finished the other way`, async () => {
+      const { half } = await halfStored(direction, settle);
+      const ledger = snapshotBetween ? await reloadFromSnapshot(half) : half;
+      const before = balances(ledger);
+
+      const [failure] = await run(ledger, [other]);
+
+      assert.match(failure.msgName, /(Commit|Reject)FailedEvent$/);
+      assert.deepEqual(balances(ledger), before);
+    });
+  }
 }
+
+test('PAL Ledger - a half-stored release is not finished without its kept amount', async () => {
+  const { half } = await halfStored('OUTGOING', release('OUTGOING', 'a', KEPT));
+  const before = balances(half);
+
+  const [failure] = await run(half, [release('OUTGOING')]);
+
+  assert.equal(failure.msgName, 'LedgerOutgoingTransferRejectFailedEvent');
+  assert.deepEqual(balances(half), before);
+});
+
+test('PAL Ledger - a commit half-stored before RHY-293 is finished too', async () => {
+  const { half, whole } = await halfStored(
+    'INCOMING',
+    commit('INCOMING'),
+    true
+  );
+  await run(half, [commit('INCOMING')]);
+  assert.deepEqual(balances(half), balances(whole));
+});
 
 test('PAL Ledger - a snapshot from before settled transfers were kept still loads', async () => {
   const ledger = await newLedger();
