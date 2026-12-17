@@ -35,12 +35,7 @@ import {
 
 const MAX_PAYMENT_INTENT_EXPIRY_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const QUOTE_EXPIRY_MS = 1000 * 60 * 10;
-// Lifetime of the ILP packet that carries a remote payment. It is the
-// payment's deadline in ILP too: the packetizing sender sends no packet past
-// it, and every packet expires by it (RZB-2). The expiry check fires a grace
-// period later, and its expiry is final, so ILP must report first. A longer
-// time limit for a payment belongs here, where the expiry moves with it
-// (RHY-282, RHY-296).
+// Lifetime of the ILP packet that carries a remote payment.
 const ILP_PACKET_EXPIRY_MS = 30_000;
 // A remote payment expires this long after its packet's deadline. A fulfill
 // that reaches the connector just before the deadline still has to cross

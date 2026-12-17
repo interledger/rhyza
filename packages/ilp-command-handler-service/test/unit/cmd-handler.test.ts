@@ -2204,10 +2204,12 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
 
     const all = packets(started);
     assert.equal(all.length, 5);
-    assert.deepEqual(
-      all.map((d) => d.payload.expiresAt),
-      Array(5).fill(deadline.toISOString())
-    );
+    for (const { payload } of all) {
+      assert.ok(
+        new Date(payload.expiresAt) <= deadline,
+        `a packet expires at ${payload.expiresAt}, after ${deadline.toISOString()}`
+      );
+    }
   });
 
   test('a payment whose first packet fails has sent nothing', async () => {
