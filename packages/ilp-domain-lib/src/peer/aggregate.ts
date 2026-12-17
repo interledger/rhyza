@@ -885,7 +885,14 @@ export class IlpPeerAggregate {
   private async handleWakePaymentSend(
     cmd: WakePaymentSendCmd
   ): Promise<IMessage[]> {
-    const send = await this.activeSend(cmd.payload.paymentId);
+    const stored = await this.peerRepo.fetchPaymentSend(cmd.payload.paymentId);
+    // A wake-up that ended the payment and comes again, because its event
+    // never left, reports the failure again.
+    if (stored?.state === PaymentSendState.FAILED) {
+      return this.failureEvents(stored);
+    }
+    const send =
+      stored?.state === PaymentSendState.SENDING ? stored : undefined;
     const inFlight = send ? inFlightOf(send) : undefined;
     if (!send || !inFlight) return [];
     const now = new Date();

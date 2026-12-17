@@ -618,6 +618,36 @@ describe('IlpCommandHandler — reporting before Payments expires the payment (R
   });
 });
 
+describe('IlpCommandHandler — a wake-up whose event was lost', () => {
+  test('ends the payment at its deadline, and reports that again when it comes again', async (context) => {
+    const started = await startPayment(context, { deadlineMs: 20_000 });
+    const answered = await limitTo10(started);
+    const [first] = unanswered(started, answered);
+    answered.add(first.payload.packetId);
+    await fulfill(started, first);
+    // Every packet in flight is lost, and the deadline passes.
+    context.mock.timers.tick(20_000 + LOST_PACKET_GRACE_MS);
+
+    const send = started.producer.send.bind(started.producer);
+    started.producer.send = async (message) => {
+      const all = Array.isArray(message) ? message : [message];
+      if (all.some((m) => m.msgName === ILPPaymentFailedEvent.name)) {
+        started.producer.send = send;
+        throw new Error('broker unavailable');
+      }
+      return send(message);
+    };
+    await assert.rejects(wake(started), /broker unavailable/);
+    assert.equal(outcome(started), undefined);
+
+    await wake(started);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed?.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.reason, 'EXPIRED');
+    assert.equal(failed.payload.sentAmount, '10');
+  });
+});
+
 describe('IlpCommandHandler — a final error (RZB-2)', () => {
   test('ends the payment once the packets in flight are answered, counting them', async (context) => {
     const started = await startPayment(context);
