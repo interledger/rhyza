@@ -525,6 +525,7 @@ describe('GrantAggregate.handleBatch', () => {
         };
         const account = {
           displayName: 'Alice',
+          assetCode: 'EUR',
           passkeys: [
             { credentialId: 'cred-1', rpId: 'wallet.example', publicKey: '' },
             { credentialId: 'cred-2', rpId: 'other.example', publicKey: '' },
@@ -683,6 +684,42 @@ describe('GrantAggregate.handleBatch', () => {
           assert.ok(!('payeeName' in spc));
         });
 
+        const terms: [string, object, object, string][] = [
+          [
+            'a recurring debit amount',
+            { debitAmount, interval: 'R12/2026-01-01T00:00:00Z/P1M' },
+            { currency: 'USD', value: '5.00' },
+            'Alice · 5.00 USD per month, 12 times'
+          ],
+          [
+            'only a receive amount',
+            { receiveAmount: 500n },
+            { currency: 'USD', value: '5.00' },
+            'Alice · receiver gets 5.00 USD, fees may apply'
+          ],
+          [
+            'a recurring receive amount',
+            { receiveAmount: 500n, interval: 'R/2026-01-01T00:00:00Z/P1W' },
+            { currency: 'USD', value: '5.00' },
+            'Alice · receiver gets 5.00 USD per week, fees may apply'
+          ],
+          [
+            'no amount limit',
+            { assetCode: '', assetScale: 0 },
+            { currency: 'EUR', value: '0' },
+            'Alice · no amount limit'
+          ]
+        ];
+
+        for (const [grantKind, limits, total, displayName] of terms) {
+          it(`shows the terms in the display name for ${grantKind}`, async () => {
+            const { stored } = await createSpcGrant(withLimits(limits));
+
+            assert.equal(stored?.spc?.instrument.displayName, displayName);
+            assert.deepEqual(stored?.spc?.total, total);
+          });
+        }
+
         const refused: [
           string,
           Partial<CreateGrantCmdPayload>,
@@ -731,14 +768,12 @@ describe('GrantAggregate.handleBatch', () => {
             'the grant has no receiver',
             withLimits({ debitAmount, receiver: undefined })
           ],
-          ['the grant has no amount limit', withLimits({})],
           [
-            'the grant only limits the receive amount',
-            withLimits({ receiveAmount: 500n })
-          ],
-          [
-            'the grant is recurring',
-            withLimits({ debitAmount, interval: 'R/2026-01-01T00:00:00Z/P1M' })
+            'the interval cannot be described',
+            withLimits({
+              debitAmount,
+              interval: 'R/2026-01-01T00:00:00Z/P1M2D'
+            })
           ],
           [
             'the asset is not a 3-letter currency',
@@ -747,7 +782,7 @@ describe('GrantAggregate.handleBatch', () => {
           [
             'the payer has no active passkeys',
             {},
-            { displayName: 'Alice', passkeys: [] }
+            { displayName: 'Alice', assetCode: 'USD', passkeys: [] }
           ]
         ];
 
@@ -818,6 +853,7 @@ describe('GrantAggregate.handleBatch', () => {
         const accounts = new MockSpcAccountService();
         accounts.setAccount(ALICE, {
           displayName: 'Alice',
+          assetCode: 'USD',
           passkeys: [authenticator.passkey]
         });
         const grants = new MockGrantRepo();
@@ -1045,7 +1081,11 @@ describe('GrantAggregate.handleBatch', () => {
 
       it('rejects a passkey that was revoked after it was offered', async () => {
         const spc = await setup();
-        spc.accounts.setAccount(ALICE, { displayName: 'Alice', passkeys: [] });
+        spc.accounts.setAccount(ALICE, {
+          displayName: 'Alice',
+          assetCode: 'USD',
+          passkeys: []
+        });
 
         const { events } = await spc.aggregate.handleBatch([spc.continueCmd()]);
 

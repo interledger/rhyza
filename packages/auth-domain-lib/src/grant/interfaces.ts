@@ -188,6 +188,7 @@ export interface ISpcPasskey {
 
 export interface ISpcAccount {
   displayName: string;
+  assetCode: string;
   /** Active passkeys only. */
   passkeys: ISpcPasskey[];
 }

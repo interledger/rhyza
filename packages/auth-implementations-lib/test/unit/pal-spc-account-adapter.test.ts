@@ -21,7 +21,12 @@ function setup(overrides: object = {}, getPaymentIntent?: () => never) {
   const palClient = {
     resolveWalletAddressByAlias: async (...args: unknown[]) => {
       lookups.push(args);
-      return { id: 'wallet-1', publicName: 'Alice', isActive: true };
+      return {
+        id: 'wallet-1',
+        publicName: 'Alice',
+        assetCode: 'USD',
+        isActive: true
+      };
     },
     getWalletAddressPasskeys: async () => [
       {
@@ -57,6 +62,7 @@ describe('PalSpcAccountAdapter', () => {
 
     assert.deepEqual(await adapter.getSpcAccount(ALICE), {
       displayName: 'Alice',
+      assetCode: 'USD',
       passkeys: [
         { credentialId: 'cred-1', rpId: 'wallet.example', publicKey: 'a2V5' }
       ]
