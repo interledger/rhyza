@@ -3,7 +3,8 @@ import {
   IPacketCorrelation,
   InboundPrepareSnapshot,
   PacketState,
-  QuoteProbe
+  QuoteProbe,
+  QuoteResult
 } from './interfaces';
 
 export class PacketCorrelation {
@@ -65,6 +66,32 @@ export class PacketCorrelation {
     return this.withState('EXPIRED');
   }
 
+  // Keeps how an outbound probe ended its quote.
+  withQuoteResult(result: QuoteResult): PacketCorrelation {
+    const data = this._data;
+    if (data.kind !== 'QUOTE' || data.inboundPrepare) {
+      throw new PacketInvalidState(
+        `Packet ${data.packetId} is not an outbound probe`
+      );
+    }
+    return new PacketCorrelation({ ...data, result });
+  }
+
+  // Keeps the smaller probe that is about to be sent after this one's F08.
+  withNextProbe(nextProbe: {
+    packetId: string;
+    data: string;
+  }): PacketCorrelation {
+    this.assertPending();
+    const data = this._data;
+    if (data.kind !== 'QUOTE' || data.inboundPrepare) {
+      throw new PacketInvalidState(
+        `Packet ${data.packetId} is not an outbound probe`
+      );
+    }
+    return new PacketCorrelation({ ...data, nextProbe });
+  }
+
   // Records a Fulfill processed after the Prepare expired, on an outbound
   // payment packet. It never changes the state: the packet stays not
   // delivered, and a pending one still expires or takes its R00 as before,
@@ -102,6 +129,7 @@ export class PacketCorrelation {
   private withState(state: PacketState): PacketCorrelation {
     const next = { ...this._data, state };
     delete next.sharedSecret;
+    if (next.kind === 'QUOTE') delete next.nextProbe;
     return new PacketCorrelation(next);
   }
 }

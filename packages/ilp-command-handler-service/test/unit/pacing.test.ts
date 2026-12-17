@@ -141,6 +141,7 @@ async function startPayment(
     fake.resolveStreamCredentials,
     fake.streamServer,
     fake.serverAddress,
+    new ConsoleLogger(),
     options.sendOptions
   );
   await new IlpCommandHandler(

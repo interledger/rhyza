@@ -141,6 +141,7 @@ export class IlpCommandHandlerService {
       resolveStreamCredentials,
       streamServer,
       ILP_ADDRESS,
+      this._logger,
       {
         maxPacketsInFlight: MAX_PACKETS_IN_FLIGHT,
         packetExpiryMs: PACKET_EXPIRY_MS

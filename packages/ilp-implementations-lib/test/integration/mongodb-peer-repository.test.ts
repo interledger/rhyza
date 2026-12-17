@@ -10,6 +10,7 @@ import {
   IPaymentSend,
   PaymentSendConflict
 } from 'ilp-domain-lib';
+import { parsePacketCorrelation } from '../../src/cached-peer-repository';
 import { MongoDbPeerRepository } from '../../src/mongo/mongodb-peer-repository';
 
 const MONGO_IMAGE = 'mongo:8';
@@ -35,7 +36,7 @@ function outboundPayment(
   };
 }
 
-describe('MongoDbPeerRepository.fetchLateFulfilledPackets', () => {
+describe('MongoDbPeerRepository', () => {
   let container: StartedTestContainer;
   let client: MongoClient;
   let db: Db;
@@ -197,6 +198,112 @@ describe('MongoDbPeerRepository.fetchLateFulfilledPackets', () => {
       'past-deadline'
     ]);
     assert.equal((await repo.fetchWakeablePaymentSends(now, 1)).length, 1);
+  });
+
+  // Stored as null, a field left out would come back as a value: in an event
+  // sent again, or as a minimum that can't be read as an amount.
+  test('what a failed send leaves out stays left out', async () => {
+    const send: IPaymentSend = {
+      paymentId: 'pay-1',
+      paymentIntentId: 'intent-1',
+      peerId: 'peer-1',
+      requestId: 'req-1',
+      destinationIlpAddress: 'g.peer.bob',
+      assetCode: 'USD',
+      assetScale: 2,
+      amount: '35',
+      sentAmount: '10',
+      deliveredAmount: '0',
+      minDestinationAmount: undefined,
+      sequence: 2,
+      expiresAt: new Date(Date.now() + 30_000),
+      state: 'FAILED',
+      failure: {
+        failedAt: new Date().toISOString(),
+        reason: 'EXPIRED',
+        rejectCode: undefined,
+        rejectMessage: undefined
+      }
+    };
+    await repo.savePaymentSend(send);
+
+    const stored = await repo.fetchPaymentSend('pay-1');
+
+    assert.deepEqual(stored?.failure, {
+      failedAt: send.failure?.failedAt,
+      reason: 'EXPIRED'
+    });
+    assert.equal(stored?.minDestinationAmount, undefined);
+  });
+
+  test("an answered probe keeps its quote's result", async () => {
+    const probe: IPacketCorrelation = {
+      kind: 'QUOTE',
+      state: 'REJECTED',
+      packetId: 'probe-1',
+      peerId: 'peer-1',
+      paymentIntentId: 'intent-1',
+      quoteId: 'quote-1',
+      requestId: 'req-1',
+      expiresAt: new Date(Date.now() + 30_000),
+      result: { rejectCode: 'F02', rejectMessage: undefined, expired: false }
+    };
+    await repo.updatePacket(probe);
+
+    const stored = await repo.fetchPacketById('probe-1');
+
+    assert.ok(stored?.kind === 'QUOTE');
+    assert.deepEqual(stored.result, { rejectCode: 'F02', expired: false });
+  });
+
+  // The cached repository keeps a packet as JSON, which would turn Mongo's
+  // _id into a string, and the next update would fail on it.
+  test('a packet read and kept as JSON can be updated', async () => {
+    await repo.storePacket(outboundPayment('packet-1', 'peer-1'));
+    const cached = parsePacketCorrelation(
+      JSON.stringify(await repo.fetchPacketById('packet-1'))
+    );
+
+    await repo.updatePacket({ ...cached, state: 'EXPIRED' });
+
+    const stored = await repo.fetchPacketById('packet-1');
+    assert.equal(stored?.state, 'EXPIRED');
+  });
+
+  test('a missing id finds nothing', async () => {
+    await repo.store({
+      peerId: 'peer-1',
+      http: {
+        outgoing: {
+          endpoint: 'https://peer.example/ilp',
+          callbackEndpoint: 'https://peer.example/ilp/callback',
+          authToken: 't'
+        }
+      }
+    });
+    await repo.storePacket(outboundPayment('packet-1', 'peer-1'));
+    const missing = undefined as unknown as string;
+
+    assert.equal(await repo.fetchById(missing), undefined);
+    assert.equal(await repo.fetchPacketById(missing), undefined);
+  });
+
+  test('a packet or send with a missing id replaces nothing', async () => {
+    const packet = outboundPayment('packet-1', 'peer-1');
+    await repo.storePacket(packet);
+    const missing = undefined as unknown as string;
+
+    await assert.rejects(
+      repo.updatePacket({ ...packet, packetId: missing, state: 'EXPIRED' }),
+      /Missing packetId/
+    );
+    await assert.rejects(
+      repo.savePaymentSend({ paymentId: missing } as IPaymentSend),
+      /Missing paymentId/
+    );
+
+    const stored = await repo.fetchPacketById('packet-1');
+    assert.equal(stored?.state, 'REJECTED');
   });
 });
 
