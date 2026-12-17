@@ -336,6 +336,18 @@ test('PAL Ledger - a half-stored release is not finished without its kept amount
   assert.deepEqual(balances(half), before);
 });
 
+// The version before RHY-293 doesn't know settlingAs. If it found the transfer
+// among the pending ones, it would give the payer its amount back twice.
+test('PAL Ledger - a half-stored transfer is not pending in a snapshot', async () => {
+  const { half } = await halfStored('OUTGOING', commit('OUTGOING'));
+  const { payload } = half.executeSnapshot();
+  assert.deepEqual(payload.pendingTransfers, []);
+  assert.deepEqual(
+    payload.halfSettledTransfers?.map((t) => [t.transferId, t.settlingAs]),
+    [['a', 'COMMITTED']]
+  );
+});
+
 test('PAL Ledger - a commit half-stored before RHY-293 is finished too', async () => {
   const { half, whole } = await halfStored(
     'INCOMING',
@@ -378,5 +390,12 @@ test('PAL Ledger - only the last settled transfers are kept', async () => {
       kept.map((t) => t.transferId),
       kept.map((_, i) => `t${i + 1}`)
     );
+    // the first is forgotten, the last isn't
+    const [forgotten] = await run(l, [commit('INCOMING', 't0')]);
+    assert.equal(forgotten.msgName, 'LedgerIncomingTransferCommitFailedEvent');
+    const [known] = await run(l, [
+      commit('INCOMING', `t${MAX_SETTLED_TRANSFERS}`)
+    ]);
+    assert.equal(known.msgName, 'LedgerIncomingTransferCommittedEvent');
   }
 });

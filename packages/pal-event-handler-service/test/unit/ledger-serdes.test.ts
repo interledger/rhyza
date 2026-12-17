@@ -139,10 +139,13 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
     const half = Ledger.GetUnloadedLedger('USD', new NullLogger());
     await half.load(before, read.slice(0, 2));
     const snapshot = half.executeSnapshot();
-    assert.equal(snapshot.payload.pendingTransfers[0].settlingAs, 'RELEASED');
+    assert.equal(
+      snapshot.payload.halfSettledTransfers?.[0].settlingAs,
+      'RELEASED'
+    );
     assert.deepEqual(
-      roundTrip(snapshot).payload.pendingTransfers,
-      snapshot.payload.pendingTransfers
+      roundTrip(snapshot).payload.halfSettledTransfers,
+      snapshot.payload.halfSettledTransfers
     );
   });
 

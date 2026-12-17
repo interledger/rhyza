@@ -21,7 +21,8 @@ import {
   IPalAseFxService,
   FxCacheExpiryService,
   FxAggregate,
-  IPalFxRepository
+  IPalFxRepository,
+  MAX_SETTLED_TRANSFERS
 } from 'pal-domain-lib';
 import {
   AseFxServiceAdapter,
@@ -117,7 +118,9 @@ const kafkaProducerCommonOptions: KafkaProducerOptions = {
 };
 const kafkaConsumerCommonOptions: KafkaConsumerOptions = {
   consumerGroupId: 'ES_LEDGER_POC_STATE_EVENTHANDLER_SVC',
-  batchSize: 50_000
+  // A batch that comes again sends its ledger commands again. Two of them must
+  // settle no more transfers than a ledger remembers.
+  batchSize: MAX_SETTLED_TRANSFERS / 2
 };
 
 const MONGO_URL = process.env['MONGO_URL'] || 'mongodb://localhost:27017/';

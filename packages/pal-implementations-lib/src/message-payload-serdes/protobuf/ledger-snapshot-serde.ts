@@ -3,6 +3,7 @@ import { ProtoBufBaseSnapshotEventSerializer } from 'implementations-lib';
 import { LedgerSnapshotPayload } from 'pal-domain-lib';
 import {
   PbLedgerAccountState,
+  PbLedgerHalfSettledTransfer,
   PbLedgerPendingTransfer,
   PbLedgerSettledTransfer,
   PbLedgerSnapshotPayload
@@ -39,8 +40,18 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         pbPendingTransfer.setPeerId(t.peerId);
         pbPendingTransfer.setAmount(t.amount);
         pbPendingTransfer.setAmountScale(t.amountScale);
-        if (t.settlingAs) pbPendingTransfer.setSettlingAs(t.settlingAs);
         return pbPendingTransfer;
+      })
+    );
+    pbPayload.setHalfSettledTransfersList(
+      (typedPayload.halfSettledTransfers ?? []).map((t) => {
+        const pbTransfer = new PbLedgerHalfSettledTransfer();
+        pbTransfer.setTransferId(t.transferId);
+        pbTransfer.setPeerId(t.peerId);
+        pbTransfer.setAmount(t.amount);
+        pbTransfer.setAmountScale(t.amountScale);
+        pbTransfer.setSettlingAs(t.settlingAs);
+        return pbTransfer;
       })
     );
     pbPayload.setSettledTransfersList(
@@ -94,12 +105,21 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
         transferId: t.getTransferId(),
         peerId: t.getPeerId(),
         amount: t.getAmount(),
-        amountScale: t.getAmountScale(),
-        ...(t.hasSettlingAs() && {
-          settlingAs: t.getSettlingAs() as 'COMMITTED' | 'RELEASED'
-        })
+        amountScale: t.getAmountScale()
       };
     });
+
+    payload.halfSettledTransfers = pbPayload
+      .getHalfSettledTransfersList()
+      .map((t) => {
+        return {
+          transferId: t.getTransferId(),
+          peerId: t.getPeerId(),
+          amount: t.getAmount(),
+          amountScale: t.getAmountScale(),
+          settlingAs: t.getSettlingAs() as 'COMMITTED' | 'RELEASED'
+        };
+      });
 
     payload.settledTransfers = pbPayload.getSettledTransfersList().map((t) => {
       return {

@@ -3437,6 +3437,30 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         };
       }
 
+      it('ignores a repeated fail (RHY-293)', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'PROCESSING')
+        ]);
+        const cmd = () =>
+          new FailRemotePaymentCmd(
+            { paymentIntentId, paymentId },
+            crypto.randomUUID()
+          );
+
+        const first = await aggregate.handleBatch([cmd()]);
+        await aggregate.flush();
+        const { events } = await aggregate.handleBatch([cmd()]);
+        await aggregate.flush();
+
+        assert.equal(first.events.length, 1);
+        assert.deepEqual(events, []);
+        const stored = repo.getAll().find((i) => i.id === paymentIntentId);
+        assert.equal(stored?.sentPayments[0].state, 'FAILED');
+        assert.equal(stored?.sentPayments[0].sentAmount, 0n);
+      });
+
       it('transitions PROCESSING to FAILED and emits PaymentFailedEvent', async () => {
         const paymentIntentId = crypto.randomUUID();
         const paymentId = crypto.randomUUID();
@@ -3899,6 +3923,30 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           ]
         };
       }
+
+      it('ignores a repeated complete (RHY-293)', async () => {
+        const paymentIntentId = crypto.randomUUID();
+        const paymentId = crypto.randomUUID();
+        await repo.storeMany([
+          makeRemoteIntentWithPayment(paymentIntentId, paymentId, 'CONFIRMED')
+        ]);
+        const cmd = () =>
+          new CompleteRemotePaymentCmd(
+            { paymentIntentId, paymentId },
+            crypto.randomUUID()
+          );
+
+        const first = await aggregate.handleBatch([cmd()]);
+        await aggregate.flush();
+        const { events } = await aggregate.handleBatch([cmd()]);
+        await aggregate.flush();
+
+        assert.equal(first.events.length, 1);
+        assert.deepEqual(events, []);
+        const stored = repo.getAll().find((i) => i.id === paymentIntentId);
+        assert.equal(stored?.sentPayments[0].state, 'COMPLETED');
+        assert.equal(stored?.sentPayments[0].sentAmount, 500n);
+      });
 
       it('transitions CONFIRMED to COMPLETED and emits PaymentCompletedEvent', async () => {
         const paymentIntentId = crypto.randomUUID();

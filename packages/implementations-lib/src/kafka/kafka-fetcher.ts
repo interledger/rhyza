@@ -71,7 +71,8 @@ export class KafkaFetcher implements IMessageFetcher {
   private async _fetch(
     topic: string,
     msgKey: string,
-    partitionAndOffset?: { partition: number; offset: number }
+    partitionAndOffset?: { partition: number; offset: number },
+    onlyLast = false
   ): Promise<IMessage[]> {
     const config: AdminConstructorConfig = {};
     if (this._loggerWrapper) {
@@ -161,6 +162,8 @@ export class KafkaFetcher implements IMessageFetcher {
               batchPayload.batch.partition
             );
             if (msg.msgKey === msgKey) {
+              // a topic of large snapshots may not fit in memory
+              if (onlyLast) retMsgs.length = 0;
               retMsgs.push(msg);
             }
 
@@ -180,8 +183,8 @@ export class KafkaFetcher implements IMessageFetcher {
     topic: string,
     partitionAndOffset?: { partition: number; offset: number }
   ): Promise<IMessage | null> {
-    const msgs = await this._fetch(topic, msgKey, partitionAndOffset);
-    return msgs?.[msgs.length - 1] || null;
+    const msgs = await this._fetch(topic, msgKey, partitionAndOffset, true);
+    return msgs[0] || null;
   }
   async fetchAll(
     msgKey: string,

@@ -45,6 +45,8 @@ export enum KafkaProducerPartitioner {
 }
 
 export class KafkaProducerOptions {
+  // Keeps messages in order, and stores each once, when a send is retried.
+  idempotent?: boolean;
   skipAcknowledgements?: boolean;
   messageMaxBytes?: number;
   compressionCodec?: KafkaProducerCompressionCodecs;

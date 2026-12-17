@@ -143,7 +143,16 @@ export type LedgerSnapshotPayload = {
     peerId: string;
     amount: string;
     amountScale: number;
-    settlingAs?: 'COMMITTED' | 'RELEASED';
+  }[];
+  // Transfers with only the first of their two settling entries stored. They
+  // are apart from the pending ones, as their amount is no longer held, and a
+  // version before RHY-293 would give it back again.
+  halfSettledTransfers?: {
+    transferId: string;
+    peerId: string;
+    amount: string;
+    amountScale: number;
+    settlingAs: 'COMMITTED' | 'RELEASED';
   }[];
   // Oldest first. Snapshots from before RHY-293 don't have it.
   settledTransfers?: {

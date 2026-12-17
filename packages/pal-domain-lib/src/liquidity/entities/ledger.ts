@@ -88,9 +88,10 @@ export interface ISettledTransfer {
 // comes again (RHY-293). Every snapshot holds them all: about 1.5 MB as JSON, or
 // 0.4 MB compressed, which fits the 1 MB a Kafka broker takes by default.
 //
-// A replay of the reserves and commits of more transfers than this moves ALL of
-// them again: each forgotten one runs as new, and makes the ledger forget the
-// next. So never set the ledger command group back that far.
+// A replay of the reserves and commits of more transfers than this can move ALL
+// of them again: each forgotten one runs as new, and makes the ledger forget the
+// next. So the services that send and handle ledger commands take fewer messages
+// than this at a time, and nobody should set their consumer groups back further.
 export const MAX_SETTLED_TRANSFERS = 20_000;
 
 export class Ledger {
@@ -337,7 +338,10 @@ export class Ledger {
       });
     }
 
-    // a snapshot from before RHY-293 has none
+    // a snapshot from before RHY-293 has neither of these
+    snapshot.payload.halfSettledTransfers?.forEach((item) => {
+      this._pendingTransfers.set(item.transferId, item);
+    });
     snapshot.payload.settledTransfers?.forEach((item) => {
       this._rememberSettled(item.transferId, item.outcome);
     });
@@ -1440,6 +1444,7 @@ export class Ledger {
     // NOTE snapshots store the current version, as such
     // they mustn't change anything, only take a picture
 
+    const pending = Array.from(this._pendingTransfers.values());
     const snapshot = new LedgerSnapshotEvent(
       this.id,
       this._version.toString(),
@@ -1447,7 +1452,10 @@ export class Ledger {
         assetScale: this._assetScale,
         accounts: this._accounts.map(LedgerAccountDtoSerializer.toDTO),
         transactionCount: this._transactionCount.toString(),
-        pendingTransfers: Array.from(this._pendingTransfers.values()),
+        pendingTransfers: pending.filter((t) => !t.settlingAs),
+        halfSettledTransfers: pending.flatMap(({ settlingAs, ...t }) =>
+          settlingAs ? [{ ...t, settlingAs }] : []
+        ),
         settledTransfers: this._getSettledTransfers()
       }
     );
