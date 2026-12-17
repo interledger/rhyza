@@ -6,7 +6,7 @@ import {
 } from '../../src/passkey-credential-id';
 
 test('isValidPasskeyCredentialId accepts base64url strings', () => {
-  for (const credentialId of ['Y3JlZGVudGlhbC0x', 'abc_-123', 'a']) {
+  for (const credentialId of ['Y3JlZGVudGlhbC0x', 'abc_-123', 'YQ', 'YWE']) {
     assert.equal(isValidPasskeyCredentialId(credentialId), true, credentialId);
   }
 });
@@ -23,6 +23,12 @@ test('isValidPasskeyCredentialId rejects other values', () => {
     'not+base64url/',
     'has=padding',
     'has space',
+    // A lone trailing character encodes no byte.
+    'a',
+    'abcde',
+    // Non-zero unused bits: alternate spellings of 'YQ' and 'YWE'.
+    'YR',
+    'YWF',
     undefined,
     null,
     42

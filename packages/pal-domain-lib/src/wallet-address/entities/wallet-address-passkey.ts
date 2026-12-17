@@ -2,14 +2,13 @@ import {
   IPalWalletAddressPasskeyCreateDto,
   IPalWalletAddressPasskeyDto,
   PASSKEY_CREDENTIAL_ID_MAX_LENGTH,
+  isCanonicalBase64Url,
   isValidPasskeyCredentialId
 } from 'pal-public-types-lib';
 import {
   InvalidWalletAddressPasskeyError,
   WalletAddressPasskeyAlreadyRevokedError
 } from '../errors';
-
-const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
@@ -21,10 +20,7 @@ function validate(passkey: IPalWalletAddressPasskeyCreateDto): void {
       `credentialId must be a base64url string of at most ${PASSKEY_CREDENTIAL_ID_MAX_LENGTH} characters`
     );
   }
-  if (
-    !isNonEmptyString(passkey.publicKey) ||
-    !BASE64URL_PATTERN.test(passkey.publicKey)
-  ) {
+  if (!isCanonicalBase64Url(passkey.publicKey)) {
     throw new InvalidWalletAddressPasskeyError(
       'publicKey must be a base64url string'
     );

@@ -280,7 +280,7 @@ export class WalletAddressesApi extends runtime.BaseAPI {
     }
 
     /**
-     * Register a WebAuthn credential (passkey) for Secure Payment Confirmation on a wallet address. Rhyza stores the credential ID and public key as given and does not parse the key. A credential ID can be registered once across all wallet addresses, and a revoked credential cannot be registered again. Use the internal Rhyza id returned from `POST /wallet-addresses`.
+     * Register a WebAuthn credential (passkey) for Secure Payment Confirmation on a wallet address. Rhyza stores the credential ID and public key as given and does not parse the key. The same credential can be registered on several wallet addresses, but only once on each, and a credential revoked on a wallet address cannot be registered on it again. Use the internal Rhyza id returned from `POST /wallet-addresses`.
      * Register Wallet Address Passkey
      */
     async createWalletAddressPasskeyRaw(requestParameters: CreateWalletAddressPasskeyRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<void>> {
@@ -291,7 +291,7 @@ export class WalletAddressesApi extends runtime.BaseAPI {
     }
 
     /**
-     * Register a WebAuthn credential (passkey) for Secure Payment Confirmation on a wallet address. Rhyza stores the credential ID and public key as given and does not parse the key. A credential ID can be registered once across all wallet addresses, and a revoked credential cannot be registered again. Use the internal Rhyza id returned from `POST /wallet-addresses`.
+     * Register a WebAuthn credential (passkey) for Secure Payment Confirmation on a wallet address. Rhyza stores the credential ID and public key as given and does not parse the key. The same credential can be registered on several wallet addresses, but only once on each, and a credential revoked on a wallet address cannot be registered on it again. Use the internal Rhyza id returned from `POST /wallet-addresses`.
      * Register Wallet Address Passkey
      */
     async createWalletAddressPasskey(id: string, walletAddressPasskeyCreate: WalletAddressPasskeyCreate, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<void> {

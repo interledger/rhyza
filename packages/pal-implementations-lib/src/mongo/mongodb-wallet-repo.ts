@@ -24,6 +24,7 @@ const DB_NAME = 'pal';
 const COLLECTION_NAME: string = 'walletAddresses';
 const KEY_COLLECTION_NAME: string = 'walletAddressKeys';
 const PASSKEY_COLLECTION_NAME: string = 'walletAddressPasskeys';
+const LEGACY_PASSKEY_INDEXES = ['credentialId_1', 'walletAddressId_1'];
 const TIMEOUT_MS: number = 5_000;
 
 export class MongoDbWalletRepo implements IPalWalletAddressRepository {
@@ -106,13 +107,25 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
           await db.createCollection<IPalWalletAddressPasskeyDto>(
             PASSKEY_COLLECTION_NAME
           );
-        // Credential IDs are unique across wallet addresses, so a Secure
-        // Payment Confirmation assertion resolves to exactly one wallet.
-        await this._passkeyCollection.createIndex(
-          { credentialId: 1 },
-          { unique: true }
-        );
-        await this._passkeyCollection.createIndex({ walletAddressId: 1 });
+      }
+      // Ensure the indexes on every start (createIndex is idempotent), so a
+      // start that stopped after creating the collection cannot leave it
+      // without them. One passkey can be registered on several wallet
+      // addresses, so a credential ID is unique per wallet address only. The
+      // compound index also serves lookups by walletAddressId.
+      await this._passkeyCollection.createIndex(
+        { walletAddressId: 1, credentialId: 1 },
+        { unique: true }
+      );
+      // Earlier versions made credential IDs unique across wallet addresses
+      // and kept a separate walletAddressId index; drop both if present.
+      const existingIndexes = new Set(
+        (await this._passkeyCollection.indexes()).map((index) => index.name)
+      );
+      for (const legacyIndex of LEGACY_PASSKEY_INDEXES) {
+        if (existingIndexes.has(legacyIndex)) {
+          await this._passkeyCollection.dropIndex(legacyIndex);
+        }
       }
     } catch (e: unknown) {
       if (e instanceof Error) {
@@ -193,7 +206,7 @@ export class MongoDbWalletRepo implements IPalWalletAddressRepository {
     } catch (e) {
       if (e instanceof MongoServerError && e.code === 11000) {
         throw new DuplicateWalletAddressPasskeyError(
-          `Passkey ${passkey.credentialId} is already registered`
+          `Passkey ${passkey.credentialId} is already registered for wallet ${passkey.walletAddressId}`
         );
       }
       this._logger.error(e);
