@@ -1144,7 +1144,11 @@ export class IlpPeerAggregate {
       })
     ];
 
-    const stored = await this.peerRepo.fetchPacketById(payload.packetId);
+    // Fresh, because a cached packet can lack the mark of an earlier try, and
+    // failing it would release money the peer owes.
+    const stored = await this.peerRepo.fetchPacketById(payload.packetId, {
+      fresh: true
+    });
     if (!stored || stored.kind !== 'PAYMENT') {
       return fail('packet_not_found', payload.inboundPaymentId);
     }
@@ -1213,13 +1217,18 @@ export class IlpPeerAggregate {
     // the packet fails, unless an earlier try may have sent the fulfill.
     let packet = PacketCorrelation.fromObject(stored);
     if (!stored.fulfillAttempted) {
+      const attempted = packet.attemptFulfill();
+      if (!packetHasExpired(stored.expiresAt)) {
+        // Before sending, so that a later try knows this one may have sent it.
+        await this.peerRepo.updatePacket(attempted.toObject());
+      }
+      // Checked after storing, which takes time. Nothing has been sent yet, so
+      // the packet can still fail, and is stored without the mark.
       if (packetHasExpired(stored.expiresAt)) {
         await this.peerRepo.updatePacket(packet.expire().toObject());
         return fail('packet_expired', stored.paymentId);
       }
-      // Before sending, so that a later try knows this one may have sent it.
-      packet = packet.attemptFulfill();
-      await this.peerRepo.updatePacket(packet.toObject());
+      packet = attempted;
     }
 
     // An error here is thrown on, so the command comes again: the fulfill may

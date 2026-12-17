@@ -43,7 +43,11 @@ export interface IPeerReader {
 export interface IPeerStore extends IPeerReader {
   store(peer: IPeer): Promise<void>;
   update(peer: IPeer): Promise<void>;
-  fetchPacketById(packetId: string): Promise<IPacketCorrelation | undefined>;
+  // `fresh` reads past any cache, for a decision a stale packet would get wrong.
+  fetchPacketById(
+    packetId: string,
+    options?: { fresh?: boolean }
+  ): Promise<IPacketCorrelation | undefined>;
   storePacket(packet: IPacketCorrelation): Promise<void>;
   updatePacket(packet: IPacketCorrelation): Promise<void>;
   // An outgoing payment's send, by its payment id (RZB-2).

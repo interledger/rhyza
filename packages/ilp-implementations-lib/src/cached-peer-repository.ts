@@ -128,9 +128,10 @@ export class CachedPeerRepository implements IPeerRepository {
   }
 
   async fetchPacketById(
-    packetId: string
+    packetId: string,
+    options?: { fresh?: boolean }
   ): Promise<IPacketCorrelation | undefined> {
-    const cached = await this._cacheGet(packetId);
+    const cached = options?.fresh ? undefined : await this._cacheGet(packetId);
     if (cached) {
       return cached;
     }

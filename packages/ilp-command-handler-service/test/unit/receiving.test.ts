@@ -38,7 +38,8 @@ import {
   DispatchFulfillPacketCmd,
   RespondToRemoteQuoteCmd,
   RejectInboundPaymentCmd,
-  PacketCorrelation
+  PacketCorrelation,
+  IPeerRepository
 } from 'ilp-domain-lib';
 import {
   InMemoryPeerRepository,
@@ -936,6 +937,86 @@ describe('IlpCommandHandler — remote quote receiving', () => {
       ),
       ['packet_expired', 'packet_expired']
     );
+  });
+
+  // With the mark, a try that stops before EXPIRED is stored would be followed
+  // by a late fulfill.
+  test('an expired packet is never stored as attempted, so a failed store does not lead to a fulfill', async () => {
+    const { producer, consumer, repo, fulfill, letExpire } =
+      await packetToFulfill('packet-expired-store-fails');
+    await letExpire();
+    const updatePacket = repo.updatePacket.bind(repo);
+    let writes = 0;
+    repo.updatePacket = async (packet) => {
+      writes += 1;
+      if (packet.state === 'EXPIRED') throw new Error('store unavailable');
+      await updatePacket(packet);
+    };
+
+    await assert.rejects(consumer.deliver([fulfill]), /store unavailable/);
+    assert.equal(writes, 1);
+
+    repo.updatePacket = updatePacket;
+    await consumer.deliver([fulfill]);
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ILPPaymentFulfillmentFailedEvent.name]
+    );
+  });
+
+  test('a fulfilled packet is reported sent even when the cache still holds it as pending', async () => {
+    const { producer, consumer, repo, fulfill } =
+      await packetToFulfill('packet-stale-cache');
+    const pending = await repo.fetchPacketById('packet-stale-cache');
+    assert.ok(pending);
+    const stale = { ...pending, expiresAt: new Date(Date.now() - 1_000) };
+    await consumer.deliver([fulfill]);
+    producer.sent.length = 0;
+    const fetchStored = repo.fetchPacketById.bind(repo);
+    const fetchCached: IPeerRepository['fetchPacketById'] = async (
+      packetId,
+      options
+    ) => (options?.fresh ? fetchStored(packetId) : stale);
+    repo.fetchPacketById = fetchCached;
+
+    await consumer.deliver([fulfill]);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ILPPaymentFulfillmentSentEvent.name]
+    );
+    assert.equal((await fetchStored('packet-stale-cache'))?.state, 'FULFILLED');
+  });
+
+  test('a packet that expires while the attempt is stored is failed, not fulfilled', async (t) => {
+    const { producer, consumer, repo, fulfill } =
+      await packetToFulfill('packet-slow-store');
+    const stored = await repo.fetchPacketById('packet-slow-store');
+    assert.ok(stored);
+    const updatePacket = repo.updatePacket.bind(repo);
+    repo.updatePacket = async (packet) => {
+      await updatePacket(packet);
+      repo.updatePacket = updatePacket;
+      t.mock.method(Date, 'now', () => stored.expiresAt.getTime() + 1);
+    };
+
+    await consumer.deliver([fulfill]);
+    await consumer.deliver([fulfill]);
+
+    assert.deepEqual(
+      producer.sent.map((m) => [
+        m.msgName,
+        (m as ILPPaymentFulfillmentFailedEvent).payload.reason
+      ]),
+      [
+        [ILPPaymentFulfillmentFailedEvent.name, 'packet_expired'],
+        [ILPPaymentFulfillmentFailedEvent.name, 'packet_expired']
+      ]
+    );
+    const failed = await repo.fetchPacketById('packet-slow-store');
+    assert.ok(failed?.kind === 'PAYMENT');
+    assert.equal(failed.state, 'EXPIRED');
+    assert.equal(failed.fulfillAttempted, undefined);
   });
 
   // The first send may have arrived, so releasing the packet's money could
