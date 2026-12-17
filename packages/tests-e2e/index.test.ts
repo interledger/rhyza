@@ -1,6 +1,13 @@
 import assert from 'assert';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import {
+  createHash,
+  generateKeyPairSync,
+  KeyObject,
+  randomBytes,
+  randomUUID,
+  sign
+} from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { test, describe, before, after, type TestContext } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
@@ -39,6 +46,8 @@ const NODE_B_OPEN_PAYMENTS_AUTH_URL = 'http://localhost:4003';
 const IDP_SECRET = 'idp-secret';
 const CLIENT_FINISH_URI = 'http://localhost:3344/finish'; // Never called: the test reads interact_ref from the finish redirect itself.
 const CONTINUE_WAIT_MS = 5_500;
+const SPC_ORIGIN = 'https://shop.example';
+const SPC_RP_ID = 'idp.example';
 const NODE_B_ADMIN_API_PORT = 4001;
 const ADMIN_API_URL = 'http://localhost:' + ADMIN_API_PORT;
 const NODE_B_ADMIN_API_URL = 'http://localhost:' + NODE_B_ADMIN_API_PORT;
@@ -77,6 +86,10 @@ describe('E2E tests', () => {
   let adminClient: AdminApiClient;
   let adminClientB: AdminApiClient;
   let openPaymentsClient: AuthenticatedClient;
+  // Same client identity as openPaymentsClient. The SDK does not know the SPC
+  // grant parameters yet, and its response validation would reject them.
+  // TODO: use openPaymentsClient once the SDK supports SPC.
+  let spcClient: AuthenticatedClient;
 
   before(async () => {
     let environmentBuilder = new DockerComposeEnvironment(
@@ -160,12 +173,17 @@ describe('E2E tests', () => {
     await setUpNodes(adminClient, adminClientB);
 
     logger.info('Setting up Open Payments client');
-    openPaymentsClient = await setUpOpClient({
+    const opClientArgs = await setUpOpClient({
       admin: adminClient,
       openPaymentsUrl: OPEN_PAYMENTS_URL,
       assetCode,
       pathName: 'op-client',
       publicName: 'Test client (OP, Node A)'
+    });
+    openPaymentsClient = await createAuthenticatedClient(opClientArgs);
+    spcClient = await createAuthenticatedClient({
+      ...opClientArgs,
+      validateResponses: false
     });
 
     // Set once for the whole run: tests run concurrently, so they must not
@@ -1375,6 +1393,233 @@ describe('E2E tests', () => {
         }
       );
     });
+
+    // The payer confirms the payment with a passkey on the shop's page
+    // (Secure Payment Confirmation) instead of being redirected to the IDP.
+    // The test stands in for the browser and the passkey.
+    test('SPC payment', async (t) => {
+      const incomingAmount = { assetCode, assetScale: 2, value: '1000' };
+      const payerName = 'SPC payer (OP, Node A)';
+      const shopName = 'SPC shop (OP, Node A)';
+      const progress = { failed: false };
+      const passkey = createSpcPasskey();
+      let senderWalletAddress: WalletAddress;
+      let shopWalletAddress: WalletAddress;
+      let incomingPaymentToken: string;
+      let incomingPayment: IncomingPayment;
+      let quote: Quote;
+      let pendingGrant: SpcPendingGrant;
+      let assertion: SpcAssertion;
+      let outgoingPaymentToken: string;
+      let approvedGrantContinue: { uri: string; accessToken: string };
+      let outgoingPayment: OutgoingPayment;
+
+      await step(t, progress, 'set up payer wallet', async () => {
+        const created = await createWalletAddress(
+          adminClient,
+          assetCode,
+          'op-spc-sender',
+          payerName
+        );
+        await adminClient.walletAddresses.createWalletAddressPasskey(
+          created.id,
+          passkey.registration
+        );
+        const { passkeys } =
+          await adminClient.walletAddresses.getWalletAddressPasskeys(
+            created.id
+          );
+        assert.equal(passkeys.length, 1);
+        assert.equal(passkeys[0].credentialId, passkey.credentialId);
+        assert.equal(passkeys[0].revoked, false);
+
+        senderWalletAddress = await getOpWalletAddress(
+          OPEN_PAYMENTS_URL,
+          'op-spc-sender'
+        );
+      });
+
+      await step(t, progress, 'create shop wallet', async () => {
+        shopWalletAddress = await createOpWalletAddress({
+          admin: adminClient,
+          openPaymentsUrl: OPEN_PAYMENTS_URL,
+          assetCode,
+          pathName: 'op-spc-shop',
+          publicName: shopName
+        });
+      });
+
+      await step(t, progress, 'create shop incoming payment', async () => {
+        incomingPaymentToken = await requestIncomingPaymentToken(
+          openPaymentsClient,
+          shopWalletAddress.authServer
+        );
+        incomingPayment = await openPaymentsClient.incomingPayment.create(
+          { url: OPEN_PAYMENTS_URL, accessToken: incomingPaymentToken },
+          { walletAddress: shopWalletAddress.id, incomingAmount }
+        );
+        assert.ok(incomingPayment.id);
+      });
+
+      await step(t, progress, 'create quote', async () => {
+        const grant = await openPaymentsClient.grant.request(
+          { url: senderWalletAddress.authServer },
+          {
+            access_token: {
+              access: [{ type: 'quote', actions: ['create', 'read'] }]
+            }
+          }
+        );
+        assert.ok(isFinalizedGrantWithAccessToken(grant));
+        quote = await openPaymentsClient.quote.create(
+          { url: OPEN_PAYMENTS_URL, accessToken: grant.access_token.value },
+          {
+            walletAddress: senderWalletAddress.id,
+            receiver: incomingPayment.id,
+            method: 'ilp'
+          }
+        );
+        assert.ok(quote.id);
+      });
+
+      await step(
+        t,
+        progress,
+        'request SPC outgoing payment grant',
+        async () => {
+          // TODO: drop the casts once the SDK supports SPC.
+          const grant = (await spcClient.grant.request(
+            { url: senderWalletAddress.authServer },
+            {
+              access_token: {
+                access: [
+                  {
+                    type: 'outgoing-payment',
+                    actions: ['create', 'read'],
+                    identifier: senderWalletAddress.id,
+                    limits: {
+                      receiver: incomingPayment.id,
+                      debitAmount: quote.debitAmount
+                    }
+                  }
+                ]
+              },
+              interact: {
+                start: ['spc', 'redirect'],
+                spc: { origin: SPC_ORIGIN },
+                finish: {
+                  method: 'redirect',
+                  uri: CLIENT_FINISH_URI,
+                  nonce: randomUUID()
+                }
+              }
+            } as unknown as GrantRequestArgs
+          )) as unknown as SpcPendingGrant;
+
+          // The SDK does not validate this response, so check its shape here.
+          assert.ok(grant.continue?.uri);
+          assert.ok(grant.continue.access_token?.value);
+          // The redirect is offered as the fallback.
+          assert.ok(grant.interact.redirect);
+          assert.ok(grant.interact.finish);
+
+          const { spc } = grant.interact;
+          assert.ok(spc, 'SPC was not offered');
+          assert.ok(spc.challenge);
+          assert.equal(spc.rpId, SPC_RP_ID);
+          assert.deepEqual(spc.credentialIds, [passkey.credentialId]);
+          assert.equal(spc.payeeName, shopName);
+          assert.equal(spc.payeeOrigin, SPC_ORIGIN);
+          assert.deepEqual(spc.total, {
+            currency: quote.debitAmount.assetCode,
+            value: formatSpcAmount(quote.debitAmount)
+          });
+          assert.equal(spc.instrument.displayName, payerName);
+          assert.ok(spc.instrument.icon);
+          pendingGrant = grant;
+        }
+      );
+
+      await step(t, progress, 'confirm payment with passkey', async () => {
+        assertion = passkey.sign(pendingGrant.interact.spc!, SPC_ORIGIN);
+      });
+
+      await step(t, progress, 'continue grant with SPC assertion', async () => {
+        const grant = await spcClient.grant.continue(
+          {
+            url: pendingGrant.continue.uri,
+            accessToken: pendingGrant.continue.access_token.value
+          },
+          { spc: assertion } as unknown as GrantContinueArgs
+        );
+        assert.ok(isFinalizedGrantWithAccessToken(grant));
+        outgoingPaymentToken = grant.access_token.value;
+        assert.ok(grant.continue);
+        approvedGrantContinue = {
+          uri: grant.continue.uri,
+          accessToken: grant.continue.access_token.value
+        };
+      });
+
+      await step(t, progress, 'replayed SPC assertion is refused', async () => {
+        // With the grant's current continuation credentials, so that only the
+        // used-up challenge refuses it. The approval rotated the old ones.
+        await assert.rejects(
+          spcClient.grant.continue(
+            {
+              url: approvedGrantContinue.uri,
+              accessToken: approvedGrantContinue.accessToken
+            },
+            { spc: assertion } as unknown as GrantContinueArgs
+          ),
+          (err) => {
+            assert.ok(err instanceof OpenPaymentsClientError);
+            assert.equal(err.status, 400);
+            assert.equal(err.code, 'invalid_interaction');
+            return true;
+          }
+        );
+      });
+
+      await step(t, progress, 'create outgoing payment', async () => {
+        outgoingPayment = await openPaymentsClient.outgoingPayment.create(
+          { url: OPEN_PAYMENTS_URL, accessToken: outgoingPaymentToken },
+          { walletAddress: senderWalletAddress.id, quoteId: quote.id }
+        );
+        assert.deepEqual(outgoingPayment.debitAmount, quote.debitAmount);
+      });
+
+      await step(t, progress, 'outgoing payment completes', async () => {
+        const sent = await poll({
+          request: () =>
+            openPaymentsClient.outgoingPayment.get({
+              url: toHostUrl(outgoingPayment.id, OPEN_PAYMENTS_URL),
+              accessToken: outgoingPaymentToken
+            }),
+          stopWhen: (payment) =>
+            payment.failed ||
+            payment.sentAmount.value === payment.debitAmount.value,
+          pollingFrequencyMs: 100,
+          timeoutMs: 5_000
+        });
+        assert.equal(sent.failed, false);
+        assert.deepEqual(sent.sentAmount, quote.debitAmount);
+      });
+
+      await step(t, progress, 'shop incoming payment completes', async () => {
+        const completed = await poll({
+          request: () =>
+            openPaymentsClient.incomingPayment.get({
+              url: toHostUrl(incomingPayment.id, OPEN_PAYMENTS_URL),
+              accessToken: incomingPaymentToken
+            }),
+          stopWhen: (payment) => payment.completed,
+          pollingFrequencyMs: 100,
+          timeoutMs: 5_000
+        });
+        assert.deepEqual(completed.receivedAmount, incomingAmount);
+      });
+    });
   });
 });
 
@@ -1503,11 +1748,18 @@ async function createOpWalletAddress(
     opts.pathName,
     opts.publicName
   );
+  return getOpWalletAddress(opts.openPaymentsUrl, opts.pathName);
+}
+
+async function getOpWalletAddress(
+  openPaymentsUrl: string,
+  pathName: string
+): Promise<WalletAddress> {
   const unauthenticatedClient = await createUnauthenticatedClient({
     useHttp: true
   });
   return unauthenticatedClient.walletAddress.get({
-    url: `${opts.openPaymentsUrl}/${opts.pathName}`
+    url: `${openPaymentsUrl}/${pathName}`
   });
 }
 
@@ -1528,9 +1780,14 @@ async function requestIncomingPaymentToken(
   return grant.access_token.value;
 }
 
-async function setUpOpClient(
-  opts: OpWalletAddressOpts
-): Promise<AuthenticatedClient> {
+// Creates the client's wallet address with a key, and returns what an
+// authenticated client is created with.
+async function setUpOpClient(opts: OpWalletAddressOpts): Promise<{
+  walletAddressUrl: string;
+  privateKey: KeyObject;
+  keyId: string;
+  useHttp: true;
+}> {
   const created = await createWalletAddress(
     opts.admin,
     opts.assetCode,
@@ -1559,12 +1816,12 @@ async function setUpOpClient(
 
   // Identify by the wallet address url, not the localhost URL: each node's
   // auth server fetches the client's jwks.json from it inside Compose.
-  return createAuthenticatedClient({
+  return {
     walletAddressUrl: identityWalletAddress.id,
     privateKey,
     keyId,
     useHttp: true
-  });
+  };
 }
 
 async function poll<T>(args: {
@@ -1702,6 +1959,120 @@ async function approveInteractiveGrant(
 
   assert.ok(accessToken, 'grant was not approved');
   return accessToken;
+}
+
+// The SDK's argument types, which do not have the SPC parameters yet.
+// TODO: remove these and the SPC types below once the SDK supports SPC.
+type GrantRequestArgs = Parameters<AuthenticatedClient['grant']['request']>[1];
+type GrantContinueArgs = Parameters<
+  AuthenticatedClient['grant']['continue']
+>[1];
+
+interface SpcInteraction {
+  challenge: string;
+  rpId: string;
+  credentialIds: string[];
+  instrument: { displayName: string; icon: string };
+  payeeName?: string;
+  payeeOrigin: string;
+  total: { currency: string; value: string };
+}
+
+interface SpcPendingGrant {
+  interact: { redirect?: string; finish?: string; spc?: SpcInteraction };
+  continue: { uri: string; access_token: { value: string }; wait?: number };
+}
+
+interface SpcAssertion {
+  id: string;
+  response: {
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+  };
+}
+
+// User present and user verified.
+const AUTHENTICATOR_FLAGS_UP_UV = 0x05;
+
+// Stands in for a passkey registered for SPC and the browser that uses it:
+// signs the payment details it is shown as a browser does.
+function createSpcPasskey() {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', {
+    namedCurve: 'P-256'
+  });
+  const { x, y } = publicKey.export({ format: 'jwk' });
+  assert.ok(x && y);
+  // The COSE key (RFC 9053) of an ES256 credential, CBOR-encoded: a map of
+  // kty: EC2, alg: ES256, crv: P-256, x and y.
+  const cosePublicKey = Buffer.concat([
+    Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]),
+    Buffer.from(x, 'base64url'),
+    Buffer.from([0x22, 0x58, 0x20]),
+    Buffer.from(y, 'base64url')
+  ]);
+  const credentialId = randomBytes(16).toString('base64url');
+  const sha256 = (data: string | Buffer) =>
+    createHash('sha256').update(data).digest();
+
+  return {
+    credentialId,
+    registration: {
+      credentialId,
+      publicKey: cosePublicKey.toString('base64url'),
+      rpId: SPC_RP_ID,
+      transports: ['internal']
+    },
+    sign(spc: SpcInteraction, origin: string): SpcAssertion {
+      const clientDataJSON = Buffer.from(
+        JSON.stringify({
+          type: 'payment.get',
+          challenge: spc.challenge,
+          origin,
+          crossOrigin: false,
+          payment: {
+            rpId: spc.rpId,
+            topOrigin: origin,
+            payeeName: spc.payeeName,
+            payeeOrigin: spc.payeeOrigin,
+            total: spc.total,
+            instrument: spc.instrument
+          }
+        })
+      );
+      const authenticatorData = Buffer.concat([
+        sha256(spc.rpId),
+        Buffer.from([AUTHENTICATOR_FLAGS_UP_UV]),
+        Buffer.from([0, 0, 0, 1]) // signature counter
+      ]);
+      // DER-encoded ECDSA signature, as WebAuthn uses for ES256.
+      const signature = sign(
+        'sha256',
+        Buffer.concat([authenticatorData, sha256(clientDataJSON)]),
+        privateKey
+      );
+      return {
+        id: credentialId,
+        response: {
+          clientDataJSON: clientDataJSON.toString('base64url'),
+          authenticatorData: authenticatorData.toString('base64url'),
+          signature: signature.toString('base64url')
+        }
+      };
+    }
+  };
+}
+
+function formatSpcAmount({
+  value,
+  assetScale
+}: {
+  value: string;
+  assetScale: number;
+}): string {
+  if (assetScale === 0) return value;
+  const digits = value.padStart(assetScale + 1, '0');
+  return `${digits.slice(0, -assetScale)}.${digits.slice(-assetScale)}`;
 }
 
 async function step(
