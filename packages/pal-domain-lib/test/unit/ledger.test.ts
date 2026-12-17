@@ -25,6 +25,7 @@ import {
   LedgerCreatedStatePayload,
   LedgerTransactionRecordedStateEvent,
   LedgerTransactionRecordedStatePayload,
+  LedgerTransferRefusedStateEvent,
   RejectTransferCmd,
   ReserveTransferCmd,
   WithdrawFromAseCmd,
@@ -1568,14 +1569,15 @@ test('PAL Ledger Domain HighLevel API - Incoming - Check Balance And Reserve Tra
 
   await aggregate.processCommands(cmd);
 
-  // check state event - should be the state after the create ledger
+  // check state event - the refusal is stored, and moves no money (RHY-300)
   const lastStateEvent = (
     await mockProducer.fetchStateEvents(EUR_LEDGER_ID)
   ).at(-1);
   assert.ok(lastStateEvent);
-  assert.equal(lastStateEvent.aggregateVersion, '3');
-  assert.equal(lastStateEvent.msgName, LedgerAccountsCreatedStateEvent.name);
+  assert.equal(lastStateEvent.aggregateVersion, '4');
+  assert.equal(lastStateEvent.msgName, LedgerTransferRefusedStateEvent.name);
   assert.equal(lastStateEvent.aggregateId, EUR_LEDGER_ID);
+  assert.equal(lastStateEvent.payload.transferId, '1');
 
   // check domain/integration events
   const lastDomainEvent = mockProducer.messages.at(-1) as DomainEvent;
