@@ -19,9 +19,14 @@ const TIMEOUT_MS = 5_000;
 export const PACKET_RETENTION_SECONDS = 7 * 24 * 60 * 60;
 
 // A field left undefined is left out of a packet or send, not stored as null,
-// which would read back as a value. Only for writes: in a query, leaving a
-// missing id out would match any document.
+// which would read back as a value. Not for queries: leaving a missing id out
+// would match any document. A replace applies it to its filter too, so it
+// checks the id first.
 const WRITE_OPTIONS = { ignoreUndefined: true } as const;
+
+function assertId(id: string | undefined, name: string): void {
+  if (!id) throw new Error(`Missing ${name}, so nothing is written`);
+}
 
 // Single-writer store for ILP peer configuration and packet correlations.
 // Only ilp-command-handler-service should mutate this repo
@@ -221,6 +226,7 @@ export class MongoDbPeerRepository implements IPeerStore {
 
   async updatePacket(packet: IPacketCorrelation): Promise<void> {
     this._checkInitialisedOrThrow();
+    assertId(packet.packetId, 'packetId');
 
     try {
       await this._packetCollection.replaceOne(
@@ -255,6 +261,7 @@ export class MongoDbPeerRepository implements IPeerStore {
 
   async savePaymentSend(send: IPaymentSend): Promise<void> {
     this._checkInitialisedOrThrow();
+    assertId(send.paymentId, 'paymentId');
 
     try {
       await this._sendCollection.replaceOne(

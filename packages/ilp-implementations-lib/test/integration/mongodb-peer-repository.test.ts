@@ -207,4 +207,22 @@ describe('MongoDbPeerRepository', () => {
     assert.equal(await repo.fetchById(missing), undefined);
     assert.equal(await repo.fetchPacketById(missing), undefined);
   });
+
+  test('a packet or send with a missing id replaces nothing', async () => {
+    const packet = outboundPayment('packet-1', 'peer-1');
+    await repo.storePacket(packet);
+    const missing = undefined as unknown as string;
+
+    await assert.rejects(
+      repo.updatePacket({ ...packet, packetId: missing, state: 'EXPIRED' }),
+      /Missing packetId/
+    );
+    await assert.rejects(
+      repo.savePaymentSend({ paymentId: missing } as IPaymentSend),
+      /Missing paymentId/
+    );
+
+    const stored = await repo.fetchPacketById('packet-1');
+    assert.equal(stored?.state, 'REJECTED');
+  });
 });

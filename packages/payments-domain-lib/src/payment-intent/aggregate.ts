@@ -974,12 +974,13 @@ export class PaymentIntentAggregate {
   // ILP reports a quote's result again when its command is redelivered. A
   // remote quote that already ended answers as it first did: the first
   // answer may never have left, and a different one could reach the client
-  // before it, since the two events aren't ordered.
+  // before it, since the two events aren't ordered. Only a failure's
+  // errorType can differ: it isn't kept on the quote, so it comes from the
+  // command that came again.
   private _settledQuoteEvent(
     paymentIntent: PaymentIntent,
     quote: IQuote | undefined,
     requestId: string,
-    // Not kept on the quote.
     errorType: QuoteCreateFailedEvent['payload']['errorType'] = 'Internal'
   ): QuoteCompletedEvent | QuoteCreateFailedEvent | undefined {
     if (quote?.state === 'COMPLETED') {
