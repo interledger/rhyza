@@ -33,8 +33,12 @@ import {
   endSend,
   limitPacketSize,
   nextPacket,
+  receiverIsFull,
   recordPacketFulfilled,
-  recordPacketSent
+  recordPacketSent,
+  recordReply,
+  recordResentForRoom,
+  refusedForRoom
 } from '../send';
 import { PacketNotFound } from '../packet/errors';
 import {
@@ -78,8 +82,10 @@ import { IPeer, IPeerRepository } from './interfaces';
 // unfulfillable probe, so it is the sole marker of an inbound quote request.
 // F99 is the quote response we send back after Payments returns an amount, and
 // the refusal of a packet that would pass the payment intent's incomingAmount;
-// inbound it means the peer closed the connection, which is a refusal and
-// must not be mistaken for a probe. T00 is the generic temporary reject
+// on an inbound prepare it means the peer closed the connection, which is a
+// refusal and must not be mistaken for a probe. As the answer to a payment
+// packet of ours, it can be that same refusal from the receiver, with the
+// room it has left (RZB-3). T00 is the generic temporary reject
 // (inactive peer, quote calc failure, post-accept receive fail). F06 / F03
 // are final: bad STREAM credentials / invalid amount. R00 is wire timeout.
 // F00 refuses a prepare whose packet id we already hold for another peer
@@ -98,6 +104,10 @@ const MAX_PROBE_RETRIES_AFTER_F08 = 3;
 // The same bound for a payment's packets: F08s in a row, with no packet
 // fulfilled between them, before the payment ends (RZB-2).
 const MAX_PACKET_RESENDS_AFTER_F08 = 3;
+// The same bound for packets the receiver refused for lack of room: each
+// refusal reports the room, so the next packet fits unless the room or the
+// rate moved again.
+const MAX_PACKET_RESENDS_FOR_ROOM = 3;
 
 function isIncomingMoney(
   reply: IncomingMoney | { code?: string; fulfillment?: Buffer }
@@ -626,6 +636,16 @@ export class IlpPeerAggregate {
           send.requestId
         )
       ];
+    }
+
+    // The receiver has no room for another unit of the sender's asset: the
+    // payment ends with what it sent (RZB-2).
+    if (receiverIsFull(send)) {
+      return this.failSend(send, {
+        failedAt: new Date().toISOString(),
+        reason: ILPPaymentFailureReason.REJECTED,
+        rejectMessage: 'the receiver has no room left'
+      });
     }
 
     const sharedSecret = send.sharedSecret
@@ -1422,9 +1442,20 @@ export class IlpPeerAggregate {
         return this.failureEvents(send);
       }
       if (send?.state === PaymentSendState.SENDING) {
+        // The receiver's room counts even from a reply that closed the
+        // connection; its amount doesn't show a rate.
+        const replied = streamReply
+          ? recordReply(send, BigInt(transitioned.amount ?? '0'), {
+              ...(!streamReply.connectionClosed && {
+                prepareAmount: streamReply.prepareAmount
+              }),
+              receiveMax: streamReply.receiveMax,
+              totalReceived: streamReply.totalReceived
+            })
+          : send;
         return this.continueSend(
           recordPacketFulfilled(
-            send,
+            replied,
             BigInt(transitioned.amount ?? '0'),
             destination?.destinationAmount !== undefined
               ? BigInt(destination.destinationAmount)
@@ -1580,9 +1611,43 @@ export class IlpPeerAggregate {
       );
     }
 
+    const send = await this.activeSend(stored.paymentId);
+
+    // A packet the receiver refused with F99 because it arrived as more than
+    // the room it reports: something else took from the room, or the packet
+    // was sized before the sender heard it fall. The next packet is sized to
+    // that room, and the payment carries on (RZB-2, RZB-3). With no room
+    // left, the payment ends with what it sent. Any other F99, or a reply
+    // that closed the connection, ends it, as before.
+    const paymentSecret =
+      stored.kind === 'PAYMENT'
+        ? (stored.sharedSecret ?? send?.sharedSecret)
+        : undefined;
+    const refusal =
+      send &&
+      payload.rejectCode === REJECT_CODE_OVER_INCOMING_AMOUNT &&
+      payload.data &&
+      paymentSecret
+        ? decodeStreamReply(
+            Buffer.from(paymentSecret, 'base64url'),
+            Buffer.from(payload.data, 'base64')
+          )
+        : undefined;
+    if (
+      send &&
+      refusal &&
+      !refusal.connectionClosed &&
+      refusedForRoom(refusal)
+    ) {
+      const replied = recordReply(send, BigInt(stored.amount ?? '0'), refusal);
+      if (receiverIsFull(replied)) return this.continueSend(replied);
+      if ((send.resentForRoom ?? 0) < MAX_PACKET_RESENDS_FOR_ROOM) {
+        return this.continueSend(recordResentForRoom(replied));
+      }
+    }
+
     // A packet refused with F08 is sent again, smaller, and every later
     // packet of the payment stays at or below what the F08 named (RZB-2).
-    const send = await this.activeSend(stored.paymentId);
     const limit =
       send &&
       payload.rejectCode === REJECT_CODE_AMOUNT_TOO_LARGE &&
