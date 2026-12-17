@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
-import { ConsoleLogger, IMessage } from 'common-types-lib';
+import { ConsoleLogger, ILogger, IMessage } from 'common-types-lib';
 import {
   deserializeIlpPrepare,
   deserializeIlpReply,
@@ -942,5 +942,137 @@ describe('HttpConnectorTransport — a callback is answered once it is handled',
     } finally {
       await transport.stop();
     }
+  });
+});
+
+describe('HttpConnectorTransport — an inbound reply the peer does not take', () => {
+  const PEER = 'peer-1';
+
+  // Answers each callback with the next status, then repeats the last one.
+  async function run(options: {
+    statuses?: number[];
+    deadlineInMs: number;
+    reply?: 'FULFILL' | 'REJECT';
+    configured?: boolean;
+    reachable?: boolean;
+  }) {
+    const statuses = options.statuses ?? [200];
+    let calls = 0;
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        const status = statuses[Math.min(calls, statuses.length - 1)];
+        calls += 1;
+        res.writeHead(status).end();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const close = () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    if (options.reachable === false) await close();
+
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const logger = new ConsoleLogger() as ILogger;
+    logger.error = (message: unknown) => {
+      errors.push(String(message));
+    };
+    logger.warn = (message: unknown) => {
+      warnings.push(String(message));
+    };
+
+    const transport = new HttpConnectorTransport({
+      directory:
+        options.configured === false
+          ? new PeerDirectory()
+          : directoryWithOutgoing(PEER, `${base}/ilp`, `${base}/ilp/callback`),
+      port: 0,
+      logger,
+      callbackRetryDelayMs: 10
+    });
+    const packet = prepare({ peerId: PEER });
+    const deadline = new Date(Date.now() + options.deadlineInMs).toISOString();
+    try {
+      if (options.reply === 'REJECT') {
+        await transport.sendReject(rejectPacket(packet), PEER, deadline);
+      } else {
+        await transport.sendFulfill(fulfillPacket(packet), PEER, deadline);
+      }
+    } finally {
+      if (options.reachable !== false) await close();
+    }
+    return { errors, warnings, calls, packetId: packet.packetId };
+  }
+
+  function assertGaveUp(
+    result: { errors: string[]; packetId: string },
+    reason: RegExp
+  ): void {
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0].includes(result.packetId));
+    assert.ok(result.errors[0].includes(PEER));
+    assert.match(result.errors[0], reason);
+  }
+
+  test('a fulfill for a peer with no outgoing config is logged as an error', async () => {
+    const result = await run({ configured: false, deadlineInMs: 30_000 });
+    assertGaveUp(result, /no outgoing config/);
+    assert.equal(result.calls, 0);
+  });
+
+  test('a fulfill the peer answers with a 4xx is logged as an error, and not retried', async () => {
+    const result = await run({ statuses: [404], deadlineInMs: 30_000 });
+    assertGaveUp(result, /HTTP 404/);
+    assert.equal(result.calls, 1);
+  });
+
+  test('a fulfill answered with 5xx until the deadline is retried, then logged as an error', async () => {
+    const result = await run({ statuses: [503], deadlineInMs: 200 });
+    assertGaveUp(result, /deadline passed.*HTTP 503/);
+    assert.ok(result.calls > 1);
+  });
+
+  test('a fulfill for an unreachable peer is logged as an error at the deadline', async () => {
+    const result = await run({ reachable: false, deadlineInMs: 200 });
+    assertGaveUp(result, /deadline passed/);
+  });
+
+  test('a fulfill taken after the deadline is sent once, with a warning', async () => {
+    const result = await run({ deadlineInMs: -1_000 });
+    assert.equal(result.calls, 1);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.ok(result.warnings[0].includes(result.packetId));
+    assert.ok(result.warnings[0].includes(PEER));
+    assert.match(result.warnings[0], /after the callback deadline/);
+  });
+
+  test('a fulfill that fails after the deadline is sent once, and logged as an error', async () => {
+    const result = await run({ statuses: [503], deadlineInMs: -1_000 });
+    assertGaveUp(result, /deadline passed.*HTTP 503/);
+    assert.equal(result.calls, 1);
+  });
+
+  test('a fulfill the peer takes on a retry is not logged as undelivered', async () => {
+    const result = await run({ statuses: [503, 200], deadlineInMs: 30_000 });
+    assert.equal(result.calls, 2);
+    assert.deepEqual(result.errors, []);
+  });
+
+  test('an undelivered reject is only a warning', async () => {
+    const result = await run({
+      statuses: [404],
+      deadlineInMs: 30_000,
+      reply: 'REJECT'
+    });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings.length, 1);
+    assert.ok(result.warnings[0].includes(result.packetId));
+    assert.ok(result.warnings[0].includes(PEER));
   });
 });

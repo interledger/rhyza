@@ -222,14 +222,12 @@ export class HttpConnectorTransport implements IConnectorTransport {
   ): Promise<void> {
     const outgoing = this._directory.getOutgoing(peerId);
     if (!outgoing) {
-      this._logger.warn(
-        `Peer ${peerId} has no outgoing config; dropping callback for packet ${response.packetId}`
-      );
+      this._logUndelivered(response, peerId, 'the peer has no outgoing config');
       return;
     }
 
     await this._sendCallback(
-      response.packetId,
+      peerId,
       response,
       outgoing.callbackEndpoint,
       callbackDeadline,
@@ -238,13 +236,16 @@ export class HttpConnectorTransport implements IConnectorTransport {
   }
 
   private async _sendCallback(
-    packetId: string,
+    peerId: string,
     response: WireResponse,
     callbackUrl: string,
     callbackDeadline: string,
     authToken: string
   ): Promise<void> {
+    const { packetId } = response;
     const deadline = Date.parse(callbackDeadline);
+    const isPastDeadline = () =>
+      !Number.isFinite(deadline) || Date.now() >= deadline;
     while (true) {
       try {
         const res = await fetch(callbackUrl, {
@@ -257,14 +258,29 @@ export class HttpConnectorTransport implements IConnectorTransport {
           body: new Uint8Array(serializeWireResponse(response))
         });
 
-        if (res.ok || (res.status >= 400 && res.status < 500)) {
+        if (res.ok) {
+          if (response.kind === 'FULFILL' && isPastDeadline()) {
+            this._logger.warn(
+              `Fulfill for packet ${packetId} reached peer ${peerId} after the callback deadline ${callbackDeadline}; the peer may already have treated the packet as failed`
+            );
+          }
+          return;
+        }
+        if (res.status >= 400 && res.status < 500) {
+          this._logUndelivered(
+            response,
+            peerId,
+            `the peer answered HTTP ${res.status}`
+          );
           return;
         }
         throw new Error(`callback POST got HTTP ${res.status}`);
       } catch (err) {
-        if (!Number.isFinite(deadline) || Date.now() >= deadline) {
-          this._logger.warn(
-            `Giving up delivering callback for packet ${packetId}: callback deadline passed. Last error: ${(err as Error).message}`
+        if (isPastDeadline()) {
+          this._logUndelivered(
+            response,
+            peerId,
+            `callback deadline passed. Last error: ${(err as Error).message}`
           );
           return;
         }
@@ -276,6 +292,25 @@ export class HttpConnectorTransport implements IConnectorTransport {
         );
       }
     }
+  }
+
+  // Only reports it. ILP has already told Payments that the Fulfill was sent,
+  // so the receiver is credited, and that stands: no answer here proves that
+  // the peer didn't take the Fulfill. An undelivered Reject moves no money.
+  private _logUndelivered(
+    response: WireResponse,
+    peerId: string,
+    reason: string
+  ): void {
+    if (response.kind === 'FULFILL') {
+      this._logger.error(
+        `Giving up delivering the fulfill for packet ${response.packetId} to peer ${peerId}: ${reason}. The receiver is credited, but the peer may not owe the money`
+      );
+      return;
+    }
+    this._logger.warn(
+      `Giving up delivering the reject for packet ${response.packetId} to peer ${peerId}: ${reason}`
+    );
   }
 
   private async _deliverResponse(response: WireResponse): Promise<void> {
