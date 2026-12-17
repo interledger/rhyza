@@ -24,6 +24,11 @@ const INBOUND_PAYMENTS_COLLECTION_NAME = 'inboundPayments';
 const REFUSED_INBOUND_PACKETS_COLLECTION_NAME = 'refusedInboundPackets';
 const TIMEOUT_MS = 5_000;
 
+// A refusal only matters while its packet's event can still come again. This is
+// as long as ILP keeps its own record of a packet. Without a limit, the
+// collection would grow with every refused packet.
+const REFUSED_INBOUND_PACKET_RETENTION_SECONDS = 7 * 24 * 60 * 60;
+
 // The driver hands back a stored bigint as a number, or as a Long past 2^53,
 // whatever the collection's type says. The domain calculates with bigints, and
 // JavaScript throws when the two are mixed, so reads convert every amount.
@@ -234,6 +239,10 @@ export class MongoDbPaymentIntentRepo implements IPaymentIntentRepository {
       await this._refusedInboundPacketCollection.createIndex(
         { paymentIntentId: 1, packetId: 1, peerId: 1 },
         { unique: true }
+      );
+      await this._refusedInboundPacketCollection.createIndex(
+        { createdAt: 1 },
+        { expireAfterSeconds: REFUSED_INBOUND_PACKET_RETENTION_SECONDS }
       );
     } catch (e: unknown) {
       if (e instanceof Error) {

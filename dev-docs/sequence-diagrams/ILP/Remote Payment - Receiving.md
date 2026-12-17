@@ -35,7 +35,7 @@ sequenceDiagram
     else Anything else, such as no FX rate
     ILPBC ->> Peer: Reject with T00, the sender may retry
     end
-    Note over Peer, PBC: No payment is added. A refusal that may pass is stored,<br>so the packet isn't taken when its event comes again. The flow ends here
+    Note over Peer, PBC: No payment is added. A refusal that may pass is stored for 7 days,<br>so the packet isn't taken when its event comes again.<br>The flow ends here
     end
 
     PBC ->> PBC: Publish InboundPaymentValidatedEvent
@@ -49,7 +49,7 @@ sequenceDiagram
     PBC ->> PBC: Mark payment as failed
     PBC ->> PBC: Publish InboundPaymentReserveFailedEvent
     ILPBC -->> PBC: Read InboundPaymentReserveFailedEvent
-    ILPBC ->> Peer: Reject packet
+    ILPBC ->> Peer: Reject packet, with F99 if the intent ended, else T00
     Note over Peer, PAL: The flow ends here
     end
 
@@ -102,7 +102,7 @@ sequenceDiagram
     PAL ->> PAL: Void reservation
     and
     ILPBC -->> PBC: Read InboundPaymentFulfillFailedEvent
-    ILPBC ->> Peer: Reject packet
+    ILPBC ->> Peer: Reject packet, with F99 if the intent ended, else T00
     and
     NBC -->> PBC: Read InboundPaymentFulfillFailedEvent
     NBC ->> ASE: Notify of failed inbound payment
