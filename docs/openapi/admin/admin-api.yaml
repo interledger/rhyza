@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Rhyza Admin API
-  version: 0.0.26
+  version: 0.0.27
   license:
     name: ISC
     identifier: ISC
@@ -34,34 +34,66 @@ paths:
       summary: Create Peer
       description: >-
         Create a new ILP peer with its asset, settlement and static ILP address,
-        and its ILP connector transport configuration.
+        and its ILP connector transport configuration. The request can be
+        repeated with the same body: a peer that already has these settings
+        answers `200`, and one whose creation failed part way, after a `502`,
+        is finished and answers `201`. The same id with other settings is
+        refused with `409` and the code `PEER_EXISTS`; change a peer's
+        connector settings with `PUT /peers/{id}/http`.
       tags:
         - peers
       operationId: createPeer
       parameters: []
       responses:
+        '200':
+          description: >-
+            The peer already exists with these settings, and nothing was
+            changed. The body's `isActive` isn't compared. The answer's
+            `isActive` says whether the peer is active: a repeat doesn't
+            activate a peer that is complete but inactive. Use
+            `POST /peers/{id}/activate` for that, after
+            `POST /peers/{id}/deactivate` if the peer was created with
+            `isActive` false.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PeerCreateResponse'
         '201':
-          description: The request has succeeded and a peer has been created as a result.
+          description: >-
+            The request has succeeded and a peer has been created, or a peer
+            whose creation failed part way has been finished.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PeerCreateResponse'
         '400':
-          description: Invalid ilpStaticAddress (must be a valid ILP address).
+          description: >-
+            Invalid settings, such as an ilpStaticAddress that isn't a valid
+            ILP address, an endpoint that isn't an http or https URL, or an
+            empty token.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Peer already exists.
+          description: >-
+            The code says why: `PEER_EXISTS` when a peer with this id exists
+            with other settings, or another request is creating it at the same
+            time, `ROUTE_PREFIX_TAKEN` when another peer already routes by the
+            static address or one of the route prefixes.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '502':
           description: >-
-            The peer was created but its ILP connector configuration failed,
-            so the peer has been deactivated. Retry the request.
+            The peer was created but isn't finished, or its ILP connector
+            settings couldn't be read. If its ILP connector configuration
+            failed, it has been deactivated, unless the error says that failed
+            too: repeat the request to finish it. The error says so when its
+            ledger accounts don't exist yet (repeat the request once PAL has
+            created them), or when only activating it failed (use
+            `POST /peers/{id}/activate`).
           content:
             application/json:
               schema:
@@ -73,6 +105,98 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/PeerCreate'
+  /peers/{id}:
+    get:
+      summary: Get Peer
+      description: >-
+        Read a peer: its asset, its static address and route prefixes,
+        whether it is active, and whether the ILP connector service has its
+        connector settings. Tokens are never returned.
+      tags:
+        - peers
+      operationId: getPeer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the peer.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Peer'
+        '404':
+          description: Peer not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: >-
+            The peer's settings could not be read from the ILP connector
+            service. Repeat the request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /peers/{id}/http:
+    put:
+      summary: Set Peer Connector Settings
+      description: >-
+        Replace a peer's ILP connector transport configuration, such as
+        rotated tokens or a new endpoint. Settings left out are removed: with
+        no `incoming` token, packets from the peer can no longer be matched
+        to it, and are refused. The peer stays active or inactive as it was.
+        If the ILP connector service has no settings for the peer yet, because
+        its creation failed part way, they are created; activate the peer
+        afterwards with `POST /peers/{id}/activate`.
+      tags:
+        - peers
+      operationId: setPeerHttp
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of the peer.
+          schema:
+            type: string
+      requestBody:
+        description: The peer's new connector settings.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PeerHttp'
+      responses:
+        '204':
+          description: The connector settings are replaced.
+        '400':
+          description: >-
+            Invalid settings, such as an endpoint that isn't an http or https
+            URL, or an empty token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Peer not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: >-
+            The ILP connector service could not store the settings, or the
+            peer has no settings there and no ledger accounts yet. Repeat the
+            request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /peers/{id}/activate:
     post:
       summary: Activate Peer
@@ -1109,6 +1233,14 @@ components:
         error:
           type: string
           description: A descriptive message explaining the error that occurred.
+        code:
+          type: string
+          description: >-
+            Set on some errors, for a client to act on: `PEER_EXISTS` and
+            `ROUTE_PREFIX_TAKEN` on `POST /peers`.
+          enum:
+            - PEER_EXISTS
+            - ROUTE_PREFIX_TAKEN
     AssetCreate:
       type: object
       description: Schema for creating a new asset.
@@ -1230,8 +1362,8 @@ components:
             `test.das.node.token`, never `test.dassie.token`. A trailing dot
             is accepted and dropped. A prefix another peer already routes by,
             as a route prefix or as its `ilpStaticAddress`, is refused with
-            `409`. Without route prefixes, a peer is chosen only by its
-            `ilpStaticAddress`, as before.
+            `409` and the code `ROUTE_PREFIX_TAKEN`. Without route prefixes, a
+            peer is chosen only by its `ilpStaticAddress`, as before.
           items:
             type: string
             maxLength: 1024
@@ -1243,6 +1375,82 @@ components:
         isActive:
           type: boolean
           description: Whether the ILP connector config for this peer is active. Active by default.
+    Peer:
+      type: object
+      description: A peer, as PAL and the ILP connector service hold it. Tokens are not returned.
+      required:
+        - id
+        - name
+        - assetCode
+        - assetScale
+        - ilpStaticAddress
+        - ilpRoutePrefixes
+        - isActive
+        - connector
+      properties:
+        id:
+          type: string
+          description: The unique identifier for the peer.
+        name:
+          type: string
+          description: A human-readable name for the peer.
+        assetCode:
+          type: string
+          description: The asset code used for settlement with this peer.
+        assetScale:
+          type: number
+          description: The asset scale used for settlement with this peer.
+        ilpStaticAddress:
+          type: string
+          description: The static ILP address used to resolve this peer for routing.
+        ilpRoutePrefixes:
+          type: array
+          description: >-
+            The ILP address prefixes this peer is a route for, without their
+            trailing dot. Empty when it has none.
+          items:
+            type: string
+        isActive:
+          type: boolean
+          description: >-
+            Whether the peer is active, in both PAL and the ILP connector
+            service. Packets from a peer are refused while the ILP connector
+            service has it inactive. Packets to it are still sent.
+        connector:
+          $ref: '#/components/schemas/PeerConnector'
+    PeerConnector:
+      type: object
+      description: The peer's settings in the ILP connector service, without its tokens.
+      required:
+        - configured
+      properties:
+        configured:
+          type: boolean
+          description: >-
+            Whether the ILP connector service has settings for this peer.
+            False for a peer whose creation failed part way: repeat
+            `POST /peers`, or set them with `PUT /peers/{id}/http` and then
+            activate the peer.
+        isActive:
+          type: boolean
+          description: >-
+            Whether the ILP connector service has the peer active. Set when
+            configured. False while PAL has it active for a peer created with
+            `isActive` false: deactivate it, then activate it, to turn it on.
+        endpoint:
+          type: string
+          description: Where we POST ILP prepares to this peer. Set when configured.
+        callbackEndpoint:
+          type: string
+          description: >-
+            Where we POST fulfills and rejects for prepares this peer sent us.
+            Set when configured.
+        hasIncomingToken:
+          type: boolean
+          description: >-
+            Whether the peer has an incoming token. Packets from a peer are
+            matched to it by this token, so without one they are refused. Set
+            when configured.
     PeerCreateResponse:
       type: object
       description: Response schema after creating a peer.
@@ -1252,6 +1460,11 @@ components:
         id:
           type: string
           description: The unique identifier for the created peer.
+        isActive:
+          type: boolean
+          description: >-
+            Set with the status `200`: whether the peer that already exists
+            is active.
     PeerBalances:
       type: object
       description: The ledger accounts of a peer.

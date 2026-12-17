@@ -14,7 +14,8 @@ import {
   ConnectionCloseFrame,
   ErrorCode,
   IlpPacketType,
-  Packet
+  Packet,
+  StreamMaxMoneyFrame
 } from 'ilp-protocol-stream/dist/src/packet.js';
 import {
   ActivatePeerCmd,
@@ -306,6 +307,34 @@ describe('IlpCommandHandler — peer creation/update', () => {
     );
     assert.equal(event.payload.isActive, false);
     assert.equal(event.requestId, 'req-update-1');
+  });
+
+  test('UpdatePeerCmd without isActive keeps the peer active or inactive', async () => {
+    const { producer, consumer } = await startedHandler();
+
+    await consumer.deliver([
+      new DeactivatePeerCmd({ peerId: 'peer-1' }, 'req-deactivate-first'),
+      new UpdatePeerCmd(
+        {
+          peerId: 'peer-1',
+          http: {
+            outgoing: {
+              endpoint: 'https://peer.example/ilp',
+              callbackEndpoint: 'https://peer.example/ilp/callback',
+              authToken: 'rotated'
+            }
+          }
+        },
+        'req-update-keeps'
+      )
+    ]);
+
+    const event = producer.sent.find(
+      (m) => m.requestId === 'req-update-keeps'
+    ) as ILPPeerUpdatedEvent;
+    assert.equal(event.msgName, ILPPeerUpdatedEvent.name);
+    assert.equal(event.payload.http.outgoing.authToken, 'rotated');
+    assert.equal(event.payload.isActive, false);
   });
 
   test('UpdatePeerCmd for an unknown peer yields ILPPeerUpdateFailedEvent', async () => {
@@ -2431,6 +2460,256 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     assert.equal(confirmed.msgName, ILPPaymentConfirmedEvent.name);
     assert.equal(confirmed.payload.destinationAmount, '35');
     assert.equal(packets(started).length, 1);
+  });
+
+  // RZB-2, RZB-3: the receiver's Receive Max. A reply reports the room for
+  // the sender's stream in StreamMaxMoney; `arrived` is what the receiver
+  // says it got, in its own units.
+  function replyWithRoom(
+    started: Started,
+    dispatch: DispatchPreparePacketCmd,
+    room: { arrived: string; receiveMax: string; totalReceived: string },
+    encode: typeof encodeStreamFulfillReply
+  ): string {
+    const data = encode({
+      sharedSecret: started.credentials.sharedSecret,
+      prepareData: Buffer.from(dispatch.payload.data as string, 'base64'),
+      prepareAmount: room.arrived,
+      assetCode: 'USD',
+      assetScale: 9,
+      maxMoney: new StreamMaxMoneyFrame(1, room.receiveMax, room.totalReceived)
+    });
+    assert.ok(data);
+    return data.toString('base64');
+  }
+
+  async function fulfillWithRoom(
+    started: Started,
+    dispatch: DispatchPreparePacketCmd,
+    room: { arrived: string; receiveMax: string; totalReceived: string }
+  ) {
+    const cmd = fulfillOf(started, dispatch);
+    cmd.payload.data = replyWithRoom(
+      started,
+      dispatch,
+      room,
+      encodeStreamFulfillReply
+    );
+    await started.consumer.deliver([cmd]);
+  }
+
+  async function refuseForRoom(
+    started: Started,
+    dispatch: DispatchPreparePacketCmd,
+    room: { arrived: string; receiveMax: string; totalReceived: string }
+  ) {
+    await reject(
+      started,
+      dispatch,
+      'F99',
+      replyWithRoom(started, dispatch, room, encodeStreamQuoteReply)
+    );
+  }
+
+  test('a packet is sized down to the room the receiver reports', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 40n)
+    );
+    // 40 arrived as 40; the receiver takes 50 in all and has 40, so 10 left.
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '40',
+      receiveMax: '50',
+      totalReceived: '40'
+    });
+    assert.equal(latest(started).payload.amount, '10');
+    assert.equal(outcome(started), undefined);
+  });
+
+  test('the room is converted at the rate the replies showed, to the most that fits', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 10n)
+    );
+    // 10 arrived as 20, and 7 is left: 3 arrives as 6, 4 would be 8.
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '20',
+      receiveMax: '27',
+      totalReceived: '20'
+    });
+    assert.equal(latest(started).payload.amount, '3');
+  });
+
+  test('with no room left the payment ends with what it sent', async () => {
+    const started = await startPayment({ amount: '100' });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(100n, 40n)
+    );
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '40',
+      receiveMax: '40',
+      totalReceived: '40'
+    });
+
+    assert.equal(
+      packets(started).length,
+      2,
+      'no packet after the room ran out'
+    );
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '40');
+  });
+
+  test('a full receiver with a coarser scale ends the payment, instead of taking packets that arrive as nothing', async () => {
+    // Scale 9 to scale 2: 10000000 arrives as 1, and anything less as 0,
+    // which the receiver takes even with no room.
+    const started = await startPayment({
+      amount: '50000000',
+      minDestinationAmount: '5'
+    });
+    await reject(
+      started,
+      latest(started),
+      'F08',
+      amountTooLargeData(50_000_000n, 20_000_000n)
+    );
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '2',
+      receiveMax: '2',
+      totalReceived: '2'
+    });
+
+    assert.equal(
+      packets(started).length,
+      2,
+      'no packet after the room ran out'
+    );
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '20000000');
+  });
+
+  test('a packet resized to a coarser receiver fits at once, although what arrived was rounded down', async () => {
+    // Scale 9 to scale 2: 355000000 is 35.5 of the receiver's units, and
+    // arrives as 35. The room is 20.
+    const started = await startPayment({
+      amount: '355000000',
+      minDestinationAmount: '35'
+    });
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '20',
+      totalReceived: '0'
+    });
+
+    const arrives = BigInt(latest(started).payload.amount) / 10_000_000n;
+    assert.equal(arrives, 20n);
+    assert.equal(outcome(started), undefined);
+  });
+
+  test('when the rate falls, the next packet is sized at the new rate', async () => {
+    // Scale 9 to scale 2. The first packet arrives at 1 for 10000000, the
+    // next at 1% less. 1 of room is left, which 10000000 no longer reaches:
+    // it would arrive as 0, again and again.
+    const started = await startPayment({
+      amount: '500000000',
+      minDestinationAmount: '49'
+    });
+    await refuseForRoom(started, latest(started), {
+      arrived: '50',
+      receiveMax: '20',
+      totalReceived: '0'
+    });
+    assert.equal(latest(started).payload.amount, '200000000');
+    await fulfillWithRoom(started, latest(started), {
+      arrived: '19',
+      receiveMax: '20',
+      totalReceived: '19'
+    });
+
+    const arrives =
+      (BigInt(latest(started).payload.amount) * 99n) / 1_000_000_000n;
+    assert.equal(arrives, 1n);
+  });
+
+  test('a packet refused with F99 for less room goes again within it, and the payment carries on', async () => {
+    const started = await startPayment({ amount: '35' });
+    // Something else took from the incoming payment: 20 is left, not 35.
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '50',
+      totalReceived: '30'
+    });
+    assert.equal(outcome(started), undefined, 'the refusal does not end it');
+
+    const next = latest(started);
+    assert.equal(next.payload.amount, '20');
+    assert.equal(streamOf(started, next).sequence, '2');
+    await fulfillWithRoom(started, next, {
+      arrived: '20',
+      receiveMax: '50',
+      totalReceived: '50'
+    });
+
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '20');
+    assert.equal(packets(started).length, 2);
+  });
+
+  test('a packet refused with F99 and no room at all ends the payment with what it sent', async () => {
+    const started = await startPayment({ amount: '35' });
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '50',
+      totalReceived: '50'
+    });
+
+    assert.equal(packets(started).length, 1);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.sentAmount, '0');
+  });
+
+  test('an F99 whose packet fit the room it reports still ends the payment', async () => {
+    const started = await startPayment({ amount: '35' });
+    await refuseForRoom(started, latest(started), {
+      arrived: '35',
+      receiveMax: '50',
+      totalReceived: '0'
+    });
+
+    assert.equal(packets(started).length, 1);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.rejectCode, 'F99');
+  });
+
+  test('a receiver whose room keeps falling ends the payment after a few refusals', async () => {
+    const started = await startPayment({ amount: '100' });
+    for (const totalReceived of ['10', '20', '30', '40']) {
+      const packet = latest(started);
+      await refuseForRoom(started, packet, {
+        arrived: packet.payload.amount,
+        receiveMax: '100',
+        totalReceived: String(Number(totalReceived) + 50)
+      });
+    }
+
+    assert.equal(packets(started).length, 4);
+    const failed = outcome(started) as ILPPaymentFailedEvent;
+    assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+    assert.equal(failed.payload.rejectCode, 'F99');
   });
 });
 

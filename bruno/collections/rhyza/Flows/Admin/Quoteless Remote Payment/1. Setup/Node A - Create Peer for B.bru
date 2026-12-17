@@ -43,6 +43,6 @@ script:post-response {
 
 tests {
   test("created or already exists", function () {
-    expect([201, 409]).to.include(res.getStatus());
+    expect([200, 201, 409]).to.include(res.getStatus());
   });
 }
