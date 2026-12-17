@@ -64,6 +64,10 @@ interface PaymentPacketCorrelation extends BasePacketCorrelation {
   // Prepare expired. The packet stays not delivered: the payment was failed
   // and its reservation released, while the peer may have paid it (RZB-4).
   lateFulfilledAt?: Date;
+  // Set on an inbound packet before its Fulfill is first sent. From then on
+  // the peer may have the Fulfill, so the packet is never failed for its
+  // expiry.
+  fulfillAttempted?: boolean;
 }
 
 export type IPacketCorrelation =

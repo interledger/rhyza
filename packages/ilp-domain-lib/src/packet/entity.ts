@@ -92,6 +92,18 @@ export class PacketCorrelation {
     return new PacketCorrelation({ ...data, nextProbe });
   }
 
+  // Records that an inbound payment's Fulfill is about to be sent.
+  attemptFulfill(): PacketCorrelation {
+    this.assertPending();
+    const data = this._data;
+    if (data.kind !== 'PAYMENT' || !data.inboundPrepare) {
+      throw new PacketInvalidState(
+        `Packet ${data.packetId} is not an inbound payment`
+      );
+    }
+    return new PacketCorrelation({ ...data, fulfillAttempted: true });
+  }
+
   // Records a Fulfill processed after the Prepare expired, on an outbound
   // payment packet. It never changes the state: the packet stays not
   // delivered, and a pending one still expires or takes its R00 as before,

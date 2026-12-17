@@ -1209,6 +1209,19 @@ export class IlpPeerAggregate {
         })
       : undefined;
 
+    // The peer has given up on an expired packet and may not owe its money, so
+    // the packet fails, unless an earlier try may have sent the fulfill.
+    let packet = PacketCorrelation.fromObject(stored);
+    if (!stored.fulfillAttempted) {
+      if (packetHasExpired(stored.expiresAt)) {
+        await this.peerRepo.updatePacket(packet.expire().toObject());
+        return fail('packet_expired', stored.paymentId);
+      }
+      // Before sending, so that a later try knows this one may have sent it.
+      packet = packet.attemptFulfill();
+      await this.peerRepo.updatePacket(packet.toObject());
+    }
+
     // An error here is thrown on, so the command comes again: the fulfill may
     // have been sent, and reporting a failure would release the packet's money.
     // A peer that gets it twice matches both to one packet, by its id.
@@ -1220,8 +1233,7 @@ export class IlpPeerAggregate {
       data: streamData?.toString('base64')
     });
 
-    const fulfilled = PacketCorrelation.fromObject(stored).fulfill().toObject();
-    await this.peerRepo.updatePacket(fulfilled);
+    await this.peerRepo.updatePacket(packet.fulfill().toObject());
 
     return sent();
   }

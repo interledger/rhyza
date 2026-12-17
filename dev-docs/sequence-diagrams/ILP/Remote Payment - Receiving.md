@@ -67,9 +67,10 @@ sequenceDiagram
 
     ILPBC -->> PBC: Read InboundPaymentAcceptedEvent
     ILPBC ->> ILPBC: Create fulfillment
-    ILPBC ->> Peer: Return fulfillment
 
-    alt Fulfilled payment
+    alt Packet not expired, or its fulfill may already have been sent
+    ILPBC ->> ILPBC: Store that the fulfill may have been sent
+    ILPBC ->> Peer: Return fulfillment
     ILPBC ->> ILPBC: Publish ILPPaymentFulfillmentSentEvent
     PBC -->> ILPBC: Read ILPPaymentFulfillmentSentEvent
     PBC ->> PBC: Mark payment as fulfilled (FULFILLED)
@@ -94,7 +95,7 @@ sequenceDiagram
     PAL ->> PAL: Void reservation
     and
     ILPBC -->> PBC: Read InboundPaymentFulfillFailedEvent
-    ILPBC ->> Peer: Reject packet
+    ILPBC ->> Peer: Reject packet, unless it expired
     and
     NBC -->> PBC: Read InboundPaymentFulfillFailedEvent
     NBC ->> ASE: Notify of failed inbound payment
@@ -105,6 +106,8 @@ sequenceDiagram
 - Payments creates the ledger transfer id at validation, so a payment that fails while its reservation is in flight can still be voided. For a transfer id it already holds, PAL reserves nothing and sends `LedgerIncomingTransferReservedEvent` again.
 - PAL commands are keyed by asset code and payment events by payment intent, so PAL always handles the reserve before a void for the same payment. A reserve that lands after the payment failed is voided; the late accept is ignored.
 - Payments stores a state before it sends the event. A command for a step that already happened changes nothing, and sends that state's event again in case it was lost. PAL refuses to commit or void a transfer twice, and ILP answers a packet once. ILP reports a fulfill command delivered twice as sent again, so the money of a fulfilled packet is never released. When sending the fulfill throws, ILP reports nothing and the command comes again, because the fulfill may have been sent.
+- ILP checks the packet's expiry again right before it first sends the fulfill. The peer has given up on an expired packet and may not owe its money, so ILP marks it `EXPIRED` and reports the failure, and PAL voids the reservation. ILP stores that it is about to send before it sends. From then on it sends the fulfill again whenever the command comes again, expired or not, and never reports a failure for the expiry.
+- "Sent" means handed to the ILP connector service. Whether the peer got the fulfill in time is not known.
 - `ACCEPTED` counts as received in the stream's totals, because the fulfill that goes out next reports them.
 - A payment that fails validation for another reason than `incomingAmount` gets no reject yet (RHY-215).
 - If the commit fails after the fulfill went out, Payments logs an error for reconciliation and the payment stays `FULFILLED`. Nothing reconciles it automatically yet.

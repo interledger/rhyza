@@ -855,61 +855,127 @@ describe('IlpCommandHandler — remote quote receiving', () => {
     assert.equal(fulfillCmd.payload.data, undefined);
   });
 
-  test('Payments fulfill after the prepare clock has passed still dispatches a wire fulfill', async () => {
+  // A fulfillable packet waiting for Payments, and the command that fulfills it.
+  async function packetToFulfill(packetId: string) {
     const { producer, consumer, repo, credentials, fake } =
       await startedHandler();
     const resolved = await fake.resolveStreamCredentials(
       credentials.ilpAddress
     );
     assert.ok(resolved);
-    const { data, fulfillment, executionCondition } = fulfillablePrepareData(
-      resolved!.sharedSecret
+    const { data, executionCondition } = fulfillablePrepareData(
+      resolved.sharedSecret
     );
-
     await consumer.deliver([
       inboundProbe(credentials.ilpAddress, {
-        packetId: 'packet-pay-expired',
+        packetId,
         data,
         executionCondition
       })
     ]);
-    const stored = await repo.fetchPacketById('packet-pay-expired');
-    assert.ok(stored);
-    await repo.updatePacket({
-      ...stored,
-      expiresAt: new Date(Date.now() - 1_000)
-    });
     producer.sent.length = 0;
+    const payload = {
+      peerId: 'peer-1',
+      packetId,
+      paymentIntentId: PAYMENT_INTENT_ID,
+      inboundPaymentId: 'rp-1',
+      requestId: 'req-1',
+      receiveAmount: '100',
+      receiveAssetCode: 'USD',
+      receiveAssetScale: 2
+    };
+    return {
+      producer,
+      consumer,
+      repo,
+      fulfill: new FulfillInboundPaymentCmd(payload),
+      reject: new RejectInboundPaymentCmd(payload),
+      letExpire: async () => {
+        const stored = await repo.fetchPacketById(packetId);
+        assert.ok(stored);
+        await repo.updatePacket({
+          ...stored,
+          expiresAt: new Date(Date.now() - 1_000)
+        });
+      }
+    };
+  }
 
-    await consumer.deliver([
-      new FulfillInboundPaymentCmd({
-        peerId: 'peer-1',
-        packetId: 'packet-pay-expired',
-        paymentIntentId: PAYMENT_INTENT_ID,
-        inboundPaymentId: 'rp-expired',
-        requestId: stored.requestId,
-        receiveAmount: '100',
-        receiveAssetCode: 'USD',
-        receiveAssetScale: 2
-      })
-    ]);
+  test('a packet that expired before its fulfill was sent is failed, not fulfilled', async () => {
+    const { producer, consumer, repo, fulfill, letExpire } =
+      await packetToFulfill('packet-too-late');
+    await letExpire();
 
-    const fulfillCmd = producer.sent.find(
-      (m) => m.msgName === DispatchFulfillPacketCmd.name
-    ) as DispatchFulfillPacketCmd;
-    assert.ok(fulfillCmd);
+    await consumer.deliver([fulfill]);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [ILPPaymentFulfillmentFailedEvent.name]
+    );
+    const failed = producer.sent[0] as ILPPaymentFulfillmentFailedEvent;
+    assert.equal(failed.payload.reason, 'packet_expired');
+    assert.equal(failed.payload.inboundPaymentId, 'rp-1');
     assert.equal(
-      fulfillCmd.payload.fulfillment,
-      fulfillment.toString('base64')
+      (await repo.fetchPacketById('packet-too-late'))?.state,
+      'EXPIRED'
+    );
+  });
+
+  test('a packet failed for its expiry is failed again when the command comes again, and gets no reject', async () => {
+    const { producer, consumer, fulfill, reject, letExpire } =
+      await packetToFulfill('packet-too-late-twice');
+    await letExpire();
+
+    await consumer.deliver([fulfill]);
+    await consumer.deliver([fulfill]);
+    await consumer.deliver([reject]);
+
+    assert.deepEqual(
+      producer.sent.map(
+        (m) => (m as ILPPaymentFulfillmentFailedEvent).payload.reason
+      ),
+      ['packet_expired', 'packet_expired']
+    );
+  });
+
+  // The first send may have arrived, so releasing the packet's money could
+  // leave the receiver without money the peer owes.
+  test('a fulfill that may have been sent is sent again after the packet expired, never failed', async () => {
+    const { producer, consumer, repo, fulfill, letExpire } =
+      await packetToFulfill('packet-maybe-sent');
+    producer.failNextSend = true;
+    await assert.rejects(consumer.deliver([fulfill]), /broker unavailable/);
+    await letExpire();
+
+    await consumer.deliver([fulfill]);
+
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [DispatchFulfillPacketCmd.name, ILPPaymentFulfillmentSentEvent.name]
     );
     assert.equal(
-      producer.sent.filter(
-        (m) => m.msgName === ILPPaymentFulfillmentFailedEvent.name
-      ).length,
-      0
+      (await repo.fetchPacketById('packet-maybe-sent'))?.state,
+      'FULFILLED'
     );
-    const after = await repo.fetchPacketById('packet-pay-expired');
-    assert.equal(after?.state, 'FULFILLED');
+  });
+
+  test('a fulfill is not sent before the attempt is stored', async () => {
+    const { producer, consumer, repo, fulfill } =
+      await packetToFulfill('packet-store-fails');
+    const updatePacket = repo.updatePacket.bind(repo);
+    repo.updatePacket = async () => {
+      throw new Error('store unavailable');
+    };
+
+    await assert.rejects(consumer.deliver([fulfill]), /store unavailable/);
+    assert.deepEqual(producer.sent, []);
+
+    repo.updatePacket = updatePacket;
+    await consumer.deliver([fulfill]);
+    assert.deepEqual(
+      producer.sent.map((m) => m.msgName),
+      [DispatchFulfillPacketCmd.name, ILPPaymentFulfillmentSentEvent.name]
+    );
   });
 
   test('a peer closing the connection is rejected, not read as a quote probe', async () => {
