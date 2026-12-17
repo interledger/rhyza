@@ -2212,6 +2212,42 @@ describe('IlpCommandHandler — a payment sent as several packets (RZB-2)', () =
     }
   });
 
+  // An F08 would send the packet again, smaller. A Fulfill would send the
+  // next one, but it comes too late for its own packet, so that packet
+  // doesn't count as sent (RZB-4).
+  for (const [name, answer] of [
+    [
+      'an F08',
+      (started: Started, packet: DispatchPreparePacketCmd) =>
+        reject(started, packet, 'F08', amountTooLargeData(10n, 5n))
+    ],
+    ['a Fulfill', fulfill]
+  ] as const) {
+    test(`${name} after that deadline sends no packet, and ends the payment with what it sent`, async (context) => {
+      context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const started = await startPayment({
+        expiresAt: new Date(Date.now() + 20_000)
+      });
+      await reject(
+        started,
+        latest(started),
+        'F08',
+        amountTooLargeData(35n, 10n)
+      );
+      await fulfill(started, latest(started));
+      const before = packets(started).length;
+
+      context.mock.timers.tick(20_001);
+      await answer(started, latest(started));
+
+      assert.equal(packets(started).length, before, 'no packet after it');
+      const failed = outcome(started) as ILPPaymentFailedEvent;
+      assert.equal(failed.msgName, ILPPaymentFailedEvent.name);
+      assert.equal(failed.payload.reason, 'EXPIRED');
+      assert.equal(failed.payload.sentAmount, '10');
+    });
+  }
+
   test('a payment whose first packet fails has sent nothing', async () => {
     const started = await startPayment();
     await reject(started, latest(started), 'F02');

@@ -4290,6 +4290,49 @@ describe('PaymentIntentAggregate.handleBatch', () => {
         );
       });
 
+      it('ignores a confirm that arrives once PAL released the expired payment', async () => {
+        const { paymentIntentId, paymentId } = await storeRemotePayment(
+          'SENDING',
+          PAST()
+        );
+        await aggregate.handleBatch([
+          expirePayment(paymentIntentId, paymentId)
+        ]);
+        await aggregate.flush();
+        await aggregate.handleBatch([
+          new FailRemotePaymentCmd(
+            { paymentIntentId, paymentId },
+            crypto.randomUUID()
+          )
+        ]);
+        await aggregate.flush();
+
+        const errors: unknown[][] = [];
+        class RecordingLogger extends NullLogger {
+          override error(...args: unknown[]): void {
+            errors.push(args);
+          }
+        }
+        const late = new PaymentIntentAggregate(
+          repo,
+          mockPalService,
+          mockRemotePaymentIntentService,
+          new RecordingLogger()
+        );
+        const { events } = await late.handleBatch([
+          new ConfirmRemotePaymentCmd(
+            { paymentIntentId, paymentId },
+            crypto.randomUUID()
+          )
+        ]);
+        await late.flush();
+
+        assert.equal(events.length, 0);
+        assert.equal(storedPayment(paymentIntentId, paymentId).state, 'FAILED');
+        assert.equal(errors.length, 1);
+        assert.match(String(errors[0][1]), /needs reconciliation/);
+      });
+
       // RHY-296: expiry is final. A late failure that sent part of the
       // payment is logged for reconciliation, as a late fulfill is.
       describe('a late ILP failure that sent part of the payment', () => {
@@ -4300,7 +4343,10 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           }
         }
 
-        async function lateFailure(sentAmount: string | undefined) {
+        async function lateFailure(
+          sentAmount: string | undefined,
+          { released = false } = {}
+        ) {
           const logger = new RecordingLogger();
           const late = new PaymentIntentAggregate(
             repo,
@@ -4309,9 +4355,21 @@ describe('PaymentIntentAggregate.handleBatch', () => {
             logger
           );
           const { paymentIntentId, paymentId } = await storeRemotePayment(
-            'EXPIRED',
+            released ? 'SENDING' : 'EXPIRED',
             PAST()
           );
+          if (released) {
+            // The payment expires, then PAL releases its reservation.
+            await late.handleBatch([expirePayment(paymentIntentId, paymentId)]);
+            await late.flush();
+            await late.handleBatch([
+              new FailRemotePaymentCmd(
+                { paymentIntentId, paymentId },
+                crypto.randomUUID()
+              )
+            ]);
+            await late.flush();
+          }
           const { events } = await late.handleBatch([
             new RejectRemotePaymentCmd(
               {
@@ -4344,8 +4402,56 @@ describe('PaymentIntentAggregate.handleBatch', () => {
             string
           ];
           assert.equal(context.sentAmount, '200');
+          assert.equal(context.assetScale, 2);
+          assert.equal(context.reason, 'EXPIRED');
+          assert.equal(context.rejectCode, 'R00');
           assert.equal(context.ledgerTransferId, 'ledger-pal-1');
           assert.match(message, /needs reconciliation/);
+        });
+
+        it('is logged the same once PAL released the reservation', async () => {
+          const { events, logger, stored } = await lateFailure('200', {
+            released: true
+          });
+
+          assert.equal(events.length, 0);
+          assert.equal(stored.state, 'FAILED');
+          assert.equal(stored.failReason, PAYMENT_EXPIRED_REASON);
+          assert.equal(stored.sentAmount, 0n);
+          assert.equal(logger.errors.length, 1);
+        });
+
+        it('is ignored quietly when it sent nothing and PAL released the reservation', async () => {
+          const { events, logger, stored } = await lateFailure('0', {
+            released: true
+          });
+
+          assert.equal(events.length, 0);
+          assert.equal(stored.state, 'FAILED');
+          assert.equal(logger.errors.length, 0);
+        });
+
+        it('still fails as an error for a payment that failed without expiring', async () => {
+          const { paymentIntentId, paymentId } = await storeRemotePayment(
+            'FAILED',
+            PAST()
+          );
+          const { events } = await aggregate.handleBatch([
+            new RejectRemotePaymentCmd(
+              {
+                paymentIntentId,
+                paymentId,
+                reason: 'REJECTED',
+                sentAmount: '200'
+              },
+              crypto.randomUUID()
+            )
+          ]);
+
+          assert.deepEqual(
+            events.map((e) => e.msgName),
+            [PaymentCompleteFailedEvent.name]
+          );
         });
 
         for (const sentAmount of ['0', undefined]) {
