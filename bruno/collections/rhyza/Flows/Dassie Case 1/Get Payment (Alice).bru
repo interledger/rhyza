@@ -1,0 +1,23 @@
+meta {
+  name: Get Payment (Alice)
+  type: http
+  seq: 6
+}
+
+get {
+  url: http://{{adminApiUrl}}/payment-intents/{{quotePaymentIntentId}}/payments/{{paymentId}}
+  body: none
+  auth: none
+}
+
+tests {
+  test("completed", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().state).to.equal("COMPLETED");
+  });
+}
+
+docs {
+  Alice's payment. It takes a few seconds: send this again until `state` is
+  COMPLETED. FAILED carries a `failReason`.
+}

@@ -1,0 +1,33 @@
+meta {
+  name: Create Payment (Alice)
+  type: http
+  seq: 5
+}
+
+post {
+  url: http://{{adminApiUrl}}/payments
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "walletAddress": "{{aliceWalletAddress}}",
+    "paymentIntentId": "{{quotePaymentIntentId}}",
+    "quoteId": "{{quoteId}}"
+  }
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (body?.id) {
+    bru.setVar("paymentId", body.id);
+  }
+}
+
+tests {
+  test("created", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+    expect(res.getBody().id).to.be.a("string");
+  });
+}

@@ -1,0 +1,51 @@
+meta {
+  name: Grant Request Incoming Payment (Bob)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{bobAuthServer}}
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "access_token": {
+      "access": [
+        {
+          "type": "incoming-payment",
+          "actions": ["create", "read"],
+          "identifier": "{{bobWalletAddressUrl}}"
+        }
+      ]
+    },
+    "client": { "jwk": {{clientPublicJwk}} }
+  }
+}
+
+script:pre-request {
+  const scripts = require('./scripts');
+
+  await scripts.addSignatureHeaders();
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (body?.access_token?.value) {
+    bru.setVar("bobIncomingPaymentAccessToken", body.access_token.value);
+  }
+}
+
+tests {
+  test("issued without interaction", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().access_token.value).to.be.a("string");
+  });
+}
+
+docs {
+  Bob's Dassie node approves an incoming payment grant at once, and takes a
+  client known only by its key (directed identity), as Bruno's key is.
+}

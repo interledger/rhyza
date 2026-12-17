@@ -1,0 +1,41 @@
+meta {
+  name: Create Quote (Alice)
+  type: http
+  seq: 4
+}
+
+post {
+  url: http://{{adminApiUrl}}/quotes
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "walletAddress": "{{aliceWalletAddress}}",
+    "paymentIntentUrl": "{{bobIncomingPaymentUrl}}",
+    "debitAmount": "{{debitAmount}}"
+  }
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (body?.id) {
+    bru.setVar("quoteId", body.id);
+  }
+  if (body?.paymentIntentId) {
+    bru.setVar("quotePaymentIntentId", body.paymentIntentId);
+  }
+}
+
+tests {
+  test("quoted", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+    expect(res.getBody().id).to.be.a("string");
+  });
+}
+
+docs {
+  Rhyza reads Bob's incoming payment as its Open Payments client, and quotes
+  `debitAmount` from Alice through the Rhyza gateway.
+}

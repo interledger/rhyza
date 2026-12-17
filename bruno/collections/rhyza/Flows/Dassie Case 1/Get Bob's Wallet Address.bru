@@ -1,0 +1,39 @@
+meta {
+  name: Get Bob's Wallet Address
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{bobWalletAddress}}
+  body: none
+  auth: none
+}
+
+headers {
+  Accept: application/json
+}
+
+script:post-response {
+  const body = res.getBody();
+  if (body?.id) {
+    bru.setVar("bobWalletAddressUrl", body.id);
+    bru.setVar("bobAuthServer", body.authServer);
+    bru.setVar("bobResourceServer", body.resourceServer);
+    bru.setVar("bobAssetCode", body.assetCode);
+    bru.setVar("bobAssetScale", body.assetScale);
+  }
+}
+
+tests {
+  test("is Bob's wallet address, in USD at scale 9", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().assetCode).to.equal("USD");
+    expect(res.getBody().assetScale).to.equal(9);
+  });
+}
+
+docs {
+  Bob's wallet address on his Dassie node, through the network's front door.
+  Its `authServer` and `resourceServer` are where the next two requests go.
+}

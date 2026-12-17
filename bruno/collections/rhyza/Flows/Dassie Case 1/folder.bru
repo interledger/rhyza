@@ -1,0 +1,38 @@
+meta {
+  name: Dassie Case 1
+  seq: 3
+}
+
+auth {
+  mode: inherit
+}
+
+docs {
+  Case 1 of the Dassie connector: Alice, on this Rhyza, pays Bob's wallet
+  address on his Dassie node, through the Rhyza gateway and the Dassie node.
+  It runs on the Dassie connector's private network, which sets Rhyza up
+  itself: the USD asset at scale 9, the gateway's peer, its liquidity and
+  Alice. So there is no Setup folder.
+
+  Run it with the `Dassie Private Network` environment. Start the network
+  first (`node start.ts` in the dassie-connector repo's `test/network`), and
+  paste Bob's wallet address, which it prints, into `bobWalletAddress`.
+  The runbook is dassie-connector's `docs/runbooks/demo-case-1-local.md`.
+
+  Bob's side, as the app Alice uses would do it, over his Dassie node's Open
+  Payments API: read his wallet address, get an incoming payment grant
+  (directed identity, approved at once), create the incoming payment. Alice's
+  side, through Rhyza's Admin API: quote that incoming payment, pay it, and
+  read the payment until it is COMPLETED. Last, read Bob's incoming payment
+  again to see what it received.
+
+  Bob's URLs are at `dassiepay.net`, which only the network's front door
+  knows. Bruno reaches it through the network's proxy, set once in Bruno's
+  preferences, with the network's CA:
+  - Proxy: HTTP, `127.0.0.1`, port `7451`, bypassing `localhost`.
+  - Custom CA certificate: the network's CA, the `caFile` in
+    `test/network/.state/network.json`.
+
+  Amounts are USD at scale 9: `incomingAmount` 1000000000 is $1, and
+  `debitAmount` 300000000 is $0.30.
+}
