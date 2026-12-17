@@ -146,7 +146,7 @@ export function createInteractResponse(
   grantId: string,
   interactionNonce: string,
   openPaymentsAuthServerUrl: string
-): components['schemas']['interact-response'] {
+): { redirect: string; finish: string } {
   return {
     redirect: `${openPaymentsAuthServerUrl}/interaction/${grantId}/start`,
     finish: interactionNonce
@@ -168,4 +168,13 @@ export function allowEmptyJsonBody(server: FastifyInstance): void {
       defaultJsonParser(request, body, done);
     }
   );
+}
+
+export function isHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === value;
+  } catch {
+    return false;
+  }
 }

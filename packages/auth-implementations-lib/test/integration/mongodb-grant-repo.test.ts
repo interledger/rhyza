@@ -99,6 +99,27 @@ describe('MongoDbGrantRepo grant page filters', () => {
 
   const pageIds = (p: { items: IGrant[] }) => p.items.map((g) => g.id);
 
+  test('stores the SPC payment details of a grant', async () => {
+    const id = randomUUID();
+    const spc = {
+      challenge: 'Y2hhbGxlbmdl',
+      expiresAt: new Date(T0),
+      rpId: 'wallet.example',
+      credentialIds: ['cred-1'],
+      instrument: { displayName: 'Alice', icon: 'data:,' },
+      payeeName: 'Shop',
+      total: { currency: 'USD', value: '5.00' },
+      payeeOrigin: 'https://shop.example',
+      frameOrigin: 'https://psp.example'
+    };
+
+    await repo.storeMany([
+      { ...makeGrant({ id, createdAt: new Date(T0) }), spc }
+    ]);
+
+    assert.deepEqual((await repo.fetchById(id))?.spc, spc);
+  });
+
   test('filters by state', async () => {
     const page = await repo.fetchGrantsPage({
       limit: 10,

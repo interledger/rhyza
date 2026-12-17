@@ -20,6 +20,7 @@ import {
   createAccessTokenResponse,
   createContinueResponse,
   createInteractResponse,
+  isHttpsOrigin,
   decodeCompoundId
 } from '../utils';
 import {
@@ -97,20 +98,43 @@ export async function grantRoutes(
         );
       }
 
-      const finish = interact?.finish
-        ? {
-            method: interact.finish.method,
-            uri: interact.finish.uri,
-            nonce: interact.finish.nonce
-          }
-        : undefined;
+      const finish =
+        interact && 'finish' in interact && interact.finish
+          ? {
+              method: interact.finish.method,
+              uri: interact.finish.uri,
+              nonce: interact.finish.nonce
+            }
+          : undefined;
+
+      const startMethods: string[] = interact?.start ?? [];
+
+      const spc =
+        interact && 'spc' in interact && interact.spc
+          ? {
+              origin: interact.spc.origin,
+              frameOrigin: interact.spc.frameOrigin
+            }
+          : undefined;
+      if (
+        spc &&
+        (!isHttpsOrigin(spc.origin) ||
+          (spc.frameOrigin !== undefined && !isHttpsOrigin(spc.frameOrigin)))
+      ) {
+        throw new OpenPaymentsAuthServerRouteError(
+          400,
+          'interact.spc origins must be https origins without a path',
+          'invalid_request'
+        );
+      }
 
       const options: CreateGrantOptions = access?.length
-        ? { access, subjectIds, finish, start: interact?.start || [] }
+        ? { access, subjectIds, finish, spc, start: startMethods }
         : {
             subjectIds: subjectIds ?? [],
             finish,
-            start: interact?.start || []
+            spc,
+            start: startMethods
           };
 
       let result: CreateGrantResult;
@@ -135,16 +159,28 @@ export async function grantRoutes(
             'invalid_request'
           );
         }
+        if (err instanceof AuthClientInvalidInteractionError) {
+          throw new OpenPaymentsAuthServerRouteError(
+            400,
+            'none of the requested interaction methods is available',
+            'invalid_interaction'
+          );
+        }
         throw err;
       }
 
       if (result.interactionNonce) {
         return reply.status(200).send({
-          interact: createInteractResponse(
-            result.id,
-            result.interactionNonce,
-            openPaymentsAuthServerUrl
-          ),
+          interact: {
+            // Without SPC, the redirect is the only way to interact.
+            ...((!result.spc || startMethods.includes('redirect')) &&
+              createInteractResponse(
+                result.id,
+                result.interactionNonce,
+                openPaymentsAuthServerUrl
+              )),
+            ...(result.spc && { spc: result.spc })
+          },
           continue: createContinueResponse(
             result.id,
             result.continueId,
@@ -209,6 +245,16 @@ export async function grantRoutes(
     },
     async (request, reply) => {
       const continueToken = request.gnapToken!;
+      const body = request.body ?? {};
+
+      // TODO (RHY-274): verify the assertion. Until then, don't treat it as a poll.
+      if ('spc' in body) {
+        throw new OpenPaymentsAuthServerRouteError(
+          400,
+          'SPC assertions are not supported yet',
+          'invalid_interaction'
+        );
+      }
 
       const { grantId, otherId: continueId } = decodeCompoundId(
         request.params.id
@@ -221,7 +267,7 @@ export async function grantRoutes(
           extractSignatureData(request),
           continueId,
           continueToken,
-          request.body?.interact_ref
+          'interact_ref' in body ? body.interact_ref : undefined
         );
       } catch (err) {
         if (err instanceof AuthClientUnauthorizedRequestError) {

@@ -14,6 +14,8 @@ import {
 } from 'auth-client-lib';
 import { grantRoutes } from '../../src/routes/grant';
 import { createErrorHandler } from '../../src/errors';
+import { FastifyOpenApiValidator } from '../../src/validator';
+import authServerOpenApiJsonSchema from '../../../../open-payments-specifications/json/auth-server.json';
 import { NullLogger } from 'common-types-lib';
 import { createContinueResponse } from '../../src/utils';
 
@@ -110,6 +112,11 @@ describe('createGrant', () => {
       code: 'invalid_request'
     },
     {
+      error: new AuthClientInvalidInteractionError(),
+      status: 400,
+      code: 'invalid_interaction'
+    },
+    {
       error: new AuthClientInsufficientGrantError(),
       status: 500,
       code: 'request_denied'
@@ -195,6 +202,191 @@ describe('createGrant outgoing payment limits', () => {
       assert.equal(calls.length, 1);
     });
   }
+});
+
+describe('SPC', () => {
+  const spcWithoutPayeeName = {
+    challenge: 'Y2hhbGxlbmdl',
+    rpId: 'wallet.example',
+    credentialIds: ['cred-1'],
+    instrument: { displayName: 'Alice', icon: 'data:image/png;base64,AA==' },
+    payeeOrigin: 'https://shop.example',
+    total: { currency: 'USD', value: '5.00' }
+  };
+  const spc = { ...spcWithoutPayeeName, payeeName: 'Shop' };
+  const spcOrigins = { origin: 'https://shop.example' };
+  const redirect = {
+    redirect: `${AUTH_SERVER_URL}/interaction/grant-1/start`,
+    finish: 'nonce'
+  };
+
+  // Validates request bodies against the Open Payments spec, as service.ts does.
+  async function setupSpc(
+    offered: typeof spcWithoutPayeeName | undefined,
+    onCreate: (options: unknown) => void = () => {}
+  ) {
+    const app = Fastify();
+    const validator = new FastifyOpenApiValidator(authServerOpenApiJsonSchema);
+    validator.addFormat('uint64', { validate: () => true });
+    app.setValidatorCompiler(({ schema }) => validator.compile(schema));
+    app.setErrorHandler(createErrorHandler(new NullLogger()));
+    await app.register(grantRoutes, {
+      authClient: {
+        createGrant: async (
+          _client: string,
+          _sig: unknown,
+          options: unknown
+        ) => {
+          onCreate(options);
+          return {
+            id: 'grant-1',
+            continueId: 'continue-1',
+            continueToken: 'continue-token',
+            access: [],
+            subjectIds: [],
+            interactionNonce: 'nonce',
+            spc: offered
+          };
+        }
+      } as unknown as AuthClient,
+      openPaymentsAuthServerUrl: AUTH_SERVER_URL
+    });
+    return app;
+  }
+
+  const cases = [
+    { start: ['spc'], offered: spc, expected: { spc } },
+    {
+      start: ['spc', 'redirect'],
+      offered: spc,
+      expected: { ...redirect, spc }
+    },
+    { start: ['spc', 'redirect'], offered: undefined, expected: redirect },
+    {
+      start: ['spc'],
+      offered: spcWithoutPayeeName,
+      expected: { spc: spcWithoutPayeeName }
+    }
+  ];
+
+  const spcGrantRequest = (interact: object) => ({
+    ...createGrantRequest(),
+    payload: {
+      client: 'https://wallet.example/shop',
+      access_token: {
+        access: [
+          {
+            type: 'outgoing-payment',
+            actions: ['create'],
+            identifier: 'https://wallet.example/alice',
+            limits: {
+              debitAmount: { value: '500', assetCode: 'USD', assetScale: 2 }
+            }
+          }
+        ]
+      },
+      interact
+    }
+  });
+
+  test('passes the declared origins on to the grant', async () => {
+    let options: unknown;
+    const app = await setupSpc(spc, (o) => (options = o));
+    const origins = { ...spcOrigins, frameOrigin: 'https://psp.example' };
+
+    const response = await app.inject(
+      spcGrantRequest({ start: ['spc', 'redirect'], spc: origins })
+    );
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual((options as { spc: unknown }).spc, origins);
+  });
+
+  const invalid: [string, object][] = [
+    ['interact.spc is missing for spc', { start: ['spc', 'redirect'] }],
+    ['interact.spc is missing for spc only', { start: ['spc'] }],
+    [
+      'the origin is not https',
+      { start: ['spc'], spc: { origin: 'http://shop.example' } }
+    ],
+    [
+      'the origin has a path',
+      { start: ['spc'], spc: { origin: 'https://shop.example/checkout' } }
+    ],
+    [
+      'the frame origin has a path',
+      {
+        start: ['spc'],
+        spc: { ...spcOrigins, frameOrigin: 'https://psp.example/pay' }
+      }
+    ]
+  ];
+
+  for (const [reason, interact] of invalid) {
+    test(`rejects the grant request when ${reason}`, async () => {
+      let called = false;
+      const app = await setupSpc(spc, () => (called = true));
+
+      const response = await app.inject(spcGrantRequest(interact));
+
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(called, false);
+    });
+  }
+
+  for (const { start, offered, expected } of cases) {
+    const name = `answers start [${start}] with [${Object.keys(expected)}]`;
+    const note =
+      offered && !('payeeName' in offered) ? ' without payeeName' : '';
+    test(name + note, async () => {
+      const app = await setupSpc(offered);
+
+      const response = await app.inject({
+        ...createGrantRequest(),
+        payload: {
+          client: 'https://wallet.example/shop',
+          access_token: {
+            access: [
+              {
+                type: 'outgoing-payment',
+                actions: ['create'],
+                identifier: 'https://wallet.example/alice',
+                limits: {
+                  debitAmount: { value: '500', assetCode: 'USD', assetScale: 2 }
+                }
+              }
+            ]
+          },
+          interact: { start, spc: spcOrigins }
+        }
+      });
+
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json().interact, expected);
+      assert.ok(response.json().continue.uri);
+    });
+  }
+
+  test('rejects an SPC assertion instead of treating it as a poll', async () => {
+    const app = await setupSpc(spc);
+
+    const response = await app.inject({
+      ...continueRequest('POST'),
+      payload: {
+        spc: {
+          id: 'cred-1',
+          response: {
+            clientDataJSON: 'e30',
+            authenticatorData: 'AA',
+            signature: 'AA'
+          }
+        }
+      }
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, 'invalid_interaction');
+  });
 });
 
 describe('continueGrant', () => {

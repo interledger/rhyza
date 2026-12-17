@@ -95,6 +95,12 @@ message GrantRequest {
 	repeated string start = 4;
 	GrantRequestFinish finish = 5;
 	SignatureData signature_data = 6;
+	optional SpcOrigins spc = 7;
+}
+
+message SpcOrigins {
+	string origin = 1;
+	optional string frame_origin = 2;
 }
 
 message CreateGrantResponse {
@@ -108,6 +114,20 @@ message CreateGrantResponse {
 	repeated AccessItem access = 8;
 	repeated SubjectId sub_ids = 9;
 	optional int32 continue_wait_seconds = 10;
+	optional SpcInteraction spc = 11;
+}
+
+// Payment details for Secure Payment Confirmation (SPC).
+message SpcInteraction {
+	string challenge = 1;
+	string rp_id = 2;
+	repeated string credential_ids = 3;
+	string instrument_display_name = 4;
+	string instrument_icon = 5;
+	optional string payee_name = 6;
+	string total_currency = 7;
+	string total_value = 8;
+	string payee_origin = 9;
 }
 
 message GetGrantRequest {

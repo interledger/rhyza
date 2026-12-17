@@ -30,9 +30,11 @@ import {
   isJWK,
   AccessType,
   OutgoingPaymentAccessItem,
+  ISpcInteraction,
   ISpentAmounts
 } from './interfaces';
 import { DateTime, Interval } from 'luxon';
+import { hasStartMethod } from './spc';
 import { getInterval } from './utils';
 
 export const DEFAULT_GRANT_CONTINUE_WAIT_SECONDS = 5;
@@ -130,6 +132,7 @@ export class GrantEntity implements IGrant {
   private _finishUri?: string;
   private _interactionNonce?: string;
   private _interaction?: IInteraction;
+  private _spc?: ISpcInteraction;
   // Map is indexed by the value of the access token.
   private _accessTokens: Map<string, IAccessToken> = new Map<
     string,
@@ -154,6 +157,7 @@ export class GrantEntity implements IGrant {
     this._finishUri = input.finishUri;
     this._interactionNonce = input.interactionNonce;
     this._interaction = input.interaction;
+    this._spc = input.spc;
     this._createdAt = input.createdAt;
     this._spentAmounts = input.spentAmounts;
 
@@ -245,6 +249,7 @@ export class GrantEntity implements IGrant {
       createdAt: this._createdAt,
       interactionNonce: this._interactionNonce,
       interaction: this._interaction,
+      spc: this._spc,
       startMethods: this._startMethods,
       continueToken: this._continueToken,
       continueId: this._continueId,
@@ -268,7 +273,10 @@ export class GrantEntity implements IGrant {
     clientUri: string;
     clientName: string;
   } {
-    if (!this._startMethods || !this._interactionNonce) {
+    if (
+      !hasStartMethod(this._startMethods, 'REDIRECT') ||
+      !this._interactionNonce
+    ) {
       throw new InvalidInteractionError();
     }
 
@@ -935,6 +943,10 @@ export class GrantEntity implements IGrant {
 
   get interaction(): IInteraction | undefined {
     return this._interaction;
+  }
+
+  get spc(): ISpcInteraction | undefined {
+    return this._spc;
   }
 
   get accessTokens(): IAccessToken[] {

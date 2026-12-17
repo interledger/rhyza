@@ -33,6 +33,7 @@ import {
   SortOrder as PbSortOrder,
   AccessItem,
   AccessLimits,
+  SpcInteraction,
   SubjectId,
   Interaction,
   ContinueGrantResponse,
@@ -312,6 +313,16 @@ export class AuthServiceServer {
         .getStartList()
         .map((s: any) => s.toString());
 
+      const spcOriginsMsg = call.request.getSpc();
+      const spc = spcOriginsMsg
+        ? {
+            origin: spcOriginsMsg.getOrigin(),
+            frameOrigin: spcOriginsMsg.hasFrameOrigin()
+              ? spcOriginsMsg.getFrameOrigin()
+              : undefined
+          }
+        : undefined;
+
       const signatureDataMsg = call.request.getSignatureData();
       if (!signatureDataMsg) {
         callback(new Error('Missing signature data'));
@@ -334,9 +345,11 @@ export class AuthServiceServer {
           client: call.request.getClient(),
           signatureData,
           subjectIds: subjectIds,
-          interact: finish
-            ? { start: startMethods, finish }
-            : { start: startMethods }
+          interact: {
+            start: startMethods,
+            ...(finish && { finish }),
+            ...(spc && { spc })
+          }
         },
         commandId
       );
@@ -787,6 +800,22 @@ export class AuthServiceServer {
 
       if (payload.interactionNonce) {
         response.setInteractionNonce(payload.interactionNonce);
+      }
+
+      if (payload.spc) {
+        const spc = new SpcInteraction()
+          .setChallenge(payload.spc.challenge)
+          .setRpId(payload.spc.rpId)
+          .setCredentialIdsList(payload.spc.credentialIds)
+          .setInstrumentDisplayName(payload.spc.instrument.displayName)
+          .setInstrumentIcon(payload.spc.instrument.icon)
+          .setTotalCurrency(payload.spc.total.currency)
+          .setTotalValue(payload.spc.total.value)
+          .setPayeeOrigin(payload.spc.payeeOrigin);
+        if (payload.spc.payeeName) {
+          spc.setPayeeName(payload.spc.payeeName);
+        }
+        response.setSpc(spc);
       }
 
       if (payload.continueToken) {

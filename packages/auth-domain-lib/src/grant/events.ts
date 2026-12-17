@@ -4,6 +4,7 @@ import {
   IAccessItem,
   IJsonWebKey,
   ISerializedSpentAmounts,
+  ISpcInteraction,
   ISubjectId,
   InteractionChoice,
   InteractionState
@@ -150,6 +151,7 @@ export interface GrantCreatedPayload {
   continueToken?: string;
   continueWaitSeconds?: number;
   interactionNonce?: string;
+  spc?: ISpcInteraction;
   accessTokenValue?: string;
   accessTokenManagementId?: string;
   accessTokenExpiresInSeconds?: number;

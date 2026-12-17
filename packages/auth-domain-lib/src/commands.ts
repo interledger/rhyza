@@ -68,6 +68,10 @@ export interface CreateGrantCmdPayload extends SignedCommandPayload {
       uri: string;
       nonce: string;
     };
+    spc?: {
+      origin: string;
+      frameOrigin?: string;
+    };
   };
   subjectIds?: SubjectId[];
 }
