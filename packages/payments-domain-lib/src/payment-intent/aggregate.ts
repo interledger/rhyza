@@ -21,7 +21,7 @@ import {
   ILocalPaymentIntent,
   IInboundPayment
 } from './interfaces';
-import { PaymentIntent } from './entity';
+import { PAYMENT_EXPIRED_REASON, PaymentIntent } from './entity';
 import {
   CreatePaymentIntentCmd,
   CompletePaymentIntentCmd,
@@ -109,6 +109,16 @@ const fxKey = (
 
 const intraFxKey = (sourceAssetCode: string, destinationAssetCode: string) =>
   `INTRA:${sourceAssetCode}:${destinationAssetCode}`;
+
+// Whether Payments' expiry ended the payment. PAL's release of the
+// reservation moves an expired payment on to FAILED, and keeps the reason.
+function hasExpired(payment: IRemoteSentPayment): boolean {
+  return (
+    payment.state === 'EXPIRED' ||
+    (payment.state === 'FAILED' &&
+      payment.failReason === PAYMENT_EXPIRED_REASON)
+  );
+}
 
 export class PaymentIntentAggregate {
   private newPaymentIntentIds: string[] = [];
@@ -1541,7 +1551,7 @@ export class PaymentIntentAggregate {
           `Payment ${paymentId} not found for ${paymentIntentId} payment intent`
         );
       }
-      if (existingPayment.state === 'EXPIRED') {
+      if (hasExpired(existingPayment)) {
         // TODO: Needs reconciliaiton or redesign that avoids this case.
         //
         // The fulfill reached Payments after the expiry check. The payment's
@@ -1561,6 +1571,7 @@ export class PaymentIntentAggregate {
             peerId: existingPayment.peerId,
             debitAmount: String(existingPayment.debitAmount),
             assetCode: existingPayment.assetCode,
+            assetScale: existingPayment.assetScale,
             expiresAt: existingPayment.expiresAt?.toISOString()
           },
           `Payment ${paymentId} was fulfilled after it expired; needs reconciliation`
@@ -1668,9 +1679,32 @@ export class PaymentIntentAggregate {
           `Payment ${paymentId} not found for ${paymentIntentId} payment intent`
         );
       }
-      if (existingPayment.state === 'EXPIRED') {
-        // Expiry already started releasing the reservation; ILP's late
-        // failure has nothing left to do.
+      if (hasExpired(existingPayment)) {
+        // Expiry is final, so ILP's late failure changes nothing. Nothing
+        // releases the reservation yet: it stays held in full until RHY-176
+        // has PAL void it, which then fails the payment. A failure that sent
+        // part of the payment (RZB-2) means the peer was paid money the
+        // sender won't be debited for. Like a late fulfill, it is logged for
+        // reconciliation (RHY-296).
+        if (sentAmount !== undefined && BigInt(sentAmount) > 0n) {
+          this._logger.error(
+            {
+              paymentIntentId,
+              paymentId,
+              ledgerTransferId: existingPayment.ledgerTransferId,
+              peerId: existingPayment.peerId,
+              debitAmount: String(existingPayment.debitAmount),
+              sentAmount,
+              assetCode: existingPayment.assetCode,
+              assetScale: existingPayment.assetScale,
+              reason,
+              rejectCode,
+              expiresAt: existingPayment.expiresAt?.toISOString()
+            },
+            `Payment ${paymentId} sent ${sentAmount} before ILP reported it failed after it expired; needs reconciliation`
+          );
+          return [];
+        }
         this._logger.debug(
           `Ignoring ILP failure for already expired payment ${paymentId}`
         );
