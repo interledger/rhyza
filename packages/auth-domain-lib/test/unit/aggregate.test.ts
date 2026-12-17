@@ -811,7 +811,8 @@ describe('GrantAggregate.handleBatch', () => {
       async function setup(
         start: string[] = ['spc', 'redirect'],
         finishUri: string | undefined = 'https://shop.example/return',
-        continueWaitSeconds?: number
+        continueWaitSeconds?: number,
+        payeeName: string | null = 'Bob'
       ) {
         const authenticator = new SpcAuthenticator('cred1', 'wallet.example');
         const accounts = new MockSpcAccountService();
@@ -825,10 +826,12 @@ describe('GrantAggregate.handleBatch', () => {
         const client = 'https://wallet.example/shop';
         wallets.setKeys(client, [keys.publicKey]);
         wallets.setPublicName(client, 'Shop');
-        accounts.setPayeeName(
-          'https://wallet.example/incoming-payments/1',
-          'Bob'
-        );
+        if (payeeName) {
+          accounts.setPayeeName(
+            'https://wallet.example/incoming-payments/1',
+            payeeName
+          );
+        }
         const spcAggregate = new GrantAggregate(
           grants,
           wallets,
@@ -931,6 +934,39 @@ describe('GrantAggregate.handleBatch', () => {
           assert.equal(grant?.accessTokens.length, 1);
         });
       }
+
+      describe('for a grant offered without a payee name', () => {
+        const setupWithoutPayeeName = () =>
+          setup(['spc', 'redirect'], undefined, undefined, null);
+
+        it('issues an access token', async () => {
+          const spc = await setupWithoutPayeeName();
+          const offered = (await spc.stored())?.spc;
+          assert.ok(offered);
+          assert.ok(!('payeeName' in offered));
+
+          const { events } = await spc.aggregate.handleBatch([
+            spc.continueCmd()
+          ]);
+          await spc.aggregate.flush();
+
+          assert.equal(events[0].msgName, GrantContinuedEvent.name);
+          const grant = await spc.stored();
+          assert.equal(grant?.state, GrantState.ISSUED);
+        });
+
+        it('rejects an assertion that shows a payee name', async () => {
+          const spc = await setupWithoutPayeeName();
+
+          const { events } = await spc.aggregate.handleBatch([
+            spc.continueCmd({ payment: { payeeName: 'Bob' } })
+          ]);
+          await spc.aggregate.flush();
+
+          assertInvalidInteraction(events[0]);
+          assert.equal((await spc.stored())?.state, GrantState.PENDING);
+        });
+      });
 
       it('uses up the challenge on a failed attempt but keeps the redirect', async () => {
         const spc = await setup();

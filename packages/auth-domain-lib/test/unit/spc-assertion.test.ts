@@ -72,6 +72,23 @@ describe('verifySpcAssertion', () => {
     );
   });
 
+  describe('without a payee name', () => {
+    // Issued when the AS can't tell which wallet address the receiver belongs to.
+    const { payeeName, ...spc } = SPC;
+
+    it('accepts an assertion that shows no payee name', async () => {
+      await verifySpcAssertion(alice.sign(spc), spc, [alice.passkey]);
+    });
+
+    it('rejects an assertion that shows a payee name', () =>
+      assertRejected(
+        alice.sign(spc, { payment: { payeeName } }),
+        /payment details/,
+        [alice.passkey],
+        spc
+      ));
+  });
+
   describe('with a declared frame origin', () => {
     const FRAME = 'https://psp.example';
     const framed = { ...SPC, frameOrigin: FRAME };
@@ -143,6 +160,7 @@ describe('verifySpcAssertion', () => {
       payment
     ],
     ['payee name', { payment: { payeeName: 'Other' } }, payment],
+    ['missing payee name', { payment: { payeeName: undefined } }, payment],
     [
       'payee origin',
       { payment: { payeeOrigin: 'https://evil.example' } },
