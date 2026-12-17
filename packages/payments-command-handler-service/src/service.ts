@@ -14,6 +14,7 @@ import {
 } from 'payments-implementations-lib';
 import { PaymentIntentAggregate } from 'payments-domain-lib';
 import { PalClient } from 'pal-client-lib';
+import { positiveIntFromEnv } from 'common-types-lib';
 import { PaymentsCommandHandler } from './cmd-handler';
 import process from 'process';
 import crypto from 'crypto';
@@ -27,17 +28,9 @@ const MONGODB_URL = process.env['MONGODB_URL'] || 'mongodb://localhost:27017';
 const PAL_GRPC_URL = process.env['PAL_GRPC_URL'] || 'localhost:50051';
 // How long a remote payment has to send before it ends partly paid (RZB-2).
 // Unset, the aggregate's default of 10 minutes applies.
-const REMOTE_PAYMENT_SEND_TIMEOUT_MS = (() => {
-  const raw = process.env['REMOTE_PAYMENT_SEND_TIMEOUT_MS'];
-  if (raw === undefined || raw === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    throw new Error(
-      `REMOTE_PAYMENT_SEND_TIMEOUT_MS must be a positive integer, not ${raw}`
-    );
-  }
-  return value;
-})();
+const REMOTE_PAYMENT_SEND_TIMEOUT_MS = positiveIntFromEnv(
+  'REMOTE_PAYMENT_SEND_TIMEOUT_MS'
+);
 const CONSUMER_BATCH_SIZE =
   (process.env['CONSUMER_BATCH_SIZE'] &&
     parseInt(process.env['CONSUMER_BATCH_SIZE'])) ||

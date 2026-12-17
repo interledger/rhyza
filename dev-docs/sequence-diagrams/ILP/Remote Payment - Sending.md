@@ -30,10 +30,15 @@ sequenceDiagram
     PBC ->> PBC: Payment prepared event
     ILPBC ->> PBC: Read payment prepared event
 
-    ILPBC ->> ILPBC: Store packet correlation & expiry
-    ILPBC ->> Peer: Send prepare packet
-    Peer -->> ILPBC: Receive fulfill/reject packet
-    ILPBC ->> ILPBC: Publish payment confirmed/rejected event
+    ILPBC ->> ILPBC: Keep the payment's send, with its deadline
+
+    loop Until all of it is fulfilled, a final error, or the deadline
+    ILPBC ->> ILPBC: Store each packet correlation & its expiry (30s, never past the deadline)
+    ILPBC ->> Peer: Send prepare packets, up to 4 in flight
+    Peer -->> ILPBC: Receive fulfill/reject packets
+    Note over ILPBC: F08: smaller packets. Temporary error, timeout or late fulfill: back off (1s, doubling, up to 30s), then send that amount again. A send timer wakes a send whose backoff ended, whose deadline passed, or whose packet is lost.
+    end
+    ILPBC ->> ILPBC: Publish payment confirmed event, or failed event with the sentAmount reached
 
     PBC -->> ILPBC: Read remote payment confirmed/rejected event
     PBC ->> PBC: Mark payment as confirmed/rejected
@@ -48,7 +53,7 @@ sequenceDiagram
 
 ## Expiry
 
-A remote payment gets an `expiresAt` when it is prepared: the packet deadline (`min(now + 30s, intent expiry)`) plus a 5s grace period. The packet deadline goes to ILP on the payment prepared event. The check below expires payments still `SENDING` after their `expiresAt`.
+A remote payment gets an `expiresAt` when it is prepared: the send's deadline (`min(now + 10min, intent expiry)`, `REMOTE_PAYMENT_SEND_TIMEOUT_MS`) plus a 5s grace period. The deadline goes to ILP on the payment prepared event. ILP sends no packet that expires past it, and reports how the payment ended within the grace: a packet still unanswered 1s after its expiry counts as lost, and the send timer checks every second. The check below expires payments still `SENDING` after their `expiresAt`. Payments' expiry is final (RHY-296).
 
 ```mermaid
 sequenceDiagram
@@ -78,7 +83,7 @@ sequenceDiagram
 
 - `EXPIRED` waits for PAL the way `REJECTED` does, then becomes `FAILED`.
 - The grace period gives a fulfill that reached the connector before the packet deadline time to reach Payments before the check expires the payment.
-- A late ILP failure for an expired payment is ignored.
+- A late ILP failure for an expired payment is ignored. A payment that ILP sent part of is then left to reconciliation (RHY-296).
 - A late fulfill for an expired payment is logged as an error that needs reconciliation. The grace period makes this rare but cannot rule it out, and nothing reconciles it automatically yet.
 - PAL releasing the reservation (#365) and ILP expiring the packet (#366) are separate changes.
 

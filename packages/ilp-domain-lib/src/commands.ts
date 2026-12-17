@@ -335,8 +335,6 @@ export class ProcessRejectPacketCmd extends CommandMsg {
   }
 }
 
-// Published by the expiry worker when a packet's `expiresAt` passes without
-// a terminal response.
 export interface WakePaymentSendCmdPayload {
   peerId: string;
   paymentIntentId: string;
@@ -344,9 +342,9 @@ export interface WakePaymentSendCmdPayload {
 }
 
 // Carries on a payment's send that is waiting on the clock: its backoff
-// has ended, or its deadline has passed (RZB-2). The send timer produces
-// it. Keyed like the payment's packet answers, so it is handled in turn
-// with them.
+// has ended, its deadline has passed, or a packet in flight is lost (RZB-2).
+// The send timer produces it. Keyed like the payment's packet answers, so
+// it is handled in turn with them.
 export class WakePaymentSendCmd extends CommandMsg {
   contextName: string = BOUNDED_CONTEXT_NAME;
   aggregateName: string = AGGREGATE_NAME;
@@ -362,6 +360,8 @@ export class WakePaymentSendCmd extends CommandMsg {
   }
 }
 
+// Published by the expiry worker when a packet's `expiresAt` passes without
+// a terminal response.
 export interface ExpirePacketCmdPayload {
   peerId: string;
   packetId: string;

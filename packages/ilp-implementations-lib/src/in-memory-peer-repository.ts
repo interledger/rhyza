@@ -3,7 +3,8 @@ import {
   IPaymentSend,
   IPeer,
   IPeerRepository,
-  PaymentSendConflict
+  PaymentSendConflict,
+  isLost
 } from 'ilp-domain-lib';
 
 export class InMemoryPeerRepository implements IPeerRepository {
@@ -75,7 +76,8 @@ export class InMemoryPeerRepository implements IPeerRepository {
           send.state === 'SENDING' &&
           ((send.retryAt !== undefined &&
             new Date(send.retryAt).getTime() <= now.getTime()) ||
-            new Date(send.expiresAt).getTime() <= now.getTime())
+            new Date(send.expiresAt).getTime() <= now.getTime() ||
+            (send.inFlight ?? []).some((sent) => isLost(send, sent, now)))
       )
       .slice(0, limit)
       .map((send) => ({ ...send }));

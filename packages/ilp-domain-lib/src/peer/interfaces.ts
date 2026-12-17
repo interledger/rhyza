@@ -51,8 +51,9 @@ export interface IPeerStore extends IPeerReader {
   // Saves the send if no other save came since it was read, by its
   // revision, and throws PaymentSendConflict if one did.
   savePaymentSend(send: IPaymentSend): Promise<void>;
-  // Sends still sending that wait on the clock: their backoff has ended, or
-  // their deadline has passed, at `now`. At most `limit`.
+  // Sends still sending that wait on the clock: their backoff has ended,
+  // their deadline has passed, or a packet in flight is lost (isLost), at
+  // `now`. At most `limit`.
   fetchWakeablePaymentSends(now: Date, limit: number): Promise<IPaymentSend[]>;
 }
 

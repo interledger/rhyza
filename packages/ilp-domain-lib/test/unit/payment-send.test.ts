@@ -170,11 +170,34 @@ describe('a packet that is retried', () => {
     // All of it is still to send.
     assert.equal(nextPacket(once)?.amount, 350n);
 
-    const twice = recordPacketRetried(fill(once, 1), 'packet-2', now);
+    // The next round, once the backoff ended.
+    const later = new Date(now.getTime() + RETRY_BACKOFF_BASE_MS);
+    const resumed = { ...once };
+    delete resumed.retryAt;
+    const twice = recordPacketRetried(fill(resumed, 1), 'packet-2', later);
     assert.equal(twice.failuresInARow, 2);
     assert.equal(
       new Date(twice.retryAt!).getTime(),
-      now.getTime() + 2 * RETRY_BACKOFF_BASE_MS
+      later.getTime() + 2 * RETRY_BACKOFF_BASE_MS
+    );
+  });
+
+  it('counts the packets in flight that fail together as one round', () => {
+    const now = new Date('2026-12-16T10:00:00Z');
+    const sending = fill(send({ maxPacketAmount: '50' }), 4);
+    let retried = sending;
+    for (let n = 1; n <= 4; n++) {
+      retried = recordPacketRetried(
+        retried,
+        `packet-${n}`,
+        new Date(now.getTime() + n * 10)
+      );
+    }
+    assert.deepEqual(retried.inFlight, []);
+    assert.equal(retried.failuresInARow, 1);
+    assert.equal(
+      new Date(retried.retryAt!).getTime(),
+      now.getTime() + 10 + RETRY_BACKOFF_BASE_MS
     );
   });
 

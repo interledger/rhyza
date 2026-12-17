@@ -175,12 +175,25 @@ describe('MongoDbPeerRepository.fetchLateFulfilledPackets', () => {
     );
     await repo.savePaymentSend(paymentSend('sending', { expiresAt: at(600) }));
     await repo.savePaymentSend(
+      paymentSend('packet-lost', {
+        expiresAt: at(600),
+        inFlight: [inFlightPacket('p1', at(-2))]
+      })
+    );
+    await repo.savePaymentSend(
+      paymentSend('packet-expired', {
+        expiresAt: at(600),
+        inFlight: [inFlightPacket('p2', at(-0.5))]
+      })
+    );
+    await repo.savePaymentSend(
       paymentSend('ended', { expiresAt: at(-60), state: 'FAILED' })
     );
 
     const woken = await repo.fetchWakeablePaymentSends(now, 100);
     assert.deepEqual(woken.map((send) => send.paymentId).sort(), [
       'backoff-over',
+      'packet-lost',
       'past-deadline'
     ]);
     assert.equal((await repo.fetchWakeablePaymentSends(now, 1)).length, 1);
@@ -207,5 +220,15 @@ function paymentSend(
     expiresAt: new Date(Date.now() + 600_000),
     state: 'SENDING',
     ...overrides
+  };
+}
+
+function inFlightPacket(packetId: string, expiresAt: Date) {
+  return {
+    packetId,
+    amount: '10',
+    executionCondition: 'condition',
+    data: 'data',
+    expiresAt: expiresAt.toISOString()
   };
 }

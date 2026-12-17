@@ -34,7 +34,9 @@ import {
   inFlightOf,
   isFullySent,
   isInFlight,
+  isLost,
   limitPacketSize,
+  packetExpiry,
   nextPacket,
   receiverIsFull,
   recordPacketEnded,
@@ -164,17 +166,6 @@ function packetHasExpired(expiresAt: Date | string): boolean {
     expiresAt instanceof Date ? expiresAt.getTime() : Date.parse(expiresAt);
   return !Number.isFinite(deadline) || deadline <= Date.now();
 }
-
-// A packet's own expiry. A packet saved before packets had their own
-// expires with its payment.
-function packetExpiry(send: IPaymentSend, sent: SentPacket): Date {
-  return sent.expiresAt ? new Date(sent.expiresAt) : new Date(send.expiresAt);
-}
-
-// How long past its expiry a packet in flight may stay unanswered before
-// the send timer counts it as a timeout itself. The connector expires every
-// packet it holds at its expiry, so only a packet it never held gets here.
-const STALE_PACKET_GRACE_MS = 5_000;
 
 function parseSharedSecret(
   sharedSecret: string | undefined
@@ -814,31 +805,40 @@ export class IlpPeerAggregate {
     return resumed === send ? [] : this.continueSend(resumed);
   }
 
-  // The send timer's wake-up: the send's backoff has ended or its deadline
-  // has passed (RZB-2). It sends what it can, or ends the payment. A packet
-  // whose answer never came, well past its expiry, counts as a timeout: the
-  // connector, which expires every packet it holds, never held it.
+  // The send timer's wake-up: the send's backoff has ended, its deadline has
+  // passed, or a packet in flight is lost (RZB-2). It sends what it can, or
+  // ends the payment.
+  // - A packet whose answer never came, past its expiry and the grace,
+  //   counts as a timeout: the connector, which expires every packet it
+  //   holds, never held it.
+  // - A packet still unanswered within its expiry is dispatched again, as
+  //   resumeSend does: the wake-up may have come again because dispatching
+  //   it failed. The connector sends a packet id it already holds only once.
   private async handleWakePaymentSend(
     cmd: WakePaymentSendCmd
   ): Promise<IMessage[]> {
     const send = await this.activeSend(cmd.payload.paymentId);
     const inFlight = send ? inFlightOf(send) : undefined;
     if (!send || !inFlight) return [];
+    const now = new Date();
     let woken = send;
+    const unanswered: SentPacket[] = [];
     for (const current of inFlight) {
-      if (
-        Date.now() <
-        packetExpiry(send, current).getTime() + STALE_PACKET_GRACE_MS
-      ) {
-        continue;
-      }
       const packet = await this.peerRepo.fetchPacketById(current.packetId);
-      if (packet && packet.state === 'PENDING') {
-        await this.peerRepo.updatePacket(
-          PacketCorrelation.fromObject(packet).expire().toObject()
-        );
+      const pending = packet?.state === 'PENDING';
+      if (isLost(send, current, now)) {
+        if (packet && pending) {
+          await this.peerRepo.updatePacket(
+            PacketCorrelation.fromObject(packet).expire().toObject()
+          );
+        }
+        woken = recordPacketRetried(woken, current.packetId, now);
+      } else if (pending && !packetHasExpired(packetExpiry(send, current))) {
+        unanswered.push(current);
       }
-      woken = recordPacketRetried(woken, current.packetId);
+    }
+    for (const current of unanswered) {
+      await this.dispatchPaymentPacket(send, current);
     }
     return this.continueSend(woken);
   }

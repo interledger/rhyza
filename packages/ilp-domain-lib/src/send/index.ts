@@ -113,8 +113,35 @@ export interface NextPacket {
   sequence: number;
 }
 
+// How long past its expiry a packet in flight may stay unanswered before
+// the send counts it as a timeout itself. The connector expires every packet
+// it holds at its expiry, so only a packet it never held, its dispatch lost,
+// gets here. Kept well under Payments' grace after the payment's deadline
+// (PAYMENT_EXPIRY_GRACE_MS, 5 s), with the send timer's interval (1 s) and
+// Kafka on top, so that ILP reports a payment whose last packet was lost
+// before Payments expires it (RHY-296).
+export const LOST_PACKET_GRACE_MS = 1_000;
+
+// A packet's own expiry. A packet saved before packets had their own
+// expires with its payment.
+export function packetExpiry(send: IPaymentSend, sent: SentPacket): Date {
+  return sent.expiresAt ? new Date(sent.expiresAt) : new Date(send.expiresAt);
+}
+
+// The packet was never answered and never will be: see LOST_PACKET_GRACE_MS.
+export function isLost(
+  send: IPaymentSend,
+  sent: SentPacket,
+  now: Date = new Date()
+): boolean {
+  return (
+    now.getTime() >= packetExpiry(send, sent).getTime() + LOST_PACKET_GRACE_MS
+  );
+}
+
 // Backing off after a temporary error or a timeout: 1 s, doubling with each
-// one in a row, up to 30 s.
+// round of them in a row, up to 30 s. The packets in flight when one fails
+// often fail together, so failures while a backoff is running are one round.
 export const RETRY_BACKOFF_BASE_MS = 1_000;
 export const RETRY_BACKOFF_MAX_MS = 30_000;
 
@@ -328,14 +355,17 @@ export function recordPacketRetried(
   packetId: string,
   now: Date = new Date()
 ): IPaymentSend {
+  const answered = withoutPacket(send, packetId);
+  // Already backing off: the same round.
+  if (send.retryAt && new Date(send.retryAt).getTime() > now.getTime()) {
+    return answered;
+  }
   const failuresInARow = (send.failuresInARow ?? 0) + 1;
-  const backoffUntil = now.getTime() + retryBackoffMs(failuresInARow);
-  // A backoff already running that ends later is kept.
-  const retryAt =
-    send.retryAt && new Date(send.retryAt).getTime() > backoffUntil
-      ? new Date(send.retryAt)
-      : new Date(backoffUntil);
-  return { ...withoutPacket(send, packetId), failuresInARow, retryAt };
+  return {
+    ...answered,
+    failuresInARow,
+    retryAt: new Date(now.getTime() + retryBackoffMs(failuresInARow))
+  };
 }
 
 // After an F08, every later packet stays at or below the amount it named.

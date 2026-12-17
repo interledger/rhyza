@@ -5,7 +5,8 @@ import {
   IPaymentSend,
   IPeer,
   IPeerStore,
-  PaymentSendConflict
+  PaymentSendConflict,
+  LOST_PACKET_GRACE_MS
 } from 'ilp-domain-lib';
 
 const DB_NAME = 'ilp';
@@ -90,7 +91,8 @@ export class MongoDbPeerRepository implements IPeerStore {
       );
       // The send timer looks for sends still sending (RZB-2).
       await this._sendCollection.createIndex({ state: 1 });
-      // A send lasts no longer than its packets, so it is kept as long.
+      // A send is kept as long as its packets, counted from its deadline,
+      // which none of its packets outlives.
       await this._sendCollection.createIndex(
         { expiresAt: 1 },
         { expireAfterSeconds: PACKET_RETENTION_SECONDS }
@@ -292,7 +294,19 @@ export class MongoDbPeerRepository implements IPeerStore {
         .find(
           {
             state: 'SENDING',
-            $or: [{ retryAt: { $lte: now } }, { expiresAt: { $lte: now } }]
+            $or: [
+              { retryAt: { $lte: now } },
+              { expiresAt: { $lte: now } },
+              // A packet in flight is lost. Packets' expiries are ISO
+              // strings, which sort as the times they name.
+              {
+                'inFlight.expiresAt': {
+                  $lte: new Date(
+                    now.getTime() - LOST_PACKET_GRACE_MS
+                  ).toISOString()
+                }
+              }
+            ]
           },
           { projection: { _id: 0 } }
         )
