@@ -27,7 +27,19 @@ interface QuotePacketCorrelation extends BasePacketCorrelation {
   // Outbound probes keep what they sent, so a probe refused with F08 can be
   // sent again at the amount the F08 names (RZB-2).
   probe?: QuoteProbe;
+  // How an outbound probe ended its quote, kept so that a command that comes
+  // again reports it again: the secret that decrypts the answer is gone by
+  // then. Absent on a probe sent again after an F08, which ended nothing.
+  result?: QuoteResult;
+  // The smaller probe sent after this one's F08, kept before it is sent, so
+  // that a command that comes again sends the same one. Dropped when this
+  // packet goes terminal.
+  nextProbe?: { packetId: string; data: string };
 }
+
+export type QuoteResult =
+  | { destinationAmount: string }
+  | { rejectCode?: string; rejectMessage?: string; expired: boolean };
 
 export interface QuoteProbe {
   destinationIlpAddress: string;

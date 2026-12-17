@@ -63,6 +63,19 @@ export interface IPaymentSend {
   // No packet of the payment outlives this.
   expiresAt: Date;
   state: PaymentSendState;
+  // Why a FAILED send ended, kept so that a command that comes again reports
+  // it again. Sends that failed before this field existed have none.
+  failure?: SendFailure;
+  // The packet nothing had answered when a start ended the payment at its
+  // deadline. If it turns out fulfilled, sentAmount leaves it out.
+  unansweredPacketId?: string;
+}
+
+export interface SendFailure {
+  failedAt: string;
+  reason: 'REJECTED' | 'EXPIRED';
+  rejectCode?: string;
+  rejectMessage?: string;
 }
 
 export interface SentPacket {
@@ -178,9 +191,10 @@ export function recordResentForRoom(send: IPaymentSend): IPaymentSend {
 
 // A packet's share of the payment's minimum, rounded down so the shares
 // never ask for more than the whole. Without a quote there is no rate, and
-// the floor is the amount sent, as before RZB-2.
+// the floor is the amount sent, as before RZB-2. Sends saved before Mongo
+// left undefined fields out hold a null.
 function packetMinimum(send: IPaymentSend, packet: bigint): bigint {
-  if (send.minDestinationAmount === undefined) return packet;
+  if (send.minDestinationAmount == null) return packet;
   return (packet * BigInt(send.minDestinationAmount)) / BigInt(send.amount);
 }
 

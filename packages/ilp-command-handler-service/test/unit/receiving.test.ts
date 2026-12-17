@@ -172,7 +172,8 @@ async function startedHandlerWithoutCredentials(
     peeringClient,
     fake.resolveStreamCredentials,
     fake.streamServer,
-    fake.serverAddress
+    fake.serverAddress,
+    new ConsoleLogger()
   );
   const handler = new IlpCommandHandler(
     consumer,

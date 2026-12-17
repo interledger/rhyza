@@ -16,10 +16,12 @@ import {
   InboundPaymentState,
   IWalletAddress,
   QuoteState,
+  ICompletedQuote,
+  IQuote,
   ILocalPaymentIntent,
   IInboundPayment
 } from './interfaces';
-import { PaymentIntent } from './entity';
+import { PAYMENT_EXPIRED_REASON, PaymentIntent } from './entity';
 import {
   CreatePaymentIntentCmd,
   CompletePaymentIntentCmd,
@@ -107,6 +109,16 @@ const fxKey = (
 
 const intraFxKey = (sourceAssetCode: string, destinationAssetCode: string) =>
   `INTRA:${sourceAssetCode}:${destinationAssetCode}`;
+
+// Whether Payments' expiry ended the payment. PAL's release of the
+// reservation moves an expired payment on to FAILED, and keeps the reason.
+function hasExpired(payment: IRemoteSentPayment): boolean {
+  return (
+    payment.state === 'EXPIRED' ||
+    (payment.state === 'FAILED' &&
+      payment.failReason === PAYMENT_EXPIRED_REASON)
+  );
+}
 
 export class PaymentIntentAggregate {
   private newPaymentIntentIds: string[] = [];
@@ -945,6 +957,59 @@ export class PaymentIntentAggregate {
     }
   }
 
+  private _quoteCompletedEvent(
+    paymentIntent: PaymentIntent,
+    quote: ICompletedQuote,
+    requestId: string
+  ): QuoteCompletedEvent {
+    return new QuoteCompletedEvent(
+      {
+        id: quote.id,
+        paymentIntentId: paymentIntent.id,
+        senderWalletAddress: quote.senderWalletAddress,
+        senderWalletAddressId: quote.senderWalletAddressId,
+        expiresAt: quote.expiresAt.toISOString(),
+        createdAt: quote.createdAt.toISOString(),
+        debitAmount: String(quote.debitAmount),
+        receiveAmount: String(quote.receiveAmount),
+        exchangeRate: quote.exchangeRate,
+        receiveAssetCode: paymentIntent.assetCode,
+        receiveAssetScale: paymentIntent.assetScale,
+        paymentIntentRemoteUrl: paymentIntent.remoteUrl
+      },
+      requestId
+    );
+  }
+
+  // ILP reports a quote's result again when its command is redelivered. A
+  // remote quote that already ended answers as it first did: the first
+  // answer may never have left, and a different one could reach the client
+  // before it, since the two events aren't ordered. Only a failure's
+  // errorType can differ: it isn't kept on the quote, so it comes from the
+  // command that came again.
+  private _settledQuoteEvent(
+    paymentIntent: PaymentIntent,
+    quote: IQuote | undefined,
+    requestId: string,
+    errorType: QuoteCreateFailedEvent['payload']['errorType'] = 'Internal'
+  ): QuoteCompletedEvent | QuoteCreateFailedEvent | undefined {
+    if (quote?.state === 'COMPLETED') {
+      return this._quoteCompletedEvent(paymentIntent, quote, requestId);
+    }
+    if (quote?.state === 'FAILED') {
+      return new QuoteCreateFailedEvent(
+        {
+          paymentIntentId: paymentIntent.id,
+          errorName: quote.errorName,
+          errorType,
+          message: quote.message
+        },
+        requestId
+      );
+    }
+    return undefined;
+  }
+
   private async handleCompleteRemoteQuoteCommand(cmd: CompleteRemoteQuoteCmd) {
     this._logger.debug(
       `handleCompleteRemoteQuoteCommand — quoteId: ${cmd.payload.quoteId} paymentIntentId: ${cmd.payload.paymentIntentId}`
@@ -965,6 +1030,12 @@ export class PaymentIntentAggregate {
       const pendingQuoteObj = paymentIntent.quotes.find(
         (q) => q.id === quoteId
       );
+      const settled = this._settledQuoteEvent(
+        paymentIntent,
+        pendingQuoteObj,
+        cmd.requestId
+      );
+      if (settled) return settled;
       if (!pendingQuoteObj || pendingQuoteObj.state !== 'PENDING') {
         throw new InvalidQuoteIdError(
           `Pending quote ${quoteId} not found for payment intent ${paymentIntentId}`
@@ -1013,21 +1084,9 @@ export class PaymentIntentAggregate {
       this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
       this.updatedQuotePaymentIntentIds.add(paymentIntent.id);
 
-      return new QuoteCompletedEvent(
-        {
-          id: quoteId,
-          paymentIntentId,
-          senderWalletAddress: completedQuote.senderWalletAddress,
-          senderWalletAddressId: completedQuote.senderWalletAddressId,
-          expiresAt: completedQuote.expiresAt.toISOString(),
-          createdAt: completedQuote.createdAt.toISOString(),
-          debitAmount: String(completedQuote.debitAmount),
-          receiveAmount: String(completedQuote.receiveAmount),
-          exchangeRate: completedQuote.exchangeRate,
-          receiveAssetCode: paymentIntent.assetCode,
-          receiveAssetScale: paymentIntent.assetScale,
-          paymentIntentRemoteUrl: paymentIntent.remoteUrl
-        },
+      return this._quoteCompletedEvent(
+        paymentIntent,
+        completedQuote,
         cmd.requestId
       );
     } catch (err) {
@@ -1057,6 +1116,14 @@ export class PaymentIntentAggregate {
       }
 
       const paymentIntent = PaymentIntent.fromObject(paymentIntentObj);
+
+      const settled = this._settledQuoteEvent(
+        paymentIntent,
+        paymentIntent.quotes.find((q) => q.id === quoteId),
+        cmd.requestId,
+        errorType
+      );
+      if (settled) return settled;
 
       paymentIntent.failRemoteQuote({ id: quoteId, errorName, message });
 
@@ -1492,7 +1559,7 @@ export class PaymentIntentAggregate {
           `Payment ${paymentId} not found for ${paymentIntentId} payment intent`
         );
       }
-      if (existingPayment.state === 'EXPIRED') {
+      if (hasExpired(existingPayment)) {
         // TODO: Needs reconciliaiton or redesign that avoids this case.
         //
         // The fulfill reached Payments after the expiry check. The payment's
@@ -1512,6 +1579,7 @@ export class PaymentIntentAggregate {
             peerId: existingPayment.peerId,
             debitAmount: String(existingPayment.debitAmount),
             assetCode: existingPayment.assetCode,
+            assetScale: existingPayment.assetScale,
             expiresAt: existingPayment.expiresAt?.toISOString()
           },
           `Payment ${paymentId} was fulfilled after it expired; needs reconciliation`
@@ -1619,11 +1687,42 @@ export class PaymentIntentAggregate {
           `Payment ${paymentId} not found for ${paymentIntentId} payment intent`
         );
       }
-      if (existingPayment.state === 'EXPIRED') {
-        // Expiry already started releasing the reservation; ILP's late
-        // failure has nothing left to do.
+      if (hasExpired(existingPayment)) {
+        // Expiry is final, so ILP's late failure changes nothing. Nothing
+        // releases the reservation yet: it stays held in full until RHY-176
+        // has PAL void it, which then fails the payment. A failure that sent
+        // part of the payment (RZB-2) means the peer was paid money the
+        // sender won't be debited for. Like a late fulfill, it is logged for
+        // reconciliation (RHY-296).
+        if (sentAmount !== undefined && BigInt(sentAmount) > 0n) {
+          this._logger.error(
+            {
+              paymentIntentId,
+              paymentId,
+              ledgerTransferId: existingPayment.ledgerTransferId,
+              peerId: existingPayment.peerId,
+              debitAmount: String(existingPayment.debitAmount),
+              sentAmount,
+              assetCode: existingPayment.assetCode,
+              assetScale: existingPayment.assetScale,
+              reason,
+              rejectCode,
+              expiresAt: existingPayment.expiresAt?.toISOString()
+            },
+            `Payment ${paymentId} sent ${sentAmount} before ILP reported it failed after it expired; needs reconciliation`
+          );
+          return [];
+        }
         this._logger.debug(
           `Ignoring ILP failure for already expired payment ${paymentId}`
+        );
+        return [];
+      }
+      if (existingPayment.state === 'FAILED') {
+        // ILP repeats a failure when its command is redelivered. The
+        // reservation is already released, so there is nothing left to do.
+        this._logger.debug(
+          `Ignoring repeated failure of failed payment ${paymentId}`
         );
         return [];
       }
@@ -1644,17 +1743,23 @@ export class PaymentIntentAggregate {
         );
       }
 
-      const payment = paymentIntent.rejectRemotePayment({
-        id: paymentId,
-        reason,
-        sentAmount: sentAmount !== undefined ? BigInt(sentAmount) : undefined
-      });
-      this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
-      this._appendToMap(
-        this.rejectedRemotePayments,
-        paymentIntent.id,
-        paymentId
-      );
+      // A payment is stored as REJECTED before this event is sent, so a
+      // repeated failure sends it again in case it never left. The ledger
+      // releases a transfer once, so a repeat moves nothing more.
+      let payment: IRemoteSentPayment = existingPayment;
+      if (existingPayment.state !== 'REJECTED') {
+        payment = paymentIntent.rejectRemotePayment({
+          id: paymentId,
+          reason,
+          sentAmount: sentAmount !== undefined ? BigInt(sentAmount) : undefined
+        });
+        this.paymentIntentMap.set(paymentIntent.id, paymentIntent.toObject());
+        this._appendToMap(
+          this.rejectedRemotePayments,
+          paymentIntent.id,
+          paymentId
+        );
+      }
 
       return new RemotePaymentSendRejectedEvent(
         {

@@ -208,7 +208,8 @@ async function wireSystem(calculator?: IQuoteCalculator) {
     new KafkaPeeringClient(producer, logger),
     fake.resolveStreamCredentials,
     fake.streamServer,
-    fake.serverAddress
+    fake.serverAddress,
+    logger
   );
   const cmdHandler = new IlpCommandHandler(
     bus.consumer(),
