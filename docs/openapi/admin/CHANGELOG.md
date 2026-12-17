@@ -1,6 +1,8 @@
 # API Changelog 0.0.27 vs. 0.0.28
 
-No changes to report, but the specs are different
+## Info
+
+- the API version changed from `0.0.27` to `0.0.28`
 
 # API Changelog 0.0.26 vs. 0.0.27
 
