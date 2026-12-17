@@ -661,7 +661,7 @@ function fromPbSpcInteraction(spc: PbSpcInteraction): SpcInteractionResult {
       displayName: spc.getInstrumentDisplayName(),
       icon: spc.getInstrumentIcon()
     },
-    payeeName: spc.getPayeeName(),
+    ...(spc.hasPayeeName() && { payeeName: spc.getPayeeName() }),
     payeeOrigin: spc.getPayeeOrigin(),
     total: { currency: spc.getTotalCurrency(), value: spc.getTotalValue() }
   };

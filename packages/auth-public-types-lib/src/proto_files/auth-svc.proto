@@ -124,7 +124,7 @@ message SpcInteraction {
 	repeated string credential_ids = 3;
 	string instrument_display_name = 4;
 	string instrument_icon = 5;
-	string payee_name = 6;
+	optional string payee_name = 6;
 	string total_currency = 7;
 	string total_value = 8;
 	string payee_origin = 9;

@@ -205,15 +205,15 @@ describe('createGrant outgoing payment limits', () => {
 });
 
 describe('SPC', () => {
-  const spc = {
+  const spcWithoutPayeeName = {
     challenge: 'Y2hhbGxlbmdl',
     rpId: 'wallet.example',
     credentialIds: ['cred-1'],
     instrument: { displayName: 'Alice', icon: 'data:image/png;base64,AA==' },
-    payeeName: 'Shop',
     payeeOrigin: 'https://shop.example',
     total: { currency: 'USD', value: '5.00' }
   };
+  const spc = { ...spcWithoutPayeeName, payeeName: 'Shop' };
   const spcOrigins = { origin: 'https://shop.example' };
   const redirect = {
     redirect: `${AUTH_SERVER_URL}/interaction/grant-1/start`,
@@ -222,7 +222,7 @@ describe('SPC', () => {
 
   // Validates request bodies against the Open Payments spec, as service.ts does.
   async function setupSpc(
-    offered: typeof spc | undefined,
+    offered: typeof spcWithoutPayeeName | undefined,
     onCreate: (options: unknown) => void = () => {}
   ) {
     const app = Fastify();
@@ -261,7 +261,12 @@ describe('SPC', () => {
       offered: spc,
       expected: { ...redirect, spc }
     },
-    { start: ['spc', 'redirect'], offered: undefined, expected: redirect }
+    { start: ['spc', 'redirect'], offered: undefined, expected: redirect },
+    {
+      start: ['spc'],
+      offered: spcWithoutPayeeName,
+      expected: { spc: spcWithoutPayeeName }
+    }
   ];
 
   const spcGrantRequest = (interact: object) => ({
@@ -330,7 +335,10 @@ describe('SPC', () => {
   }
 
   for (const { start, offered, expected } of cases) {
-    test(`answers start [${start}] with [${Object.keys(expected)}]`, async () => {
+    const name = `answers start [${start}] with [${Object.keys(expected)}]`;
+    const note =
+      offered && !('payeeName' in offered) ? ' without payeeName' : '';
+    test(name + note, async () => {
       const app = await setupSpc(offered);
 
       const response = await app.inject({

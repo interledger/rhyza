@@ -803,18 +803,19 @@ export class AuthServiceServer {
       }
 
       if (payload.spc) {
-        response.setSpc(
-          new SpcInteraction()
-            .setChallenge(payload.spc.challenge)
-            .setRpId(payload.spc.rpId)
-            .setCredentialIdsList(payload.spc.credentialIds)
-            .setInstrumentDisplayName(payload.spc.instrument.displayName)
-            .setInstrumentIcon(payload.spc.instrument.icon)
-            .setPayeeName(payload.spc.payeeName)
-            .setTotalCurrency(payload.spc.total.currency)
-            .setTotalValue(payload.spc.total.value)
-            .setPayeeOrigin(payload.spc.payeeOrigin)
-        );
+        const spc = new SpcInteraction()
+          .setChallenge(payload.spc.challenge)
+          .setRpId(payload.spc.rpId)
+          .setCredentialIdsList(payload.spc.credentialIds)
+          .setInstrumentDisplayName(payload.spc.instrument.displayName)
+          .setInstrumentIcon(payload.spc.instrument.icon)
+          .setTotalCurrency(payload.spc.total.currency)
+          .setTotalValue(payload.spc.total.value)
+          .setPayeeOrigin(payload.spc.payeeOrigin);
+        if (payload.spc.payeeName) {
+          spc.setPayeeName(payload.spc.payeeName);
+        }
+        response.setSpc(spc);
       }
 
       if (payload.continueToken) {
