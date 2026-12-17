@@ -4561,12 +4561,19 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(logger.errors.length, 0);
         });
 
-        it('still fails as an error for a payment that failed without expiring', async () => {
+        it('is not logged for a payment that failed without expiring', async () => {
           const { paymentIntentId, paymentId } = await storeRemotePayment(
             'FAILED',
             PAST()
           );
-          const { events } = await aggregate.handleBatch([
+          const logger = new RecordingLogger();
+          const repeated = new PaymentIntentAggregate(
+            repo,
+            mockPalService,
+            mockRemotePaymentIntentService,
+            logger
+          );
+          const { events } = await repeated.handleBatch([
             new RejectRemotePaymentCmd(
               {
                 paymentIntentId,
@@ -4577,10 +4584,14 @@ describe('PaymentIntentAggregate.handleBatch', () => {
               crypto.randomUUID()
             )
           ]);
+          await repeated.flush();
 
-          assert.deepEqual(
-            events.map((e) => e.msgName),
-            [PaymentCompleteFailedEvent.name]
+          // ILP repeated a failure that was already handled (RHY-295).
+          assert.deepEqual(events, []);
+          assert.equal(logger.errors.length, 0);
+          assert.equal(
+            storedPayment(paymentIntentId, paymentId).state,
+            'FAILED'
           );
         });
 
