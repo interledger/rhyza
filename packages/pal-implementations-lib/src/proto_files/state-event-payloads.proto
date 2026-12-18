@@ -68,3 +68,11 @@ message PbLedgerTransactionRecordedStatePayload{
     optional string transfer_id = 12;
     optional bool more_entries_follow = 13;
 }
+
+message PbLedgerTransferRefusedStatePayload{
+    string transfer_id = 1;
+    string peer_id = 2;
+    string amount = 3;
+    uint32 amount_scale = 4;
+    uint64 timestamp = 5;
+}

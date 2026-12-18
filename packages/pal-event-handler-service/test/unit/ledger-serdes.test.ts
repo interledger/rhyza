@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import { MessageDataFormats, NullLogger } from 'common-types-lib';
 import { MessageSerializationFactory } from 'implementations-lib';
 import {
+  CheckBalanceAndReserveTransferCmd,
   CommitTransferCmd,
   CreateLedgerAccountForAssetCmd,
   CreateLedgerAccountsForPeerCmd,
@@ -12,6 +13,7 @@ import {
   LedgerSnapshotEvent,
   LedgerStateEvent,
   LedgerTransactionRecordedStateEvent,
+  LedgerTransferRefusedStateEvent,
   RejectTransferCmd,
   ReserveTransferCmd
 } from 'pal-domain-lib';
@@ -19,6 +21,7 @@ import {
   LedgerAccountsCreatedStateEventSerde,
   LedgerSnapshotSerde,
   LedgerTransactionRecordedStateEventSerde,
+  LedgerTransferRefusedStateEventSerde,
   RejectTransferCmdSerde
 } from 'pal-implementations-lib';
 
@@ -26,6 +29,7 @@ const factory = MessageSerializationFactory.instance()
   .register(new LedgerSnapshotSerde())
   .register(new LedgerAccountsCreatedStateEventSerde())
   .register(new LedgerTransactionRecordedStateEventSerde())
+  .register(new LedgerTransferRefusedStateEventSerde())
   .register(new RejectTransferCmdSerde());
 
 async function ledgerWithPeer(): Promise<Ledger> {
@@ -99,6 +103,45 @@ for (const format of [MessageDataFormats.JSON, MessageDataFormats.PROTOBUF]) {
       { transferId: 'b', outcome: 'COMMITTED' },
       { transferId: 'a', outcome: 'RELEASED' }
     ]);
+  });
+
+  test(`${format}: a refusal survives events and snapshots, and refuses again (RHY-300)`, async () => {
+    const ledger = await ledgerWithPeer();
+    const refused = new CheckBalanceAndReserveTransferCmd('USD', {
+      requestId: 'req-1',
+      transferId: 'a',
+      transferDirection: 'OUTGOING',
+      paymentIntentId: 'intent-1',
+      paymentId: 'pay-1',
+      peerId: 'alice',
+      amount: '100',
+      amountScale: 2
+    });
+    ledger.clearUncommittedEvents();
+    const before = ledger.executeSnapshot();
+    await ledger.processCommand(refused);
+
+    const [event] = ledger.uncommittedStateEvents;
+    assert.equal(event.msgName, LedgerTransferRefusedStateEvent.name);
+    const readEvent = roundTrip(event);
+    assert.deepEqual(readEvent.payload, event.payload);
+
+    const fromSnapshot = Ledger.GetUnloadedLedger('USD', new NullLogger());
+    assert.ok(await fromSnapshot.load(roundTrip(ledger.executeSnapshot()), []));
+    const fromEvents = Ledger.GetUnloadedLedger('USD', new NullLogger());
+    assert.ok(await fromEvents.load(roundTrip(before), [readEvent]));
+
+    for (const reloaded of [fromSnapshot, fromEvents]) {
+      assert.deepEqual(reloaded.executeSnapshot().payload.settledTransfers, [
+        { transferId: 'a', outcome: 'REFUSED' }
+      ]);
+      reloaded.clearUncommittedDomainEvents();
+      await reloaded.processCommand(refused);
+      assert.deepEqual(
+        reloaded.uncommittedDomainEvents.map((e) => e.msgName),
+        ['LedgerOutgoingTransferInsufficientFundsErrorEvent']
+      );
+    }
   });
 
   test(`${format}: a half-stored release survives events and snapshots (RHY-293)`, async () => {

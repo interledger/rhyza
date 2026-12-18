@@ -32,6 +32,11 @@ export abstract class LedgerStateEvent extends StateEvent {
   ): evt is LedgerTransactionRecordedStateEvent {
     return evt.msgName === LedgerTransactionRecordedStateEvent.name;
   }
+  static isLedgerTransferRefusedStateEvent(
+    evt: StateEvent
+  ): evt is LedgerTransferRefusedStateEvent {
+    return evt.msgName === LedgerTransferRefusedStateEvent.name;
+  }
 }
 export abstract class BaseLedgerSnapshotEvent extends SnapshotEvent {
   msgDataFormat: MessageDataFormats = DATAFORMAT;
@@ -118,6 +123,25 @@ export class LedgerTransactionRecordedStateEvent extends LedgerStateEvent {
   }
 }
 
+// A check-and-reserve refused for low liquidity. It moves no money, but is
+// stored, so that the same command refuses again if it comes again after a
+// deposit, rather than holding the amount for a payment that failed (RHY-300).
+export type LedgerTransferRefusedStatePayload = {
+  transferId: string;
+  peerId: string;
+  amount: string; // at the ledger's scale
+  amountScale: number;
+  timestamp: number;
+};
+export class LedgerTransferRefusedStateEvent extends LedgerStateEvent {
+  payload: LedgerTransferRefusedStatePayload;
+
+  constructor(aggId: string, payload: LedgerTransferRefusedStatePayload) {
+    super(aggId);
+    this.payload = payload;
+  }
+}
+
 /*
  * Snapshot Events
  * */
@@ -154,10 +178,11 @@ export type LedgerSnapshotPayload = {
     amountScale: number;
     settlingAs: 'COMMITTED' | 'RELEASED';
   }[];
-  // Oldest first. Snapshots from before RHY-293 don't have it.
+  // Oldest first. Snapshots from before RHY-293 don't have it, and those from
+  // before RHY-300 have no REFUSED ones.
   settledTransfers?: {
     transferId: string;
-    outcome: 'COMMITTED' | 'RELEASED';
+    outcome: 'COMMITTED' | 'RELEASED' | 'REFUSED';
   }[];
   transactionCount: string;
   assetScale: number;

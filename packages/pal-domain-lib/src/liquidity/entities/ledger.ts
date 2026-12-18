@@ -8,7 +8,8 @@ import {
   LedgerCreatedStateEvent,
   LedgerSnapshotEvent,
   LedgerStateEvent,
-  LedgerTransactionRecordedStateEvent
+  LedgerTransactionRecordedStateEvent,
+  LedgerTransferRefusedStateEvent
 } from '../messages/events';
 import {
   CheckBalanceAndReserveTransferCmd,
@@ -76,16 +77,18 @@ export interface IPendingTransfer {
   amountScale: number;
   // Set when only the first of the two entries that settle the transfer is
   // stored: its amount is back with the payer, and has still to move.
-  settlingAs?: ISettledTransfer['outcome'];
+  settlingAs?: 'COMMITTED' | 'RELEASED';
 }
 
 export interface ISettledTransfer {
   transferId: string;
-  outcome: 'COMMITTED' | 'RELEASED';
+  // REFUSED: a check-and-reserve refused for low liquidity, which held nothing
+  // and refuses again if it comes again (RHY-300).
+  outcome: 'COMMITTED' | 'RELEASED' | 'REFUSED';
 }
 
-// How many settled transfers a ledger remembers, to recognize a command that
-// comes again (RHY-293). Every snapshot holds them all: about 1.5 MB as JSON, or
+// How many settled or refused transfers a ledger remembers, to recognize a
+// command that comes again (RHY-293, RHY-300). Every snapshot holds them all: about 1.5 MB as JSON, or
 // 0.4 MB compressed, which fits the 1 MB a Kafka broker takes by default.
 //
 // A replay of the reserves and commits of more transfers than this can move ALL
@@ -380,6 +383,8 @@ export class Ledger {
       this._applyLedgerAccountsCreatedStateEvent(event);
     } else if (LedgerStateEvent.isLedgerTransactionRecordedStateEvent(event)) {
       this._applyLedgerTransactionRecordedStateEvent(event);
+    } else if (LedgerStateEvent.isLedgerTransferRefusedStateEvent(event)) {
+      this._rememberSettled(event.payload.transferId, 'REFUSED');
     } else {
       throw new Error('Invalid event type');
     }
@@ -688,12 +693,21 @@ export class Ledger {
 
   // Idempotent: a transfer id that was already reserved is left alone. While it
   // is held, its event is sent again, in case the first was lost. Once it is
-  // settled, nobody waits for that event.
+  // settled, nobody waits for that event. One that was refused is refused
+  // again, even if there is enough liquidity now: its payment has failed, or
+  // fails now if the first refusal's event was lost (RHY-300).
   private _isRepeatedReserve(
     cmd: ReserveTransferCmd | CheckBalanceAndReserveTransferCmd
   ): boolean {
     const { transferId } = cmd.payload;
     const settled = this._settledTransfers.get(transferId);
+    if (settled === 'REFUSED') {
+      this._logger.info(
+        `Ledger ${this._id} - refusing ${cmd.msgName} for transfer ${transferId} again, it was refused for insufficient liquidity`
+      );
+      this._recordInsufficientLiquidity(cmd);
+      return true;
+    }
     if (settled) {
       this._logger.info(
         `Ledger ${this._id} - ignoring ${cmd.msgName} for transfer ${transferId}, already ${settled}`
@@ -805,6 +819,30 @@ export class Ledger {
     }
   }
 
+  private _recordInsufficientLiquidity(
+    cmd: ReserveTransferCmd | CheckBalanceAndReserveTransferCmd
+  ): void {
+    const failurePayload: LedgerHighLevelFailureResponseEventPayload = {
+      requestId: cmd.payload.requestId,
+      transferId: cmd.payload.transferId,
+      paymentIntentId: cmd.payload.paymentIntentId,
+      paymentId: cmd.payload.paymentId,
+      errorMessage: 'Insufficient liquidity'
+    };
+    this._recordDomainEvent(
+      cmd.payload.transferDirection === 'OUTGOING'
+        ? new LedgerOutgoingTransferInsufficientFundsErrorEvent(
+            this._id,
+            failurePayload
+          )
+        : new LedgerIncomingTransferInsufficientFundsErrorEvent(
+            this._id,
+            failurePayload
+          ),
+      cmd
+    );
+  }
+
   private async _processCheckBalanceAndReserveCmd(
     cmd: CheckBalanceAndReserveTransferCmd
   ): Promise<void> {
@@ -851,28 +889,17 @@ export class Ledger {
       this._logger.warn(
         `Ledger ${this._id} - check balance and reserve transfer failed, insufficient liquidity`
       );
-      const failurePayload: LedgerHighLevelFailureResponseEventPayload = {
-        requestId: cmd.payload.requestId,
-        transferId: cmd.payload.transferId,
-        paymentIntentId: cmd.payload.paymentIntentId,
-        paymentId: cmd.payload.paymentId,
-        errorMessage: 'Insufficient liquidity'
-      };
-      if (cmd.payload.transferDirection === 'OUTGOING') {
-        this._uncommittedDomainEvents.push(
-          new LedgerOutgoingTransferInsufficientFundsErrorEvent(
-            this._id,
-            failurePayload
-          )
-        );
-      } else {
-        this._uncommittedDomainEvents.push(
-          new LedgerIncomingTransferInsufficientFundsErrorEvent(
-            this._id,
-            failurePayload
-          )
-        );
-      }
+      // Stored, so that it refuses again if it comes again (RHY-300).
+      this._recordAndApplyStateEvent(
+        new LedgerTransferRefusedStateEvent(this._id, {
+          transferId: cmd.payload.transferId,
+          peerId: cmd.payload.peerId,
+          amount: ledgerAmount.toString(),
+          amountScale: this._assetScale,
+          timestamp: Date.now()
+        })
+      );
+      this._recordInsufficientLiquidity(cmd);
       return;
     }
 

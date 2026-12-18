@@ -124,7 +124,7 @@ export class LedgerSnapshotSerde extends ProtoBufBaseSnapshotEventSerializer<Led
     payload.settledTransfers = pbPayload.getSettledTransfersList().map((t) => {
       return {
         transferId: t.getTransferId(),
-        outcome: t.getOutcome() as 'COMMITTED' | 'RELEASED'
+        outcome: t.getOutcome() as 'COMMITTED' | 'RELEASED' | 'REFUSED'
       };
     });
 

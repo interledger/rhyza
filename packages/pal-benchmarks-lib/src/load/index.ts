@@ -17,7 +17,8 @@ import {
   LedgerAccountsCreatedStateEventSerde,
   LedgerCreatedStateEventSerde,
   LedgerSnapshotSerde,
-  LedgerTransactionRecordedStateEventSerde
+  LedgerTransactionRecordedStateEventSerde,
+  LedgerTransferRefusedStateEventSerde
 } from 'pal-implementations-lib';
 import {
   CommandMsg,
@@ -214,6 +215,7 @@ export class LoadTests extends EventEmitter<ILoadTestEvents> {
       .register(new LedgerCreatedStateEventSerde())
       .register(new LedgerAccountsCreatedStateEventSerde())
       .register(new LedgerTransactionRecordedStateEventSerde())
+      .register(new LedgerTransferRefusedStateEventSerde())
       // commands
       .register(new CreateLedgerCmdSerde())
       // .register(new PostTransactionCmdSerde())

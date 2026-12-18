@@ -38,6 +38,7 @@ import {
   LedgerCreatedStateEventSerde,
   LedgerSnapshotSerde,
   LedgerTransactionRecordedStateEventSerde,
+  LedgerTransferRefusedStateEventSerde,
   MongoDbAssetRepo,
   MongoDbFxRepo,
   MongoDbLedgerReadSideRepo,
@@ -229,6 +230,7 @@ export class PalLedgerEventHandlerService {
         .register(new LedgerCreatedStateEventSerde())
         .register(new LedgerAccountsCreatedStateEventSerde())
         .register(new LedgerTransactionRecordedStateEventSerde())
+        .register(new LedgerTransferRefusedStateEventSerde())
         // commands
         .register(new CreateLedgerCmdSerde())
         .register(new CreateLedgerAccountForAssetCmdSerde())

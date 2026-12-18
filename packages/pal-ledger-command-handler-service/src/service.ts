@@ -31,7 +31,10 @@ import {
   WithdrawFromPeerCmdSerde,
   WithdrawFromAseCmdSerde
 } from 'pal-implementations-lib';
-import { LedgerTransactionRecordedStateEventSerde } from 'pal-implementations-lib';
+import {
+  LedgerTransactionRecordedStateEventSerde,
+  LedgerTransferRefusedStateEventSerde
+} from 'pal-implementations-lib';
 import crypto from 'crypto';
 import process from 'process';
 import {
@@ -161,6 +164,7 @@ export class PalLedgerCommandHandlerService {
         .register(new LedgerCreatedStateEventSerde())
         .register(new LedgerAccountsCreatedStateEventSerde())
         .register(new LedgerTransactionRecordedStateEventSerde())
+        .register(new LedgerTransferRefusedStateEventSerde())
         // commands
         .register(new CreateLedgerCmdSerde())
         .register(new CreateLedgerAccountForAssetCmdSerde())
