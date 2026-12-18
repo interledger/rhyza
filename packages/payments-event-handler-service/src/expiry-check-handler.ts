@@ -9,6 +9,7 @@ import {
 import {
   ExpireRemotePaymentCmd,
   ExpirePaymentIntentCmd,
+  FinishPaymentIntentCompletionCmd,
   IPaymentIntentRepository,
   PaymentExpiryCheckTimerEvent
 } from 'payments-domain-lib';
@@ -24,7 +25,9 @@ export type ExpiryCheckConfig = {
 
 type ExpiryRepo = Pick<
   IPaymentIntentRepository,
-  'fetchExpiredPaymentIntentIds' | 'fetchExpiredSentPaymentIds'
+  | 'fetchExpiredPaymentIntentIds'
+  | 'fetchOverdueCompletionIds'
+  | 'fetchExpiredSentPaymentIds'
 >;
 
 // One query and the expire command it produces. Receiving-side expiry is
@@ -37,6 +40,7 @@ type ExpiryCheck = (
 
 /**
  * Periodically finds expired payment intents and payments and sends the commands that expire them.
+ * It also finds payment intents that have waited long enough to complete.
  *
  * Every instance publishes ticks under one key, so only the consumer of that partition runs the check.
  * The aggregates make expiry idempotent, so duplicate commands are harmless.
@@ -58,6 +62,11 @@ export class ExpiryCheckHandler {
         (await this._repo.fetchExpiredPaymentIntentIds(now, limit)).map(
           (paymentIntentId) =>
             new ExpirePaymentIntentCmd({ paymentIntentId }, requestId)
+        ),
+      async (now, limit, requestId) =>
+        (await this._repo.fetchOverdueCompletionIds(now, limit)).map(
+          (paymentIntentId) =>
+            new FinishPaymentIntentCompletionCmd({ paymentIntentId }, requestId)
         ),
       async (now, limit, requestId) =>
         (await this._repo.fetchExpiredSentPaymentIds(now, limit)).map(

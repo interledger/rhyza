@@ -3,7 +3,7 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { randomUUID } from 'crypto';
-import { sendUnaryData, ServerUnaryCall } from '@grpc/grpc-js';
+import { sendUnaryData, ServerUnaryCall, status } from '@grpc/grpc-js';
 import {
   ILogger,
   IMessage,
@@ -11,8 +11,11 @@ import {
   IMessageProducer
 } from 'common-types-lib';
 import {
+  CompletePaymentIntentRequest,
+  CompletePaymentIntentResponse,
   CreatePaymentIntentRequest,
-  CreatePaymentRequest
+  CreatePaymentRequest,
+  PaymentIntentCompletedEvent
 } from 'payments-public-types-lib';
 import {
   CreatePaymentCmd,
@@ -38,6 +41,7 @@ type UnaryHandler = {
     call: Partial<ServerUnaryCall<unknown, unknown>>,
     callback: sendUnaryData<unknown>
   ): Promise<void>;
+  _handleBatch(messages: IMessage[]): Promise<void>;
 };
 
 /** Builds a server whose producer records every message sent to it. */
@@ -132,5 +136,79 @@ describe('CreatePaymentRequest handler', () => {
 
     assert.ok(sent[0] instanceof CreatePaymentCmd);
     assert.equal(sent[0].payload.metadata, undefined);
+  });
+});
+
+describe('CompletePaymentIntentRequest handler', () => {
+  const completedEvent = (id: string) =>
+    new PaymentIntentCompletedEvent(
+      {
+        id,
+        receiverWalletAddressId: 'wallet-1',
+        receiverWalletAddress: 'https://example.com/alice',
+        state: 'COMPLETED',
+        destination: 'LOCAL',
+        incomingAmount: null,
+        receivedAmount: '100',
+        assetCode: 'USD',
+        assetScale: 2,
+        createdAt: new Date(),
+        expiresAt: new Date()
+      } as unknown as PaymentIntentCompletedEvent['payload'],
+      id
+    );
+
+  /** Sends a complete request, and resolves with what its caller is answered. */
+  const complete = (
+    server: PaymentsServiceServer,
+    id: string,
+    timeoutMs: number
+  ) => {
+    const request = new CompletePaymentIntentRequest();
+    request.setId(id);
+    return new Promise<{ code?: number; receivedAmount?: number }>(
+      (resolve) => {
+        void (server as unknown as UnaryHandler)._handleUnary(
+          { request, getDeadline: () => Date.now() + timeoutMs },
+          (error, response) =>
+            resolve({
+              code: error?.code ?? undefined,
+              receivedAmount: (
+                response as CompletePaymentIntentResponse | undefined
+              )?.getReceivedAmount()
+            })
+        );
+      }
+    );
+  };
+
+  test('answers every caller waiting for the same payment intent', async () => {
+    const { server } = createServer();
+    const id = randomUUID();
+    const first = complete(server, id, 1_000);
+    const second = complete(server, id, 1_000);
+
+    await (server as unknown as UnaryHandler)._handleBatch([
+      completedEvent(id)
+    ]);
+
+    assert.deepEqual(await Promise.all([first, second]), [
+      { code: undefined, receivedAmount: 100 },
+      { code: undefined, receivedAmount: 100 }
+    ]);
+  });
+
+  test('a caller that times out leaves the others waiting', async () => {
+    const { server } = createServer();
+    const id = randomUUID();
+    const first = complete(server, id, 1);
+    const second = complete(server, id, 1_000);
+
+    assert.equal((await first).code, status.DEADLINE_EXCEEDED);
+    await (server as unknown as UnaryHandler)._handleBatch([
+      completedEvent(id)
+    ]);
+
+    assert.equal((await second).receivedAmount, 100);
   });
 });

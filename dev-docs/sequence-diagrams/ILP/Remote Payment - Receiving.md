@@ -49,7 +49,7 @@ sequenceDiagram
     PBC -->> PAL: Read LedgerIncomingTransferReservedEvent
     Note over PBC, ASE: Accepted automatically for now. Design: mark pending acceptance,<br>notify the ASE via Notifications, ASE accepts through the Admin API.
 
-    opt Intent no longer CREATED or past its expiry, or packet expires within 1s
+    opt Intent no longer CREATED, completing or past its expiry, or packet expires within 1s
     PBC ->> PBC: Mark payment as failed
     PBC ->> PBC: Publish InboundPaymentAcceptFailedEvent
     par
@@ -105,6 +105,8 @@ sequenceDiagram
 - Payments creates the ledger transfer id at validation, so a payment that fails while its reservation is in flight can still be voided. For a transfer id it already holds, PAL reserves nothing and sends `LedgerIncomingTransferReservedEvent` again.
 - PAL commands are keyed by asset code and payment events by payment intent, so PAL always handles the reserve before a void for the same payment. A reserve that lands after the payment failed is voided; the late accept is ignored.
 - Payments stores a state before it sends the event. A command for a step that already happened changes nothing, and sends that state's event again in case it was lost. PAL refuses to commit or void a transfer twice, and ILP answers a packet once. ILP reports a fulfill command delivered twice as sent again, so the money of a fulfilled packet is never released. When sending the fulfill throws, ILP reports nothing and the command comes again, because the fulfill may have been sent.
+- An incoming payment that expires, or is completed by its client or by a local payment, waits for the payments that are `ACCEPTED` or `FULFILLED` to be credited or to fail. Only then does it send its one final event, so the total the FSP gets includes them (RZB-11). It takes no new money while it waits. A client that asked to complete it is answered by the same event.
+- The wait ends 30 seconds after the intent's expiry, or after it was completed or filled, because a payment whose commit failed stays `FULFILLED`. The total then leaves that payment out, and Payments logs an error. If it is credited later, `receivedAmount` grows but no second final event is sent, and Payments logs another error. The exception is an intent that expired with nothing received: the FSP was not notified of that, so `PaymentIntentExpiredEvent` is sent again with the first money credited.
 - `ACCEPTED` counts as received in the stream's totals, because the fulfill that goes out next reports them.
 - A payment that fails validation for another reason than `incomingAmount` gets no reject yet (RHY-215).
 - If the commit fails after the fulfill went out, Payments logs an error for reconciliation and the payment stays `FULFILLED`. Nothing reconciles it automatically yet.

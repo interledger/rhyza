@@ -454,6 +454,24 @@ export class ExpirePaymentIntentCmd extends PaymentIntentCommand {
   }
 }
 
+export type FinishPaymentIntentCompletionCmdPayload = {
+  paymentIntentId: string;
+};
+
+/** Completes an intent that has waited long enough for its last packets to be credited. */
+export class FinishPaymentIntentCompletionCmd extends PaymentIntentCommand {
+  payload: FinishPaymentIntentCompletionCmdPayload;
+
+  constructor(
+    payload: FinishPaymentIntentCompletionCmdPayload,
+    requestId: string
+  ) {
+    super(payload.paymentIntentId);
+    this.requestId = requestId;
+    this.payload = payload;
+  }
+}
+
 export type ExpireRemotePaymentCmdPayload = {
   paymentIntentId: string;
   paymentId: string;

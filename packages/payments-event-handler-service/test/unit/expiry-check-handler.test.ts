@@ -11,6 +11,7 @@ import {
 import {
   ExpireRemotePaymentCmd,
   ExpirePaymentIntentCmd,
+  FinishPaymentIntentCompletionCmd,
   PAYMENT_EXPIRY_CHECK_KEY,
   PaymentExpiryCheckTimerEvent
 } from 'payments-domain-lib';
@@ -50,6 +51,7 @@ class MockConsumer implements IMessageConsumer {
 
 class FakeRepo {
   expiredIntentIds: string[] = [];
+  overdueCompletionIds: string[] = [];
   expiredPayments: { paymentIntentId: string; paymentId: string }[] = [];
   intentQueryError?: Error;
   queries: { now: Date; limit: number }[] = [];
@@ -61,6 +63,11 @@ class FakeRepo {
     this.queries.push({ now, limit });
     if (this.intentQueryError) throw this.intentQueryError;
     return this.expiredIntentIds;
+  }
+
+  async fetchOverdueCompletionIds(now: Date, limit: number): Promise<string[]> {
+    this.queries.push({ now, limit });
+    return this.overdueCompletionIds;
   }
 
   async fetchExpiredSentPaymentIds(
@@ -137,19 +144,34 @@ describe('ExpiryCheckHandler', () => {
     assert.equal(expireIntent.requestId, expirePayment.requestId);
   });
 
+  it('sends a finish command for a completion that waited long enough', async () => {
+    const intentId = crypto.randomUUID();
+    repo.overdueCompletionIds = [intentId];
+
+    await handler.handleMessages([tick()]);
+
+    assert.equal(producer.sent.length, 1);
+    const [finish] = producer.sent;
+    assert.equal(finish.msgName, FinishPaymentIntentCompletionCmd.name);
+    assert.equal(finish.msgKey, intentId);
+    assert.deepEqual((finish as FinishPaymentIntentCompletionCmd).payload, {
+      paymentIntentId: intentId
+    });
+  });
+
   it('passes the limit to each query', async () => {
     await handler.handleMessages([tick()]);
 
     assert.deepEqual(
       repo.queries.map((q) => q.limit),
-      [CONFIG.limit, CONFIG.limit]
+      [CONFIG.limit, CONFIG.limit, CONFIG.limit]
     );
   });
 
   it('runs one check for a batch of ticks', async () => {
     await handler.handleMessages([tick(), tick(), tick()]);
 
-    assert.equal(repo.queries.length, 2);
+    assert.equal(repo.queries.length, 3);
   });
 
   it('skips a tick within the minimum check interval, then checks again after it', async (context) => {
@@ -158,11 +180,11 @@ describe('ExpiryCheckHandler', () => {
     await handler.handleMessages([tick()]);
     context.mock.timers.tick(CONFIG.minCheckIntervalMs - 1);
     await handler.handleMessages([tick()]);
-    assert.equal(repo.queries.length, 2);
+    assert.equal(repo.queries.length, 3);
 
     context.mock.timers.tick(1);
     await handler.handleMessages([tick()]);
-    assert.equal(repo.queries.length, 4);
+    assert.equal(repo.queries.length, 6);
   });
 
   it('ignores a batch without a tick', async () => {
