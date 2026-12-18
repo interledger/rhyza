@@ -1,0 +1,40 @@
+meta {
+  name: Get Incoming Payment (Bob)
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{bobIncomingPaymentUrl}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: GNAP {{bobIncomingPaymentAccessToken}}
+}
+
+script:pre-request {
+  const scripts = require('./scripts');
+
+  await scripts.addSignatureHeaders();
+}
+
+tests {
+  test("received at least what the quote promised", function () {
+    expect(res.getStatus()).to.equal(200);
+    const received = BigInt(res.getBody().receivedAmount.value);
+    const quoted = bru.getVar("dassieQuoteReceiveAmount");
+    expect(received > 0n).to.equal(true);
+    if (quoted) {
+      expect(received >= BigInt(quoted)).to.equal(true);
+    }
+  });
+}
+
+docs {
+  Bob's incoming payment, read back from his Dassie node: `receivedAmount`
+  is what reached Bob. The test checks it is at least the quote's
+  `receiveAmount`. It is less than `debitAmount` by the spread and fees on
+  the way.
+}

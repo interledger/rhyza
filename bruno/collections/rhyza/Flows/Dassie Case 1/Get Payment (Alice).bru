@@ -1,0 +1,50 @@
+meta {
+  name: Get Payment (Alice)
+  type: http
+  seq: 6
+}
+
+get {
+  url: http://{{adminApiUrl}}/payment-intents/{{dassieQuotePaymentIntentId}}/payments/{{dassiePaymentId}}
+  body: none
+  auth: none
+}
+
+script:pre-request {
+  // Waits, up to about 30 seconds, until the payment ends, so a run of the
+  // whole folder reads it done. Without a payment yet, or on a Bruno that
+  // can't send from a script, it doesn't wait. An error while waiting stops
+  // the wait, not the request.
+  const ENDED = ["COMPLETED", "FAILED", "REJECTED", "CANCELLED", "EXPIRED"];
+  const ready = bru.getVar("dassieQuotePaymentIntentId") && bru.getVar("dassiePaymentId");
+  if (ready && typeof bru.sendRequest === "function") {
+    const url = bru.interpolate(
+      "http://{{adminApiUrl}}/payment-intents/{{dassieQuotePaymentIntentId}}/payments/{{dassiePaymentId}}"
+    );
+    const until = Date.now() + 30000;
+    while (Date.now() < until) {
+      try {
+        const response = await bru.sendRequest({ method: "GET", url, timeout: 2000 });
+        if (ENDED.includes(response?.data?.state)) break;
+      } catch (error) {
+        break;
+      }
+      await bru.sleep(1000);
+    }
+  }
+}
+
+tests {
+  test("completed", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().state).to.equal("COMPLETED");
+  });
+}
+
+docs {
+  Alice's payment. It first waits, up to about 30 seconds, until the payment
+  ends, so the folder runs straight through. A payment that didn't complete
+  ends FAILED, with a `failReason`, or REJECTED, CANCELLED or EXPIRED. If your
+  Bruno can't wait (it has no `bru.sendRequest`), send this again until
+  `state` is COMPLETED.
+}

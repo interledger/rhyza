@@ -1,0 +1,36 @@
+meta {
+  name: Create Payment (Alice)
+  type: http
+  seq: 5
+}
+
+post {
+  url: http://{{adminApiUrl}}/payments
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "walletAddress": "{{aliceWalletAddress}}",
+    "paymentIntentId": "{{dassieQuotePaymentIntentId}}",
+    "quoteId": "{{dassieQuoteId}}"
+  }
+}
+
+script:post-response {
+  const body = res.getStatus() < 300 ? res.getBody() : undefined;
+  bru.setVar("dassiePaymentId", body?.id ?? "");
+}
+
+tests {
+  test("created", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+    expect(res.getBody().id).to.be.a("string");
+  });
+}
+
+docs {
+  Alice pays the quote. Rhyza sends it to Bob's Dassie node through the Rhyza
+  gateway, in packets.
+}

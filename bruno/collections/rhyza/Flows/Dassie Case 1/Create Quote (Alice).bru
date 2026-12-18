@@ -1,0 +1,40 @@
+meta {
+  name: Create Quote (Alice)
+  type: http
+  seq: 4
+}
+
+post {
+  url: http://{{adminApiUrl}}/quotes
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "walletAddress": "{{aliceWalletAddress}}",
+    "paymentIntentUrl": "{{bobIncomingPaymentUrl}}",
+    "debitAmount": "{{debitAmount}}"
+  }
+}
+
+script:post-response {
+  // Cleared when the quote fails, so Create Payment can't pay an older one.
+  const body = res.getStatus() < 300 ? res.getBody() : undefined;
+  bru.setVar("dassieQuoteId", body?.id ?? "");
+  bru.setVar("dassieQuotePaymentIntentId", body?.paymentIntentId ?? "");
+  bru.setVar("dassieQuoteReceiveAmount", body?.receiveAmount?.value ?? "");
+}
+
+tests {
+  test("quoted", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+    expect(res.getBody().id).to.be.a("string");
+  });
+}
+
+docs {
+  Rhyza reads Bob's incoming payment as its Open Payments client, and quotes
+  `debitAmount` from Alice through the Rhyza gateway. `receiveAmount` is what
+  Bob is quoted to get, at least.
+}
