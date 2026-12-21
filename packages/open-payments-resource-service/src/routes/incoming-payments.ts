@@ -164,7 +164,8 @@ export async function incomingPaymentRoutes(
           pathName,
           incomingAmount ? Number(incomingAmount.value) : undefined,
           expiresAt,
-          metadata
+          metadata,
+          request.grantClient ?? undefined
         );
       } catch (err) {
         if (httpStatusFromGrpcError(err) === 400) {
@@ -230,7 +231,10 @@ export async function incomingPaymentRoutes(
 
       let paymentIntent: GetPaymentIntentResult;
       try {
-        paymentIntent = await paymentsClient.getPaymentIntent(id);
+        paymentIntent = await paymentsClient.getPaymentIntent(
+          id,
+          request.grantClient ?? undefined
+        );
       } catch (err) {
         if (httpStatusFromGrpcError(err) === 404) {
           throw new OpenPaymentsResourceServerRouteError(
@@ -343,6 +347,7 @@ export async function incomingPaymentRoutes(
         const page = await paymentsClient.getPaymentIntentsPage({
           sortOrder: 'desc',
           walletAddressId: walletAddress.id,
+          client: request.grantClient ?? undefined,
           cursor: request.query.cursor,
           first:
             request.query.first != null

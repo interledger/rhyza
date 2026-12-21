@@ -222,6 +222,7 @@ describe('GrantAggregate.handleBatch', () => {
 
       return {
         keys,
+        client,
         grantId: created.payload.id,
         tokenValue: created.payload.accessTokenValue!,
         managementId: created.payload.accessTokenManagementId!
@@ -1620,25 +1621,25 @@ describe('GrantAggregate.handleBatch', () => {
         const payload = (events[0] as TokenIntrospectedEvent).payload;
         assert.equal(payload.id, id);
         assert.equal(payload.active, true);
+        assert.equal(payload.client, JSON.stringify(keys.publicKey));
         assert.deepEqual(payload.access, access);
       });
 
       it('verifies the signature against a client key provided through directed identity', async () => {
-        const { grantId, tokenValue, keys } = await createIssuedGrant();
+        const { grantId, tokenValue, keys, client } = await createIssuedGrant();
 
         const { events } = await aggregate.handleBatch([
           await makeIntrospectTokenCmd({ id: grantId, tokenValue }, keys)
         ]);
 
         assert.equal(events[0].msgName, TokenIntrospectedEvent.name);
-        assert.equal(
-          (events[0] as TokenIntrospectedEvent).payload.active,
-          true
-        );
+        const payload = (events[0] as TokenIntrospectedEvent).payload;
+        assert.equal(payload.active, true);
+        assert.equal(payload.client, client);
       });
 
       it('verifies the signature against a client key hosted at a wallet address', async () => {
-        const { grantId, tokenValue, keys } = await createIssuedGrant({
+        const { grantId, tokenValue, keys, client } = await createIssuedGrant({
           useWalletAddress: true
         });
 
@@ -1647,10 +1648,9 @@ describe('GrantAggregate.handleBatch', () => {
         ]);
 
         assert.equal(events[0].msgName, TokenIntrospectedEvent.name);
-        assert.equal(
-          (events[0] as TokenIntrospectedEvent).payload.active,
-          true
-        );
+        const payload = (events[0] as TokenIntrospectedEvent).payload;
+        assert.equal(payload.active, true);
+        assert.equal(payload.client, client);
       });
 
       it('fails with UnauthorizedRequestError when the request is signed by a different key', async () => {

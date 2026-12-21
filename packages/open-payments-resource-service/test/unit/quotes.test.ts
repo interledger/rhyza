@@ -103,6 +103,8 @@ async function createTestApp(
   app.setErrorHandler(createErrorHandler(new NullLogger()));
   app.decorateRequest('grantAccess', null);
   app.decorateRequest('grantId', null);
+  app.decorateRequest('grantClient', null);
+  app.decorateRequest('grantSpentAmounts', null);
   await app.register(quoteRoutes, {
     palClient: Object.assign(mockPalClient(), overrides.palClient ?? {}),
     paymentsClient: Object.assign(
@@ -161,6 +163,136 @@ describe('GET /quotes/:id', () => {
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(calls[0]?.access, [{ type: 'QUOTE', actions: ['READ'] }]);
+  });
+
+  test('READ returns only the quote created by the grant client', async () => {
+    const client = 'https://client.example';
+    const own = { ...quote, id: 'own-quote' };
+    const other = { ...quote, id: 'other-quote' };
+    const ownedBy = new Map([
+      [own.id, client],
+      [other.id, 'https://other.example']
+    ]);
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client }),
+      {
+        paymentsClient: {
+          getQuote: async (
+            _intentId: string,
+            id: string,
+            requestedClient?: string
+          ) => {
+            const found = [own, other].find((item) => item.id === id);
+            if (!found || ownedBy.get(found.id) !== requestedClient) {
+              throw createServiceError(GRPC_NOT_FOUND, 'no such quote');
+            }
+            return found;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const ownResponse = await app.inject({
+      method: 'GET',
+      url: `/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`,
+      headers: signedAuthHeaders()
+    });
+    const otherResponse = await app.inject({
+      method: 'GET',
+      url: `/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, other.id)}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(ownResponse.statusCode, 200);
+    assert.equal(
+      ownResponse.json().id,
+      `${OPEN_PAYMENTS_URL}/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`
+    );
+    assert.equal(otherResponse.statusCode, 404);
+  });
+
+  test('READ returns 404 for a quote with no stored client', async () => {
+    const client = 'https://client.example';
+    const unowned = { ...quote, id: 'unowned-quote' };
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client }),
+      {
+        paymentsClient: {
+          getQuote: async (
+            _intentId: string,
+            id: string,
+            requestedClient?: string
+          ) => {
+            if (id !== unowned.id || requestedClient !== undefined) {
+              throw createServiceError(GRPC_NOT_FOUND, 'no such quote');
+            }
+            return unowned;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, unowned.id)}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 404);
+  });
+
+  test('passes the grant client when reading with READ', async () => {
+    const clients: Array<string | undefined> = [];
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['READ']),
+        client: 'https://client.example'
+      }),
+      {
+        paymentsClient: {
+          getQuote: async (_intentId: string, _id: string, client?: string) => {
+            clients.push(client);
+            return quote;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: QUOTE_PATH,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(clients, ['https://client.example']);
+  });
+
+  test('does not pass the grant client for READ_ALL when an identifier is set', async () => {
+    const clients: Array<string | undefined> = [];
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['READ_ALL'], WALLET_ADDRESS_URL),
+        client: 'https://client.example'
+      }),
+      {
+        paymentsClient: {
+          getQuote: async (_intentId: string, _id: string, client?: string) => {
+            clients.push(client);
+            return quote;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: QUOTE_PATH,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(clients, [undefined]);
   });
 
   test('returns 200 for a grant scoped to the sending wallet address', async () => {
@@ -281,6 +413,49 @@ describe('GET /quotes/:id', () => {
 });
 
 describe('POST /quotes', () => {
+  test('passes the grant client when creating the quote', async () => {
+    const client = 'https://client.example';
+    let createdClient: unknown;
+    const app = await createTestApp(
+      stubAuthClient({
+        ...tokenWith(['CREATE'], WALLET_ADDRESS_URL),
+        client
+      }),
+      {
+        paymentsClient: {
+          createQuote: async (
+            ...args: Parameters<PaymentsClient['createQuote']>
+          ) => {
+            createdClient = args[7];
+            return {
+              id: 'created-quote',
+              paymentIntentId: PAYMENT_INTENT_ID,
+              senderWalletAddress: WALLET_ADDRESS_URL,
+              senderWalletAddressId: 'wa-1',
+              expiresAt: quote.expiresAt!,
+              createdAt: quote.createdAt,
+              debitAmount: 500n,
+              receiveAmount: 500n,
+              exchangeRate: 1,
+              receiveAssetCode: 'USD',
+              receiveAssetScale: 2
+            };
+          }
+        }
+      }
+    );
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/quotes',
+      headers: signedAuthHeaders(),
+      payload: createQuoteBody
+    });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(createdClient, client);
+  });
+
   test('returns 401 without a token', async () => {
     const createdQuoteIds: string[] = [];
     const app = await createTestApp(stubAuthClient(tokenWith(['CREATE'])), {

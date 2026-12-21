@@ -8,4 +8,6 @@ export type CursorContext = {
   sortOrder: SortOrder;
   walletAddressId?: string;
   paymentIntentId?: string;
+  /** Wallet address, or the key's x value when the client is a directed-identity key. */
+  client?: string;
 };

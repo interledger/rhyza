@@ -24,6 +24,7 @@ import {
 import {
   IPaymentIntent,
   PaymentIntentDestination,
+  PaymentIntentState,
   SentPaymentState
 } from '../../../src/payment-intent/interfaces';
 
@@ -49,6 +50,68 @@ describe('PaymentIntent Entity', () => {
         paymentIntent.expiresAt.getTime(),
         new Date(now + 1000 * 60 * 60 * 24 * 30).getTime() // Default expiry is 30 days
       );
+    });
+
+    it('keeps the creating client on the intent, quote, and payment', () => {
+      const walletClient = 'https://client.example';
+      const keyClient = {
+        kty: 'OKP',
+        kid: 'key-1',
+        alg: 'EdDSA',
+        crv: 'Ed25519',
+        x: 'abc'
+      };
+      const paymentIntent = PaymentIntent.create(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        'receiver',
+        PaymentIntentDestination.LOCAL,
+        'USD',
+        2,
+        null,
+        null,
+        0n,
+        undefined,
+        undefined,
+        undefined,
+        PaymentIntentState.CREATED,
+        walletClient
+      );
+
+      const quote = paymentIntent.addLocalQuote({
+        id: crypto.randomUUID(),
+        debitAmount: 200n,
+        exchangeRate: 1,
+        senderWalletAddress: {
+          id: crypto.randomUUID(),
+          address: 'sender',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        client: keyClient
+      });
+
+      const payment = paymentIntent.addLocalPayment({
+        id: crypto.randomUUID(),
+        senderWalletAddress: {
+          id: crypto.randomUUID(),
+          address: 'sender',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        exchangeRate: 1,
+        debitAmount: 100n,
+        client: walletClient
+      });
+
+      assert.equal(paymentIntent.client, walletClient);
+      assert.deepEqual(quote.client, keyClient);
+      assert.equal(payment.client, walletClient);
+
+      const restored = PaymentIntent.fromObject(paymentIntent.toObject());
+      assert.equal(restored.client, walletClient);
+      assert.deepEqual(restored.quotes[0].client, keyClient);
+      assert.equal(restored.sentPayments[0].client, walletClient);
     });
 
     it('throws InvalidPaymentIntentExpiryError if expiry is in the past', () => {
@@ -1477,6 +1540,29 @@ describe('PaymentIntent Entity', () => {
       assert.equal(payment.peerId, 'peer-1');
     });
 
+    it('keeps the creating client on a quoteless remote payment', () => {
+      const { paymentIntent, senderWalletAddressId } =
+        makeRemoteIntentWithCompletedQuote();
+      const walletClient = 'https://client.example';
+
+      const payment = paymentIntent.addRemotePayment({
+        id: crypto.randomUUID(),
+        senderWalletAddress: {
+          id: senderWalletAddressId,
+          address: 'sender',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        debitAmount: 500n,
+        peerId: 'peer-1',
+        client: walletClient
+      });
+
+      assert.equal(payment.client, walletClient);
+      const restored = PaymentIntent.fromObject(paymentIntent.toObject());
+      assert.equal(restored.sentPayments[0].client, walletClient);
+    });
+
     it('applies the shared intent guards on the quoteless path', () => {
       const paymentIntent = PaymentIntent.create(
         crypto.randomUUID(),
@@ -1542,6 +1628,34 @@ describe('PaymentIntent Entity', () => {
         assert.equal(payment.senderWalletAddressId, senderWalletAddressId);
         assert.equal(payment.paymentIntentId, paymentIntent.id);
         assert.equal(payment.peerId, 'peer-1');
+      });
+
+      it('keeps the creating client on a payment created from a quote', () => {
+        const { paymentIntent, quoteId, senderWalletAddressId } =
+          makeRemoteIntentWithCompletedQuote();
+        const keyClient = {
+          kty: 'OKP',
+          kid: 'key-1',
+          alg: 'EdDSA',
+          crv: 'Ed25519',
+          x: 'abc'
+        };
+
+        const payment = paymentIntent.addRemotePaymentFromQuote({
+          id: crypto.randomUUID(),
+          quoteId,
+          senderWalletAddress: {
+            id: senderWalletAddressId,
+            address: 'sender',
+            assetCode: 'USD',
+            assetScale: 2
+          },
+          client: keyClient
+        });
+
+        assert.deepEqual(payment.client, keyClient);
+        const restored = PaymentIntent.fromObject(paymentIntent.toObject());
+        assert.deepEqual(restored.sentPayments[0].client, keyClient);
       });
 
       it('throws if the completed quote has no route', () => {
@@ -3215,6 +3329,45 @@ describe('PaymentIntent Entity', () => {
       assert.equal(quote.senderWalletAddress, 'sender');
       assert.equal(quote.senderWalletAddressId, senderWalletAddressId);
       assert.equal(quote.receiveAmount, 100n);
+    });
+
+    it('keeps the creating client on a pending remote quote', () => {
+      const keyClient = {
+        kty: 'OKP',
+        kid: 'key-1',
+        alg: 'EdDSA',
+        crv: 'Ed25519',
+        x: 'abc'
+      };
+      const paymentIntent = PaymentIntent.create(
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        'receiver',
+        PaymentIntentDestination.REMOTE,
+        'USD',
+        2,
+        null
+      );
+
+      const quote = paymentIntent.addPendingRemoteQuote({
+        id: crypto.randomUUID(),
+        senderWalletAddress: {
+          id: crypto.randomUUID(),
+          address: 'sender',
+          assetCode: 'USD',
+          assetScale: 2
+        },
+        peerId: 'sender-peer',
+        peerAssetCode: 'USD',
+        peerAssetScale: 2,
+        sourceAmount: 100n,
+        receiveAmount: 100n,
+        client: keyClient
+      });
+
+      assert.deepEqual(quote.client, keyClient);
+      const restored = PaymentIntent.fromObject(paymentIntent.toObject());
+      assert.deepEqual(restored.quotes[0].client, keyClient);
     });
 
     it('throws InvalidQuoteIdError on duplicate quote id', () => {
