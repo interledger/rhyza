@@ -34,6 +34,21 @@ webhooks:
       responses:
         '200':
           description: Payment intent completed
+  paymentIntentExpired:
+    post:
+      summary: Payment intent expired
+      description: >-
+        Sent when a payment intent reaches its expiry time before it was completed. An expired
+        payment intent can no longer receive funds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/paymentIntentExpiredEvent'
+      responses:
+        '200':
+          description: Payment intent expired
   paymentCreated:
     post:
       summary: Payment created
@@ -130,6 +145,16 @@ components:
               const: payment_intent.completed
             data:
               $ref: '#/components/schemas/paymentIntentEventData'
+    paymentIntentExpiredEvent:
+      allOf:
+        - $ref: '#/components/schemas/webhookEvent'
+        - type: object
+          properties:
+            type:
+              type: string
+              const: payment_intent.expired
+            data:
+              $ref: '#/components/schemas/paymentIntentEventData'
     paymentIntentEventData:
       type: object
       required:
@@ -147,6 +172,7 @@ components:
           enum:
             - CREATED
             - COMPLETED
+            - EXPIRED
         walletAddressId:
           type: string
           format: uuid

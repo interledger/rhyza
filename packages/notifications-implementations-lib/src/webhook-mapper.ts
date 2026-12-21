@@ -2,6 +2,7 @@ import { NotificationType, INotification } from 'notifications-domain-lib';
 import {
   PaymentIntentCreatedPayload,
   PaymentIntentCompletedPayload,
+  PaymentIntentExpiredPayload,
   PaymentCreatedPayload,
   PaymentCompletedPayload,
   PaymentFailedPayload
@@ -9,7 +10,8 @@ import {
 
 type PaymentIntentPayload =
   | PaymentIntentCreatedPayload
-  | PaymentIntentCompletedPayload;
+  | PaymentIntentCompletedPayload
+  | PaymentIntentExpiredPayload;
 type PaymentPayload =
   | PaymentCreatedPayload
   | PaymentCompletedPayload
@@ -26,7 +28,8 @@ export function notificationToWebhookBody(notification: INotification) {
 function getWebhookData(type: NotificationType, data: Record<string, unknown>) {
   switch (type) {
     case NotificationType.PaymentIntentCreated:
-    case NotificationType.PaymentIntentCompleted: {
+    case NotificationType.PaymentIntentCompleted:
+    case NotificationType.PaymentIntentExpired: {
       const paymentIntentData = data as PaymentIntentPayload;
       return {
         id: paymentIntentData.id,

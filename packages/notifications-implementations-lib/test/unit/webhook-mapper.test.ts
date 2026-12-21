@@ -75,3 +75,45 @@ test('omits failReason when the payment failed without a reason', () => {
 
   assert.equal('failReason' in body.data, false);
 });
+
+test('maps an expired payment intent to a payment_intent.expired webhook body', () => {
+  // Dates arrive as ISO strings once the event has been through Kafka.
+  const createdAt = new Date().toISOString();
+  const expiresAt = new Date().toISOString();
+  const payload = {
+    id: randomUUID(),
+    createdAt,
+    expiresAt,
+    incomingAmount: '1000',
+    receivedAmount: '250',
+    state: 'EXPIRED',
+    receiverWalletAddress: 'https://wallet.example/alice',
+    receiverWalletAddressId: randomUUID(),
+    destination: 'LOCAL',
+    assetCode: 'USD',
+    assetScale: 2,
+    metadata: { orderId: '123' }
+  };
+  const notification = new Notification(
+    randomUUID(),
+    NotificationType.PaymentIntentExpired,
+    { data: payload }
+  );
+
+  const body = notificationToWebhookBody(notification);
+
+  assert.deepEqual(body, {
+    id: notification.id,
+    type: 'payment_intent.expired',
+    data: {
+      id: payload.id,
+      walletAddressId: payload.receiverWalletAddressId,
+      createdAt,
+      expiresAt,
+      receivedAmount: { value: '250', assetCode: 'USD', assetScale: 2 },
+      incomingAmount: { value: '1000', assetCode: 'USD', assetScale: 2 },
+      state: 'EXPIRED',
+      metadata: { orderId: '123' }
+    }
+  });
+});
