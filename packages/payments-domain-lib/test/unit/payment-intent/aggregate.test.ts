@@ -3888,7 +3888,8 @@ describe('PaymentIntentAggregate.handleBatch', () => {
       describe('payment intents', () => {
         async function storeLocalIntent(
           state: 'CREATED' | 'COMPLETED',
-          expiresAt: Date
+          expiresAt: Date,
+          overrides: Partial<IPaymentIntent> = {}
         ): Promise<string> {
           const id = crypto.randomUUID();
           await repo.storeMany([
@@ -3906,6 +3907,30 @@ describe('PaymentIntentAggregate.handleBatch', () => {
               incomingAmount: null,
               quotes: [],
               sentPayments: [],
+              inboundPayments: [],
+              ...overrides
+            }
+          ]);
+          return id;
+        }
+
+        async function storeRemoteIntent(expiresAt: Date): Promise<string> {
+          const id = crypto.randomUUID();
+          await repo.storeMany([
+            {
+              id,
+              receivedAmount: 0n,
+              assetCode: 'EUR',
+              assetScale: 2,
+              state: 'CREATED',
+              destination: 'REMOTE',
+              remoteUrl: 'https://remote.domain.com/incoming-payments/abc',
+              destinationIlpAddress: 'test.remote.abc',
+              createdAt: new Date(),
+              expiresAt,
+              incomingAmount: 500n,
+              quotes: [],
+              sentPayments: [],
               inboundPayments: []
             }
           ]);
@@ -3921,7 +3946,13 @@ describe('PaymentIntentAggregate.handleBatch', () => {
 
         it('expires a CREATED intent past its expiry and emits PaymentIntentExpiredEvent', async () => {
           const expiresAt = PAST();
-          const id = await storeLocalIntent('CREATED', expiresAt);
+          const metadata = { orderId: '123' };
+          const id = await storeLocalIntent('CREATED', expiresAt, {
+            incomingAmount: 1000n,
+            receivedAmount: 250n,
+            metadata
+          });
+          const createdAt = repo.getAll().find((i) => i.id === id)!.createdAt;
           const cmd = expireIntent(id);
 
           const { events } = await aggregate.handleBatch([cmd]);
@@ -3932,13 +3963,50 @@ describe('PaymentIntentAggregate.handleBatch', () => {
           assert.equal(events[0].requestId, cmd.requestId);
           assert.deepEqual((events[0] as PaymentIntentExpiredEvent).payload, {
             id,
+            createdAt,
+            expiresAt,
+            incomingAmount: '1000',
+            receivedAmount: '250',
             state: 'EXPIRED',
-            expiresAt
+            receiverWalletAddress: 'domain.com/alice',
+            receiverWalletAddressId: 'wallet-1',
+            destination: 'LOCAL',
+            destinationIlpAddress: undefined,
+            assetCode: 'USD',
+            assetScale: 2,
+            metadata
           });
           assert.equal(
             repo.getAll().find((i) => i.id === id)?.state,
             'EXPIRED'
           );
+        });
+
+        it('expires a REMOTE intent and emits PaymentIntentExpiredEvent', async () => {
+          const expiresAt = PAST();
+          const id = await storeRemoteIntent(expiresAt);
+          const createdAt = repo.getAll().find((i) => i.id === id)!.createdAt;
+
+          const { events } = await aggregate.handleBatch([expireIntent(id)]);
+          await aggregate.flush();
+
+          assert.equal(events.length, 1);
+          assert.equal(events[0].msgName, PaymentIntentExpiredEvent.name);
+          assert.deepEqual((events[0] as PaymentIntentExpiredEvent).payload, {
+            id,
+            createdAt,
+            expiresAt,
+            incomingAmount: '500',
+            receivedAmount: '0',
+            state: 'EXPIRED',
+            receiverWalletAddress: undefined,
+            receiverWalletAddressId: undefined,
+            destination: 'REMOTE',
+            destinationIlpAddress: 'test.remote.abc',
+            assetCode: 'EUR',
+            assetScale: 2,
+            metadata: undefined
+          });
         });
 
         it('does nothing for a COMPLETED intent', async () => {

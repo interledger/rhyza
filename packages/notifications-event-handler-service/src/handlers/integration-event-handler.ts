@@ -14,7 +14,8 @@ import {
   PaymentCreatedEvent,
   PaymentFailedEvent,
   PaymentIntentCompletedEvent,
-  PaymentIntentCreatedEvent
+  PaymentIntentCreatedEvent,
+  PaymentIntentExpiredEvent
 } from 'payments-public-types-lib';
 
 export class IntegrationEventHandler {
@@ -50,6 +51,7 @@ export class IntegrationEventHandler {
       [PaymentIntentCreatedEvent.name]: NotificationType.PaymentIntentCreated,
       [PaymentIntentCompletedEvent.name]:
         NotificationType.PaymentIntentCompleted,
+      [PaymentIntentExpiredEvent.name]: NotificationType.PaymentIntentExpired,
       [PaymentCreatedEvent.name]: NotificationType.PaymentCreated,
       [PaymentCompletedEvent.name]: NotificationType.PaymentCompleted,
       [PaymentFailedEvent.name]: NotificationType.PaymentFailed,
@@ -60,6 +62,15 @@ export class IntegrationEventHandler {
     const type = this.messageToNotificationType[message.msgName];
 
     if (!type) {
+      return;
+    }
+
+    // payment_intent.* webhooks are about the receiving side, so only LOCAL
+    // intents get one. REMOTE intents also expire, but their FSP is elsewhere.
+    if (
+      type === NotificationType.PaymentIntentExpired &&
+      (message as PaymentIntentExpiredEvent).payload.destination !== 'LOCAL'
+    ) {
       return;
     }
 

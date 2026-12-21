@@ -1,0 +1,46 @@
+meta {
+  name: Payment Intent Expired
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{webhookUrl}}
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "id": "{{$randomUUID}}",
+    "type": "payment_intent.expired",
+    "data": {
+      "id": "{{$randomUUID}}",
+      "walletAddressId": "{{$randomUUID}}",
+      "createdAt": "{{yesterday}}",
+      "expiresAt": "{{now}}",
+      "incomingAmount": {
+        "value": "100",
+        "assetCode": "USD",
+        "assetScale": 2
+      },
+      "receivedAmount": {
+        "value": "25",
+        "assetCode": "USD",
+        "assetScale": 2
+      },
+      "state": "EXPIRED"
+    }
+  }
+}
+
+script:pre-request {
+  bru.setVar("now", new Date().toISOString())
+  bru.setVar("yesterday", (new Date(new Date().setDate(new Date().getDate() - 1))).toISOString());
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+  forwardAuthorizationHeader: false
+}

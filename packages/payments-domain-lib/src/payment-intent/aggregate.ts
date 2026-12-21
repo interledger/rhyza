@@ -87,6 +87,7 @@ import {
   PaymentIntentCompletedPayload,
   PaymentCompleteFailedAdditionalData,
   PaymentIntentExpiredEvent,
+  PaymentIntentExpiredPayload,
   PaymentExpiredEvent
 } from 'payments-public-types-lib';
 
@@ -2136,11 +2137,7 @@ export class PaymentIntentAggregate {
 
     return [
       new PaymentIntentExpiredEvent(
-        {
-          id: paymentIntent.id,
-          state: paymentIntent.state,
-          expiresAt: paymentIntent.expiresAt
-        },
+        this._toPaymentIntentPayload(paymentIntent.toObject()),
         cmd.requestId
       )
     ];
@@ -2344,22 +2341,31 @@ export class PaymentIntentAggregate {
     }
     const localPaymentIntent = paymentIntent as ILocalPaymentIntent;
     return {
-      id: localPaymentIntent.id,
-      createdAt: localPaymentIntent.createdAt,
-      expiresAt: localPaymentIntent.expiresAt,
-      receivedAmount: String(localPaymentIntent.receivedAmount),
+      ...this._toPaymentIntentPayload(localPaymentIntent),
+      receiverWalletAddress: localPaymentIntent.receiverWalletAddress
+    };
+  }
+
+  private _toPaymentIntentPayload(
+    paymentIntent: IPaymentIntent
+  ): PaymentIntentExpiredPayload {
+    return {
+      id: paymentIntent.id,
+      createdAt: paymentIntent.createdAt,
+      expiresAt: paymentIntent.expiresAt,
+      receivedAmount: String(paymentIntent.receivedAmount),
       incomingAmount:
-        localPaymentIntent.incomingAmount != null
-          ? String(localPaymentIntent.incomingAmount)
+        paymentIntent.incomingAmount != null
+          ? String(paymentIntent.incomingAmount)
           : null,
-      state: localPaymentIntent.state,
-      receiverWalletAddress: localPaymentIntent.receiverWalletAddress,
-      receiverWalletAddressId: localPaymentIntent.receiverWalletAddressId,
-      destination: localPaymentIntent.destination,
-      destinationIlpAddress: localPaymentIntent.destinationIlpAddress,
-      assetCode: localPaymentIntent.assetCode,
-      assetScale: localPaymentIntent.assetScale,
-      metadata: localPaymentIntent.metadata
+      state: paymentIntent.state,
+      receiverWalletAddress: paymentIntent.receiverWalletAddress,
+      receiverWalletAddressId: paymentIntent.receiverWalletAddressId,
+      destination: paymentIntent.destination,
+      destinationIlpAddress: paymentIntent.destinationIlpAddress,
+      assetCode: paymentIntent.assetCode,
+      assetScale: paymentIntent.assetScale,
+      metadata: paymentIntent.metadata
     };
   }
 

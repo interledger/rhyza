@@ -13,7 +13,7 @@ post {
 body:json {
   {
     "assetCode": "USD",
-    "address": "receiver",
+    "pathName": "receiver",
     "publicName": "test receiver"
   }
 }
@@ -31,5 +31,4 @@ script:post-response {
 
 settings {
   encodeUrl: true
-  timeout: 0
 }
