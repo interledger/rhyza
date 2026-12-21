@@ -77,6 +77,12 @@ describe('interact.redirect', () => {
     const location = new URL(response.headers.location as string);
     assert.equal(`${location.origin}${location.pathname}`, IDP_URL);
     assert.equal(location.searchParams.get('interactId'), GRANT_ID);
+    assert.equal(location.searchParams.get('nonce'), 'nonce-1');
+    assert.equal(location.searchParams.get('clientName'), 'Client');
+    assert.equal(
+      location.searchParams.get('clientUri'),
+      'https://client.example'
+    );
   });
 });
 
@@ -90,9 +96,21 @@ interface ErrorCase {
  * The interaction routes with an auth client that can start an interaction
  * (so finish has a session) but fails the call under test.
  */
+const FINISH_URI = 'https://client.example/finish';
+
 async function interactionApp(failing: {
   startInteraction?: Error;
   finishInteraction?: Error;
+  finishResult?: {
+    interactNonce: string;
+    clientNonce: string;
+    interactRef: string;
+    finishUri?: string;
+  };
+  grant?: {
+    finishUri?: string;
+    interactionState?: string;
+  };
 }) {
   const app = Fastify();
   app.setErrorHandler(createErrorHandler(new NullLogger()));
@@ -113,15 +131,37 @@ async function interactionApp(failing: {
           clientName: 'Client'
         };
       },
-      getGrant: async () => ({ interactionNonce: 'nonce-1' }),
+      getGrant: async () => ({
+        interactionNonce: 'nonce-1',
+        finishUri: failing.grant?.finishUri,
+        interaction: failing.grant?.interactionState
+          ? { state: failing.grant.interactionState }
+          : undefined
+      }),
       finishInteraction: async () => {
-        throw failing.finishInteraction;
+        if (failing.finishInteraction) throw failing.finishInteraction;
+        return failing.finishResult;
       }
     } as unknown as AuthClient,
     openPaymentsAuthServerUrl: AUTH_SERVER_URL,
     idpUrl: IDP_URL
   });
   return app;
+}
+
+async function finishWithSession(
+  app: FastifyInstance
+): Promise<Awaited<ReturnType<FastifyInstance['inject']>>> {
+  const start = await app.inject({
+    method: 'GET',
+    url: `/interaction/${GRANT_ID}/start`
+  });
+  const cookie = start.headers['set-cookie'];
+  return app.inject({
+    method: 'POST',
+    url: `/interaction/${GRANT_ID}/finish`,
+    headers: { cookie: Array.isArray(cookie) ? cookie[0] : cookie }
+  });
 }
 
 describe('startInteraction', () => {
@@ -195,51 +235,129 @@ describe('finishInteraction', () => {
   for (const { error, status, code } of cases) {
     test(`answers ${status} ${code} for ${error.name}`, async () => {
       const app = await interactionApp({ finishInteraction: error });
-      const start = await app.inject({
-        method: 'GET',
-        url: `/interaction/${GRANT_ID}/start`
-      });
-      const cookie = start.headers['set-cookie'];
-
-      const response = await app.inject({
-        method: 'POST',
-        url: `/interaction/${GRANT_ID}/finish`,
-        headers: { cookie: Array.isArray(cookie) ? cookie[0] : cookie }
-      });
+      const response = await finishWithSession(app);
 
       assert.equal(response.statusCode, status);
       assert.equal(response.json().error.code, code);
     });
   }
 
-  test('redirects to the client finish URI when an invalid interaction has one', async () => {
-    const error = new AuthClientInvalidInteractionError(
-      'interaction is not active'
-    );
-    error.clientFinishUri = 'https://client.example/finish';
-    const app = await interactionApp({ finishInteraction: error });
-    const start = await app.inject({
-      method: 'GET',
-      url: `/interaction/${GRANT_ID}/start`
+  test('redirects an expired finish to the client finish URI', async () => {
+    const app = await interactionApp({
+      finishInteraction: new AuthClientInvalidInteractionError(
+        'Interaction has expired'
+      ),
+      grant: { finishUri: FINISH_URI }
     });
-    const cookie = start.headers['set-cookie'];
 
-    const response = await app.inject({
-      method: 'POST',
-      url: `/interaction/${GRANT_ID}/finish`,
-      headers: { cookie: Array.isArray(cookie) ? cookie[0] : cookie }
-    });
+    const response = await finishWithSession(app);
 
     assert.equal(response.statusCode, 302);
     const location = new URL(response.headers.location as string);
-    assert.equal(
-      `${location.origin}${location.pathname}`,
-      'https://client.example/finish'
-    );
+    assert.equal(`${location.origin}${location.pathname}`, FINISH_URI);
     assert.equal(location.searchParams.get('result'), 'invalid_interaction');
     assert.equal(
       location.searchParams.get('message'),
-      'interaction is not active'
+      'Interaction has expired'
     );
+  });
+
+  test('redirects an invalid interaction to the client finish URI', async () => {
+    const app = await interactionApp({
+      finishInteraction: new AuthClientInvalidInteractionError(
+        'Invalid interaction state'
+      ),
+      grant: { finishUri: FINISH_URI }
+    });
+
+    const response = await finishWithSession(app);
+
+    assert.equal(response.statusCode, 302);
+    const location = new URL(response.headers.location as string);
+    assert.equal(`${location.origin}${location.pathname}`, FINISH_URI);
+    assert.equal(location.searchParams.get('result'), 'invalid_interaction');
+    assert.equal(
+      location.searchParams.get('message'),
+      'Invalid interaction state'
+    );
+  });
+
+  test('redirects an already finished grant to the client finish URI', async () => {
+    const app = await interactionApp({
+      finishInteraction: new AuthClientInvalidGrantError(
+        'Invalid state transition from APPROVED to APPROVED'
+      ),
+      grant: { finishUri: FINISH_URI }
+    });
+
+    const response = await finishWithSession(app);
+
+    assert.equal(response.statusCode, 302);
+    const location = new URL(response.headers.location as string);
+    assert.equal(`${location.origin}${location.pathname}`, FINISH_URI);
+    assert.equal(location.searchParams.get('result'), 'grant_invalid');
+    assert.equal(
+      location.searchParams.get('message'),
+      'Invalid state transition from APPROVED to APPROVED'
+    );
+  });
+
+  test('redirects an unknown interaction to the client finish URI', async () => {
+    const app = await interactionApp({
+      finishInteraction: new AuthClientUnknownInteractionError(
+        'Unknown interaction'
+      ),
+      grant: { finishUri: FINISH_URI }
+    });
+
+    const response = await finishWithSession(app);
+
+    assert.equal(response.statusCode, 302);
+    const location = new URL(response.headers.location as string);
+    assert.equal(`${location.origin}${location.pathname}`, FINISH_URI);
+    assert.equal(location.searchParams.get('result'), 'unknown_interaction');
+    assert.equal(location.searchParams.get('message'), 'Unknown interaction');
+  });
+
+  test('redirects a rejected interaction with grant_rejected', async () => {
+    const app = await interactionApp({
+      finishResult: {
+        interactNonce: 'nonce-1',
+        clientNonce: 'client-nonce',
+        interactRef: 'interact-ref',
+        finishUri: FINISH_URI
+      },
+      grant: { finishUri: FINISH_URI, interactionState: 'REJECTED' }
+    });
+
+    const response = await finishWithSession(app);
+
+    assert.equal(response.statusCode, 302);
+    const location = new URL(response.headers.location as string);
+    assert.equal(`${location.origin}${location.pathname}`, FINISH_URI);
+    assert.equal(location.searchParams.get('result'), 'grant_rejected');
+    assert.equal(location.searchParams.get('hash'), null);
+    assert.equal(location.searchParams.get('interact_ref'), null);
+  });
+
+  test('redirects an approved interaction with hash and interact_ref', async () => {
+    const app = await interactionApp({
+      finishResult: {
+        interactNonce: 'nonce-1',
+        clientNonce: 'client-nonce',
+        interactRef: 'interact-ref',
+        finishUri: FINISH_URI
+      },
+      grant: { finishUri: FINISH_URI, interactionState: 'APPROVED' }
+    });
+
+    const response = await finishWithSession(app);
+
+    assert.equal(response.statusCode, 302);
+    const location = new URL(response.headers.location as string);
+    assert.equal(`${location.origin}${location.pathname}`, FINISH_URI);
+    assert.ok(location.searchParams.get('hash'));
+    assert.equal(location.searchParams.get('interact_ref'), 'interact-ref');
+    assert.equal(location.searchParams.get('result'), null);
   });
 });

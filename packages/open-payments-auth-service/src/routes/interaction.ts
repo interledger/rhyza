@@ -17,6 +17,17 @@ interface InteractionRouteOptions extends FastifyPluginOptions {
   idpUrl: string;
 }
 
+function finishRedirect(
+  finishUri: string,
+  params: Record<string, string>
+): string {
+  const redirectUrl = new URL(finishUri);
+  for (const [key, value] of Object.entries(params)) {
+    redirectUrl.searchParams.set(key, value);
+  }
+  return redirectUrl.toString();
+}
+
 export async function interactionRoutes(
   server: FastifyInstance,
   opts: InteractionRouteOptions
@@ -56,6 +67,7 @@ export async function interactionRoutes(
 
     const redirectUrl = new URL(opts.idpUrl);
     redirectUrl.searchParams.set('interactId', id);
+    redirectUrl.searchParams.set('nonce', nonce);
     redirectUrl.searchParams.set('clientName', clientName);
     redirectUrl.searchParams.set('clientUri', clientUri);
     return reply.redirect(redirectUrl.toString());
@@ -66,15 +78,20 @@ export async function interactionRoutes(
   }>('/interaction/:grantId/finish', async (request, reply) => {
     const { authClient } = opts;
     const { grantId } = request.params;
+
     // no stored session (never started, or expired from the store)
     if (!request.session.interactionSessionId) {
       return reply.status(401).send();
     }
+
     const grant = await authClient.getGrant(grantId);
     if (!grant) return reply.status(404).send();
+
     if (request.session.interactionSessionId !== grant.interactionNonce) {
       return reply.status(401).send();
     }
+
+    const finishUri = grant.finishUri || undefined;
     let result: FinishInteractionResult;
     try {
       result = await authClient.finishInteraction(
@@ -86,31 +103,49 @@ export async function interactionRoutes(
         err instanceof AuthClientGrantNotFoundError ||
         err instanceof AuthClientUnknownInteractionError
       ) {
+        if (finishUri) {
+          return reply.redirect(
+            finishRedirect(finishUri, {
+              result: 'unknown_interaction',
+              message: err.message || 'unknown interaction'
+            })
+          );
+        }
         throw new OpenPaymentsAuthServerRouteError(
           404,
-          'unknown interaction',
+          err.message || 'unknown interaction',
           'unknown_interaction'
         );
       }
 
       if (err instanceof AuthClientInvalidInteractionError) {
-        if (err.clientFinishUri) {
-          const redirectUrl = new URL(err.clientFinishUri);
-          redirectUrl.searchParams.set('result', 'invalid_interaction');
-          redirectUrl.searchParams.set('message', err.message);
-          return reply.redirect(redirectUrl.toString());
+        if (finishUri) {
+          return reply.redirect(
+            finishRedirect(finishUri, {
+              result: 'invalid_interaction',
+              message: err.message || 'invalid interaction'
+            })
+          );
         }
         throw new OpenPaymentsAuthServerRouteError(
           401,
-          'interaction is not active',
+          err.message || 'invalid interaction',
           'invalid_interaction'
         );
       }
 
       if (err instanceof AuthClientInvalidGrantError) {
+        if (finishUri) {
+          return reply.redirect(
+            finishRedirect(finishUri, {
+              result: 'grant_invalid',
+              message: err.message || 'grant is invalid'
+            })
+          );
+        }
         throw new OpenPaymentsAuthServerRouteError(
           401,
-          'interaction is not active',
+          err.message || 'interaction is not active',
           'invalid_interaction'
         );
       }
@@ -118,6 +153,12 @@ export async function interactionRoutes(
     }
 
     if (result.finishUri) {
+      if (grant.interaction?.state === 'REJECTED') {
+        return reply.redirect(
+          finishRedirect(result.finishUri, { result: 'grant_rejected' })
+        );
+      }
+
       const interactionHash = calculateInteractionHash(
         result.clientNonce,
         result.interactNonce,
@@ -125,11 +166,12 @@ export async function interactionRoutes(
         opts.openPaymentsAuthServerUrl
       );
 
-      const redirectUrl = new URL(result.finishUri);
-      redirectUrl.searchParams.set('hash', interactionHash);
-      redirectUrl.searchParams.set('interact_ref', result.interactRef);
-
-      return reply.redirect(redirectUrl.toString());
+      return reply.redirect(
+        finishRedirect(result.finishUri, {
+          hash: interactionHash,
+          interact_ref: result.interactRef
+        })
+      );
     } else {
       return reply.status(202).send();
     }
