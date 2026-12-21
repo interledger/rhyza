@@ -5,6 +5,7 @@ import * as assert from 'node:assert/strict';
 import { Metadata, ServiceError, status } from '@grpc/grpc-js';
 import {
   AUTH_ERROR_NAME_METADATA_KEY,
+  CLIENT_FINISH_URI_METADATA_KEY,
   AuthErrorName
 } from 'auth-public-types-lib';
 import {
@@ -14,6 +15,7 @@ import {
   AuthClientGrantNotFoundError,
   AuthClientInvalidGrantError,
   AuthClientInvalidGrantInputError,
+  AuthClientInvalidInteractionError,
   AuthClientInvalidInputError,
   AuthClientNotFoundError,
   AuthClientPermissionDeniedError,
@@ -144,6 +146,22 @@ describe('clientErrorFromGrpcError', () => {
       ).constructor,
       AuthClientUnknownError
     );
+  });
+
+  test('copies the client finish URI from gRPC metadata', () => {
+    const grpcErr = grpcError(
+      status.FAILED_PRECONDITION,
+      'interaction is not active',
+      AuthErrorName.InvalidInteraction
+    );
+    grpcErr.metadata.set(
+      CLIENT_FINISH_URI_METADATA_KEY,
+      'https://client.example/finish'
+    );
+
+    const err = clientErrorFromGrpcError(grpcErr);
+    assert.ok(err instanceof AuthClientInvalidInteractionError);
+    assert.equal(err.clientFinishUri, 'https://client.example/finish');
   });
 
   test('wraps non-gRPC errors as AuthClientUnknownError', () => {

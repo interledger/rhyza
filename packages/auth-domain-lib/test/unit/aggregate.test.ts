@@ -1937,7 +1937,7 @@ describe('GrantAggregate.handleBatch', () => {
           assert.equal(payload.interactRef, grant.interaction?.interactRef);
         });
 
-        it('fails with UnknownInteractionError when the nonce does not match', async () => {
+        it('fails with InvalidInteractionError when the nonce does not match', async () => {
           const grant = makeGrantWithInteraction();
           await repo.storeMany([grant]);
           const requestId = randomUUID();
@@ -1958,7 +1958,8 @@ describe('GrantAggregate.handleBatch', () => {
           const payload = (events[0] as GrantInteractionFinishFailedEvent)
             .payload;
           assert.equal(payload.grantId, grant.id);
-          assert.equal(payload.errorName, 'UnknownInteractionError');
+          assert.equal(payload.errorName, 'InvalidInteractionError');
+          assert.equal(payload.message, 'Invalid interaction nonce');
         });
 
         it('fails with InvalidInteractionError when the interaction is still pending', async () => {
@@ -1984,6 +1985,34 @@ describe('GrantAggregate.handleBatch', () => {
             .payload;
           assert.equal(payload.grantId, grant.id);
           assert.equal(payload.errorName, 'InvalidInteractionError');
+        });
+
+        it('sets clientFinishUri on the finish interaction failed event', async () => {
+          const finishUri = 'https://client.example/finish';
+          const grant: IGrant = {
+            ...makeGrantWithInteraction({
+              state: InteractionState.PENDING
+            }),
+            finishUri
+          };
+          await repo.storeMany([grant]);
+          const requestId = randomUUID();
+
+          const { events } = await aggregate.handleBatch([
+            new FinishInteractionCmd(
+              { id: grant.id, nonce: grant.interactionNonce as string },
+              requestId
+            )
+          ]);
+
+          assert.equal(events.length, 1);
+          assert.equal(
+            events[0].msgName,
+            GrantInteractionFinishFailedEvent.name
+          );
+          const payload = (events[0] as GrantInteractionFinishFailedEvent)
+            .payload;
+          assert.equal(payload.clientFinishUri, finishUri);
         });
 
         it('fails with GrantNotFoundError when the grant does not exist', async () => {
