@@ -63,6 +63,27 @@ async function buildApp(createPaymentIntent: (...args: unknown[]) => unknown) {
   return app;
 }
 
+test('POST /payment-intents creates the payment intent without a client', async () => {
+  let createArgs: unknown[] | undefined;
+  const app = await buildApp(async (...args: unknown[]) => {
+    createArgs = args;
+    return { id: 'pi-1' };
+  });
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/payment-intents',
+    payload: {
+      walletAddress: 'https://ilp.example/alice',
+      incomingAmount: '100'
+    }
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(createArgs?.length, 6);
+  assert.equal(createArgs?.[6], undefined);
+});
+
 test('POST /payment-intents forwards a JSON string expiresAt as ISO', async () => {
   let forwardedExpiresAt: unknown;
   const app = await buildApp(async (...args: unknown[]) => {

@@ -39,6 +39,42 @@ test('POST /payments requires exactly one payment-intent identifier', async () =
   }
 });
 
+test('POST /payments creates the payment without a client', async () => {
+  let createArgs: unknown[] | undefined;
+  const app = createTestApp();
+  await app.register(paymentRoutes, {
+    palClient: {
+      resolveWalletAddressByAlias: async () => ({
+        id: 'wa-1',
+        publicName: 'Alice',
+        assetCode: 'USD',
+        assetScale: 2,
+        isActive: true
+      })
+    } as unknown as PalClient,
+    paymentsClient: {
+      createPayment: async (...args: unknown[]) => {
+        createArgs = args;
+        return { id: 'payment-1', paymentIntentId: 'intent-1' };
+      }
+    } as unknown as PaymentsClient
+  });
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/payments',
+    payload: {
+      walletAddress: 'https://wallet.example/alice',
+      paymentIntentId: 'intent-1',
+      debitAmount: '100'
+    }
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(createArgs?.length, 9);
+  assert.equal(createArgs?.[9], undefined);
+});
+
 test('POST /payments accepts either payment-intent identifier', async () => {
   const app = paymentApp();
   const base = { walletAddress: 'https://wallet.example/alice' };

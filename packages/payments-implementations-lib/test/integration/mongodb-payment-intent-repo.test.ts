@@ -950,5 +950,69 @@ describe('MongoDbPaymentIntentRepo keyset pagination', () => {
         [ownPaymentId]
       );
     });
+
+    test('hides a resource with no stored client when a client filter is set', async () => {
+      const unowned = makeIntent({
+        id: randomUUID(),
+        walletAddressId: RECEIVER_WALLET,
+        createdAt: new Date(T0)
+      });
+      const unownedPaymentId = randomUUID();
+      unowned.sentPayments = [
+        makeSentPayment({
+          id: unownedPaymentId,
+          paymentIntentId: unowned.id,
+          createdAt: new Date(T0)
+        })
+      ];
+      await repo.storeMany([unowned]);
+      await repo.storeSentPayments([
+        {
+          paymentIds: [unownedPaymentId],
+          paymentIntent: unowned
+        }
+      ]);
+
+      assert.deepEqual(
+        await repo.fetchByIds([unowned.id], 'LOCAL', walletClient),
+        []
+      );
+      const [unfiltered] = await repo.fetchByIds([unowned.id], 'LOCAL');
+      assert.equal(unfiltered?.id, unowned.id);
+      assert.equal(unfiltered?.client, undefined);
+
+      const [withPayments] = await repo.fetchByIdsWithPayments(
+        [unowned.id],
+        undefined,
+        walletClient
+      );
+      assert.equal(withPayments?.id, unowned.id);
+      assert.deepEqual(withPayments?.sentPayments, []);
+
+      const intents = await repo.fetchPaymentIntentsPage(
+        {
+          client: walletClient,
+          sortOrder: 'asc',
+          limit: 10,
+          backwards: false
+        },
+        'LOCAL'
+      );
+      assert.equal(
+        intents.items.some((item) => item.id === unowned.id),
+        false
+      );
+
+      const payments = await repo.fetchSentPaymentsPage({
+        client: walletClient,
+        sortOrder: 'asc',
+        limit: 10,
+        backwards: false
+      });
+      assert.equal(
+        payments.items.some((item) => item.id === unownedPaymentId),
+        false
+      );
+    });
   });
 });

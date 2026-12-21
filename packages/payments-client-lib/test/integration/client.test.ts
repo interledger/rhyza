@@ -1190,5 +1190,94 @@ describe('Payments Client', () => {
         assertGrpcServiceError(e, status.INVALID_ARGUMENT);
       }
     });
+
+    test('hides a payment intent with no client when the read sets a client', async () => {
+      const id = await createClientIntent();
+
+      const unfiltered = await paymentsClient.getPaymentIntent(id);
+      assert.equal(unfiltered.id, id);
+
+      try {
+        await paymentsClient.getPaymentIntent(id, WALLET_CLIENT);
+        assert.fail('expected NOT_FOUND for a payment intent with no client');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+
+      const page = await paymentsClient.getPaymentIntentsPage({
+        walletAddressId: clientReceiverWalletAddressId,
+        client: WALLET_CLIENT,
+        first: 10
+      });
+      assert.equal(
+        page.items.some((intent) => intent.id === id),
+        false
+      );
+    });
+
+    test('hides a quote with no client when the read sets a client', async () => {
+      const paymentIntentId = await createClientIntent();
+      const quoteId = randomUUID();
+      await paymentsClient.createQuote(
+        quoteId,
+        { paymentIntentId },
+        senderWalletAddressId,
+        SENDER_WALLET_ADDRESS,
+        100
+      );
+
+      const unfiltered = await paymentsClient.getQuote(
+        paymentIntentId,
+        quoteId
+      );
+      assert.equal(unfiltered.id, quoteId);
+
+      try {
+        await paymentsClient.getQuote(paymentIntentId, quoteId, WALLET_CLIENT);
+        assert.fail('expected NOT_FOUND for a quote with no client');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+    });
+
+    test('hides a payment with no client when the read sets a client', async () => {
+      const paymentIntentId = await createClientIntent();
+      const paymentId = randomUUID();
+      await paymentsClient.createPayment(
+        paymentId,
+        { paymentIntentId },
+        senderWalletAddressId,
+        SENDER_WALLET_ADDRESS,
+        undefined,
+        100
+      );
+
+      const unfiltered = await paymentsClient.getPayment(
+        paymentIntentId,
+        paymentId
+      );
+      assert.equal(unfiltered.id, paymentId);
+
+      try {
+        await paymentsClient.getPayment(
+          paymentIntentId,
+          paymentId,
+          WALLET_CLIENT
+        );
+        assert.fail('expected NOT_FOUND for a payment with no client');
+      } catch (e) {
+        assertGrpcServiceError(e, status.NOT_FOUND);
+      }
+
+      const page = await paymentsClient.getPaymentsPage({
+        paymentIntentId,
+        client: WALLET_CLIENT,
+        first: 10
+      });
+      assert.equal(
+        page.items.some((payment) => payment.id === paymentId),
+        false
+      );
+    });
   });
 });

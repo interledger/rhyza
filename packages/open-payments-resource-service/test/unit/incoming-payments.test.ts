@@ -301,6 +301,32 @@ describe('GET /incoming-payments/{id}', () => {
     ]);
   });
 
+  test('READ returns 404 for an incoming payment with no stored client', async () => {
+    const unownedId = 'unowned-intent';
+    const getPaymentIntent = mock.fn(async (id: string, client?: string) => {
+      if (id !== unownedId || client !== undefined) {
+        throw createServiceError(GRPC_NOT_FOUND, 'no such intent');
+      }
+      return { ...paymentIntent, id: unownedId };
+    });
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['READ'], ALICE))),
+      { getPaymentIntent } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments/${unownedId}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 404);
+    assert.deepEqual(getPaymentIntent.mock.calls[0].arguments, [
+      unownedId,
+      CLIENT
+    ]);
+  });
+
   test('does not pass the grant client for READ_ALL when an identifier is set', async () => {
     const getPaymentIntent = mock.fn(async () => paymentIntent);
     const app = await createTestApp(
@@ -407,6 +433,37 @@ describe('GET /incoming-payments', () => {
     const getPaymentIntentsPage = mock.fn(
       async (query: { client?: string }) => ({
         items: query.client === CLIENT ? [own] : [own, other],
+        pagination: { hasNextPage: false, hasPreviousPage: false }
+      })
+    );
+    const app = await createTestApp(
+      stubAuthClient(withClient(tokenWith(['LIST'], ALICE))),
+      { getPaymentIntentsPage } as unknown as Partial<PaymentsClient>
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/incoming-payments?wallet-address=${ALICE}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(
+      response.json().result.map((item: { id: string }) => item.id),
+      [`${OPEN_PAYMENTS_URL}/incoming-payments/${own.id}`]
+    );
+    assert.equal(
+      getPaymentIntentsPage.mock.calls[0].arguments[0].client,
+      CLIENT
+    );
+  });
+
+  test('LIST omits an incoming payment with no stored client', async () => {
+    const own = { ...paymentIntent, id: 'own-intent' };
+    const unowned = { ...paymentIntent, id: 'unowned-intent' };
+    const getPaymentIntentsPage = mock.fn(
+      async (query: { client?: string }) => ({
+        items: query.client === CLIENT ? [own] : [own, unowned],
         pagination: { hasNextPage: false, hasPreviousPage: false }
       })
     );

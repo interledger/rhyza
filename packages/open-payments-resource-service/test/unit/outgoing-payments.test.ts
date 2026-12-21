@@ -843,6 +843,36 @@ describe('GET /outgoing-payments/:id', () => {
     assert.equal(otherResponse.statusCode, 404);
   });
 
+  test('READ returns 404 for an outgoing payment with no stored client', async () => {
+    const client = 'https://client.example';
+    const unowned = { ...storedPayment, id: 'unowned-payment' };
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client }),
+      {
+        paymentsClient: {
+          getPayment: async (
+            _intentId: string,
+            id: string,
+            requestedClient?: string
+          ) => {
+            if (id !== unowned.id || requestedClient !== undefined) {
+              throw createServiceError(GRPC_NOT_FOUND, 'no such payment');
+            }
+            return unowned;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/outgoing-payments/${encodeCompoundId(PAYMENT_INTENT_ID, unowned.id)}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 404);
+  });
+
   test('passes the grant client when reading with READ', async () => {
     const clients: Array<string | undefined> = [];
     const app = await createTestApp(
@@ -1021,6 +1051,43 @@ describe('GET /outgoing-payments', () => {
         paymentsClient: {
           getPaymentsPage: async (query: IPageQuery) => ({
             items: [own, other].filter(
+              (payment) => ownedBy.get(payment.id) === query.client
+            ),
+            pagination: { hasNextPage: false, hasPreviousPage: false }
+          })
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: listUrl,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(
+      response.json().result.map((item: { id: string }) => item.id),
+      [
+        `${OPEN_PAYMENTS_URL}/outgoing-payments/${encodeCompoundId(PAYMENT_INTENT_ID, own.id)}`
+      ]
+    );
+  });
+
+  test('LIST omits an outgoing payment with no stored client', async () => {
+    const client = 'https://client.example';
+    const own = { ...storedPayment, id: 'own-payment' };
+    const unowned = { ...storedPayment, id: 'unowned-payment' };
+    const ownedBy = new Map<string, string | undefined>([
+      [own.id, client],
+      [unowned.id, undefined]
+    ]);
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['LIST'], WALLET_ADDRESS_URL), client }),
+      {
+        paymentsClient: {
+          getPaymentsPage: async (query: IPageQuery) => ({
+            items: [own, unowned].filter(
               (payment) => ownedBy.get(payment.id) === query.client
             ),
             pagination: { hasNextPage: false, hasPreviousPage: false }

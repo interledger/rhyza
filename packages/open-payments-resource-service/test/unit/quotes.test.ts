@@ -211,6 +211,36 @@ describe('GET /quotes/:id', () => {
     assert.equal(otherResponse.statusCode, 404);
   });
 
+  test('READ returns 404 for a quote with no stored client', async () => {
+    const client = 'https://client.example';
+    const unowned = { ...quote, id: 'unowned-quote' };
+    const app = await createTestApp(
+      stubAuthClient({ ...tokenWith(['READ']), client }),
+      {
+        paymentsClient: {
+          getQuote: async (
+            _intentId: string,
+            id: string,
+            requestedClient?: string
+          ) => {
+            if (id !== unowned.id || requestedClient !== undefined) {
+              throw createServiceError(GRPC_NOT_FOUND, 'no such quote');
+            }
+            return unowned;
+          }
+        } as unknown as Partial<PaymentsClient>
+      }
+    );
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/quotes/${encodeCompoundId(PAYMENT_INTENT_ID, unowned.id)}`,
+      headers: signedAuthHeaders()
+    });
+
+    assert.equal(response.statusCode, 404);
+  });
+
   test('passes the grant client when reading with READ', async () => {
     const clients: Array<string | undefined> = [];
     const app = await createTestApp(
