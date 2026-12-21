@@ -796,6 +796,9 @@ export class AuthServiceServer {
       if (payload.continueId) {
         response.setContinueId(payload.continueId);
       }
+      if (payload.continueWaitSeconds !== undefined) {
+        response.setContinueWaitSeconds(payload.continueWaitSeconds);
+      }
 
       if (payload.accessTokenValue) {
         response.setAccessTokenValue(payload.accessTokenValue);
@@ -803,8 +806,10 @@ export class AuthServiceServer {
       if (payload.accessTokenManagementId) {
         response.setAccessTokenManagementId(payload.accessTokenManagementId);
       }
-      if (payload.accessTokenExpiresIn) {
-        response.setAccessTokenExpiresIn(payload.accessTokenExpiresIn);
+      if (payload.accessTokenExpiresInSeconds) {
+        response.setAccessTokenExpiresInSeconds(
+          payload.accessTokenExpiresInSeconds
+        );
       }
 
       for (const access of payload.access || []) {
@@ -839,8 +844,10 @@ export class AuthServiceServer {
         response.setAccessTokenManagementId(payload.accessTokenManagementId);
       }
 
-      if (payload.accessTokenExpiresIn) {
-        response.setAccessTokenExpiresIn(payload.accessTokenExpiresIn);
+      if (payload.accessTokenExpiresInSeconds) {
+        response.setAccessTokenExpiresInSeconds(
+          payload.accessTokenExpiresInSeconds
+        );
       }
 
       for (const access of payload.access || []) {
@@ -853,6 +860,10 @@ export class AuthServiceServer {
 
       if (payload.continueToken) {
         response.setContinueToken(payload.continueToken);
+      }
+
+      if (payload.continueWaitSeconds !== undefined) {
+        response.setContinueWaitSeconds(payload.continueWaitSeconds);
       }
       this._resolvePendingResponse(pending, requestId, null, response);
     } else if (AuthDomainEvent.isGrantContinueFailedEvent(event)) {
@@ -913,7 +924,9 @@ export class AuthServiceServer {
       response.setNewAccessTokenManagementId(
         payload.newAccessTokenManagementId
       );
-      response.setNewAccessTokenExpiresIn(payload.newAccessTokenExpiresIn);
+      response.setNewAccessTokenExpiresInSeconds(
+        payload.newAccessTokenExpiresInSeconds
+      );
       for (const access of payload.access || []) {
         response.addAccess(this.getAccessListResponse(access));
       }

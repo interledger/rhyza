@@ -3,9 +3,12 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "pnpm test:unit && pnpm test:integration",
+    "test:unit": "node --import tsx --test 'test/unit/**/*.test.ts'",
+    "test:integration": "node --import tsx --test --test-concurrency=1 'test/integration/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "build": "tsc --build"
+    "build": "tsc --build tsconfig.build.json"
   },
   "keywords": [],
   "author": "",
@@ -14,6 +17,7 @@
     "common-types-lib": "workspace:*",
     "ilp-domain-lib": "workspace:*",
     "ilp-implementations-lib": "workspace:*",
+    "ilp-public-types-lib": "workspace:*",
     "implementations-lib": "workspace:*"
   },
   "devDependencies": {

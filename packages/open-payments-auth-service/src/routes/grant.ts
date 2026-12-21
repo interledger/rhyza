@@ -85,6 +85,18 @@ export async function grantRoutes(
         );
       }
 
+      if (
+        access?.some(
+          (item) => item.limits?.debitAmount && item.limits?.receiveAmount
+        )
+      ) {
+        throw new OpenPaymentsAuthServerRouteError(
+          400,
+          'Only one of debitAmount or receiveAmount can be set in outgoing payment access limits',
+          'invalid_request'
+        );
+      }
+
       const finish = interact?.finish
         ? {
             method: interact.finish.method,
@@ -126,13 +138,6 @@ export async function grantRoutes(
         throw err;
       }
 
-      const continueResponse = createContinueResponse(
-        result.id,
-        result.continueId,
-        result.continueToken,
-        openPaymentsAuthServerUrl
-      );
-
       if (result.interactionNonce) {
         return reply.status(200).send({
           interact: createInteractResponse(
@@ -140,7 +145,13 @@ export async function grantRoutes(
             result.interactionNonce,
             openPaymentsAuthServerUrl
           ),
-          continue: continueResponse
+          continue: createContinueResponse(
+            result.id,
+            result.continueId,
+            result.continueToken,
+            openPaymentsAuthServerUrl,
+            result.continueWaitSeconds
+          )
         });
       }
 
@@ -165,7 +176,12 @@ export async function grantRoutes(
           access: result.access,
           openPaymentsAuthServerUrl
         }),
-        continue: continueResponse
+        continue: createContinueResponse(
+          result.id,
+          result.continueId,
+          result.continueToken,
+          openPaymentsAuthServerUrl
+        )
       });
     }
   );
@@ -253,19 +269,20 @@ export async function grantRoutes(
         throw err;
       }
 
-      const continueResponse = createContinueResponse(
-        result.id,
-        result.continueId,
-        result.continueToken,
-        openPaymentsAuthServerUrl
-      );
-
       if (
         !result.accessTokenValue ||
         !result.accessTokenManagementId ||
         !result.accessTokenExpiresIn
       ) {
-        return reply.status(200).send({ continue: continueResponse });
+        return reply.status(200).send({
+          continue: createContinueResponse(
+            result.id,
+            result.continueId,
+            result.continueToken,
+            openPaymentsAuthServerUrl,
+            result.continueWaitSeconds
+          )
+        });
       }
 
       return reply.status(200).send({
@@ -277,7 +294,12 @@ export async function grantRoutes(
           access: result.access,
           openPaymentsAuthServerUrl
         }),
-        continue: continueResponse
+        continue: createContinueResponse(
+          result.id,
+          result.continueId,
+          result.continueToken,
+          openPaymentsAuthServerUrl
+        )
       });
     }
   );

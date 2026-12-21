@@ -17,6 +17,7 @@ import { quoteRoutes } from './routes/quotes.js';
 import { FastifyOpenApiValidator } from './validator.js';
 import crypto from 'crypto';
 import { ILogger } from 'common-types-lib';
+import { isValidIlpAddress } from 'ilp-public-types-lib';
 import { PinoLogger } from 'implementations-lib';
 
 const BC_NAME = 'OPEN_PAYMENTS';
@@ -48,6 +49,12 @@ export class OpenPaymentsResourceServer {
       appName: APP_NAME,
       instanceId: INSTANCE_ID
     });
+
+    if (!isValidIlpAddress(ILP_ADDRESS)) {
+      const message = `ILP_ADDRESS is not a valid ILP address: ${ILP_ADDRESS}`;
+      this.logger.error(message);
+      throw new Error(message);
+    }
 
     let serverSecret: Buffer;
     try {

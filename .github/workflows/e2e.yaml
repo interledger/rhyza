@@ -73,15 +73,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build admin-client-lib
-        run: pnpm --filter admin-client-lib build
+      - name: Build tests-e2e workspace dependencies
+        run: pnpm --filter "tests-e2e^..." build
 
       - name: Run E2E tests
         env:
           TARGET_ARCH: amd64
           E2E_COMPOSE_PROJECT: rhyza-e2e
           E2E_COMPOSE_LOGS_PATH: ${{ runner.temp }}/e2e-compose-logs.txt
-        run: pnpm e2e
+        run: pnpm test:e2e
 
       - name: Upload compose logs
         if: failure()

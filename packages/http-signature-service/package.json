@@ -5,7 +5,11 @@
   "scripts": {
     "start": "node dist/index.js",
     "dev": "node --import tsx src/index.ts",
-    "build": "tsc --build"
+    "build": "tsc --build tsconfig.build.json",
+    "test": "pnpm test:unit && pnpm test:integration",
+    "test:unit": "node --import tsx --test 'test/unit/**/*.test.ts'",
+    "test:integration": "node --import tsx --test --test-concurrency=1 'test/integration/**/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "keywords": [],
   "author": "",

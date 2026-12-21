@@ -1,12 +1,9 @@
 {
-  "extends": "../../tsconfig.json",
+  "extends": "./tsconfig.build.json",
   "compilerOptions": {
-    "composite": true,
-    "declarationMap": true,
-    "sourceMap": true,
-    "rootDir": "./src",
-    "outDir": "./dist"
+    "noEmit": true,
+    "composite": false,
+    "rootDir": "."
   },
-  "include": ["src/**/*"],
-  "references": [{ "path": "../common-types-lib" }]
+  "include": ["src/**/*", "test/**/*"]
 }
